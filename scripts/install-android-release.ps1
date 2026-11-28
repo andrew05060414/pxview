@@ -3,8 +3,25 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $releaseDir = Join-Path $repoRoot 'android\app\build\outputs\apk\release'
-$candidates = @(
-  'app-arm64-v8a-release.apk',
+$deviceAbi = ''
+try {
+  $rawAbi = & adb shell getprop ro.product.cpu.abi 2>$null
+  $probeExit = if (Test-Path variable:LASTEXITCODE) { $LASTEXITCODE } else { 0 }
+  if ($probeExit -eq 0 -and $null -ne $rawAbi) {
+    $trimmedAbi = (($rawAbi | Out-String)).Trim()
+    if ($trimmedAbi -match '^[A-Za-z0-9_-]+$') {
+      $deviceAbi = $trimmedAbi
+    }
+  }
+} catch {
+  $deviceAbi = ''
+}
+
+$candidates = @()
+if ($deviceAbi) {
+  $candidates += "app-$deviceAbi-release.apk"
+}
+$candidates += @(
   'app-universal-release.apk',
   'app-release.apk'
 )
