@@ -1,6 +1,7 @@
 import React from 'react';
-import { createMaterialBottomTabNavigator } from '@react-navigation/material-bottom-tabs';
-import { Icon } from 'react-native-elements';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import FontAwesome from 'react-native-vector-icons/FontAwesome';
+import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { useTheme } from 'react-native-paper';
 import Recommended from '../screens/Recommended/Recommended';
 import RankingPreview from '../screens/Ranking/RankingPreview';
@@ -10,21 +11,28 @@ import MyPage from '../screens/MyPage/MyPage';
 import { SCREENS } from '../common/constants';
 import { useLocalization } from '../components/Localization';
 
-const Tab = createMaterialBottomTabNavigator();
+const Tab = createBottomTabNavigator();
 
-const TabBarIcon = ({ color, name, iconType }) => (
-  <Icon name={name} type={iconType || 'font-awesome'} size={24} color={color} />
-);
+const TabBarIcon = ({ color, name, iconType }) => {
+  const IconComponent = iconType === 'material' ? MaterialIcons : FontAwesome;
+  return <IconComponent name={name} size={22} color={color} />;
+};
 
 const AppTabNavigator = ({ initialRouteName }) => {
   const { i18n } = useLocalization();
   const theme = useTheme();
+
   return (
     <Tab.Navigator
       initialRouteName={initialRouteName}
-      labeled
-      barStyle={{
-        backgroundColor: theme.colors.bottomTabBarBackground,
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: '#ffffff',
+        tabBarInactiveTintColor: 'rgba(255, 255, 255, 0.7)',
+        tabBarStyle: {
+          backgroundColor: theme.colors.bottomTabBarBackground,
+          borderTopWidth: 0,
+        },
       }}
     >
       <Tab.Screen

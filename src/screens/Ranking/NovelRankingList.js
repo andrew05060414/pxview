@@ -1,5 +1,4 @@
 import React, { Component } from 'react';
-import { InteractionManager } from 'react-native';
 import { connect } from 'react-redux';
 // eslint-disable-next-line import/no-named-as-default
 import NovelList from '../../components/NovelList';
@@ -7,6 +6,10 @@ import * as rankingActionCreators from '../../common/actions/ranking';
 import { makeGetNovelRankingItems } from '../../common/selectors';
 
 class NovelRankingList extends Component {
+  static defaultProps = {
+    reload: true,
+  };
+
   componentDidMount() {
     const {
       ranking,
@@ -18,9 +21,7 @@ class NovelRankingList extends Component {
     } = this.props;
     if (!ranking || !ranking.items || reload) {
       clearRanking(rankingMode);
-      InteractionManager.runAfterInteractions(() => {
-        fetchRanking(rankingMode, options);
-      });
+      fetchRanking(rankingMode, options);
     }
   }
 
@@ -34,10 +35,8 @@ class NovelRankingList extends Component {
         options.date !== prevOptions.date ||
         options.language !== prevOptions.language)
     ) {
-      InteractionManager.runAfterInteractions(() => {
-        clearRanking(rankingMode);
-        fetchRanking(rankingMode, options);
-      });
+      clearRanking(rankingMode);
+      fetchRanking(rankingMode, options);
     }
   }
 
@@ -72,10 +71,6 @@ class NovelRankingList extends Component {
     );
   }
 }
-
-NovelRankingList.defaultProps = {
-  reload: true,
-};
 
 export default connect(() => {
   const getRankingItems = makeGetNovelRankingItems();

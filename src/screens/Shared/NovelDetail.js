@@ -3,19 +3,18 @@ import {
   StyleSheet,
   Text,
   View,
-  InteractionManager,
   Platform,
   LayoutAnimation,
   UIManager,
   DeviceEventEmitter,
 } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme } from 'react-native-paper';
-import analytics from '@react-native-firebase/analytics';
+import { withTheme, FAB } from 'react-native-paper';
 import Share from 'react-native-share';
-import ActionButton from 'react-native-action-button';
+import { logEvent } from '../../common/helpers/firebase';
 import { AndroidBackHandler } from 'react-navigation-backhandler';
 import enhanceSaveImage from '../../components/HOC/enhanceSaveImage';
+import withWindowWidth from '../../components/withWindowWidth';
 import NovelDetailContent from '../../components/NovelDetailContent';
 import PXHeader from '../../components/PXHeader';
 import PXViewPager from '../../components/PXViewPager';
@@ -44,16 +43,11 @@ const THUMBNAIL_SIZE = 30;
 const styles = StyleSheet.create({
   content: {
     flex: 1,
-    width: globalStyleVariables.getWindowWidth(),
+    width: '100%',
   },
   headerTitleContainer: {
     flex: 1,
     alignItems: Platform.OS === 'android' ? 'flex-start' : 'center',
-    ...Platform.select({
-      ios: {
-        maxWidth: globalStyleVariables.getWindowWidth() - 150,
-      },
-    }),
   },
   headerThumnailNameContainer: {
     flexDirection: 'row',
@@ -72,6 +66,12 @@ const styles = StyleSheet.create({
   headerRightContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  fab: {
+    position: 'absolute',
+    right: 30,
+    bottom: 30,
+    backgroundColor: '#fff',
   },
 });
 
@@ -100,27 +100,25 @@ class NovelDetail extends Component {
       addBrowsingHistoryNovels,
       fetchNovelDetail,
     } = this.props;
-    InteractionManager.runAfterInteractions(() => {
-      if (this.detailView) {
-        this.setState({ mounting: false });
-      }
-      if (isFromDeepLink) {
-        fetchNovelDetail(novelId);
-        analytics().logEvent(`Screen_${SCREENS.NovelDetail}`, {
-          id: novelId.toString(),
-          fromDeepLink: true,
-        });
-      } else if (item) {
-        this.masterListUpdateListener = DeviceEventEmitter.addListener(
-          'masterListUpdate',
-          this.handleOnMasterListUpdate,
-        );
-        analytics().logEvent(`Screen_${SCREENS.NovelDetail}`, {
-          id: item.id.toString(),
-        });
-        addBrowsingHistoryNovels(item.id);
-      }
-    });
+    if (this.detailView) {
+      this.setState({ mounting: false });
+    }
+    if (isFromDeepLink) {
+      fetchNovelDetail(novelId);
+      logEvent(`Screen_${SCREENS.NovelDetail}`, {
+        id: novelId.toString(),
+        fromDeepLink: true,
+      });
+    } else if (item) {
+      this.masterListUpdateListener = DeviceEventEmitter.addListener(
+        'masterListUpdate',
+        this.handleOnMasterListUpdate,
+      );
+      logEvent(`Screen_${SCREENS.NovelDetail}`, {
+        id: item.id.toString(),
+      });
+      addBrowsingHistoryNovels(item.id);
+    }
   }
 
   componentDidUpdate(prevProps) {
@@ -192,12 +190,10 @@ class NovelDetail extends Component {
       setParams({
         index,
       });
-      InteractionManager.runAfterInteractions(() => {
-        addBrowsingHistoryNovels(items[index].id);
-        analytics().logEvent(`Screen_${SCREENS.NovelDetail}`, {
-          id: items[index].id.toString(),
-          fromSwipe: true,
-        });
+      addBrowsingHistoryNovels(items[index].id);
+      logEvent(`Screen_${SCREENS.NovelDetail}`, {
+        id: items[index].id.toString(),
+        fromSwipe: true,
       });
     }
   };
@@ -314,9 +310,16 @@ class NovelDetail extends Component {
   renderHeaderTitle = (item) => {
     const {
       navigation: { push },
+      windowWidth,
     } = this.props;
+    const resolvedWidth = windowWidth || globalStyleVariables.getWindowWidth();
     return (
-      <View style={styles.headerTitleContainer}>
+      <View
+        style={[
+          styles.headerTitleContainer,
+          Platform.OS === 'ios' && { maxWidth: resolvedWidth - 150 },
+        ]}
+      >
         <PXTouchable
           style={styles.headerThumnailNameContainer}
           onPress={() => push(SCREENS.UserDetail, { userId: item.user.id })}
@@ -363,9 +366,12 @@ class NovelDetail extends Component {
   );
 
   renderContent = ({ item, index: itemIndex }) => {
-    const { navigation, authUser, route, index } = this.props;
+    const { navigation, authUser, route, index, windowWidth } = this.props;
+    const contentStyle = windowWidth
+      ? [styles.content, { width: windowWidth }]
+      : styles.content;
     return (
-      <View key={item.id} style={styles.content}>
+      <View key={item.id} style={contentStyle}>
         <PXHeader
           headerTitle={this.renderHeaderTitle(item)}
           headerRight={this.renderHeaderRight(item)}
@@ -420,11 +426,6 @@ class NovelDetail extends Component {
     );
   }
 
-  renderBookmarkButtonIcon = () => {
-    const { item } = this.props;
-    return <BookmarkNovelButton item={item} />;
-  };
-
   render() {
     const { item, isMuteUser, i18n, navigation, route, theme } = this.props;
     const {
@@ -445,11 +446,17 @@ class NovelDetail extends Component {
         >
           {this.renderMainContent()}
           {isActionButtonVisible && item && (
-            <ActionButton
-              buttonColor="rgba(255,255,255,1)"
-              bgColor="red"
-              renderIcon={this.renderBookmarkButtonIcon}
-              fixNativeFeedbackRadius
+            <BookmarkNovelButton
+              item={item}
+              render={({ onPress, onLongPress, renderButton }) => (
+                <FAB
+                  style={styles.fab}
+                  icon={renderButton}
+                  animated={false}
+                  onPress={onPress}
+                  onLongPress={onLongPress}
+                />
+              )}
             />
           )}
           <DetailInfoModal
@@ -504,46 +511,51 @@ class NovelDetail extends Component {
   }
 }
 
-export default withTheme(
-  enhanceSaveImage(
-    connectLocalization(
-      connect(
-        () => {
-          const getDetailItem = makeGetDetailNovelItem();
-          return (state, props) => {
-            const item = getDetailItem(state, props);
-            const isMuteUser = item
-              ? state.muteUsers.items.some((m) => m.id === item.user.id)
-              : false;
-            const {
-              id: novelIdFromQS,
-              novelId,
-              items,
-              index,
-              onListEndReached,
-              parentListKey,
-            } = props.route.params;
-            const id = parseInt(novelIdFromQS || novelId, 0);
-            return {
-              novelId: id || item?.id,
-              novelDetail: state.novelDetail[id], // get novelDetail from api if load from deep link
-              item,
-              isMuteUser,
-              isFromDeepLink: !!id,
-              items,
-              index,
-              onListEndReached,
-              parentListKey,
-              authUser: state.auth.user,
+export default withWindowWidth(
+  withTheme(
+    enhanceSaveImage(
+      connectLocalization(
+        connect(
+          () => {
+            const getDetailItem = makeGetDetailNovelItem();
+            return (state, props) => {
+              const item = getDetailItem(state, props);
+              const isMuteUser = item
+                ? state.muteUsers.items.some((m) => m.id === item.user.id)
+                : false;
+              const {
+                id: novelIdFromQS,
+                novelId,
+                items,
+                index,
+                onListEndReached,
+                parentListKey,
+              } = props.route?.params || {};
+              const rawId = novelIdFromQS ?? novelId;
+              const parsedId =
+                rawId != null && rawId !== '' ? parseInt(rawId, 10) : NaN;
+              const id = Number.isNaN(parsedId) ? undefined : parsedId;
+              return {
+                novelId: id || item?.id,
+                novelDetail: id ? state.novelDetail[id] : undefined, // get novelDetail from api if load from deep link
+                item,
+                isMuteUser,
+                isFromDeepLink: !!id,
+                items,
+                index,
+                onListEndReached,
+                parentListKey,
+                authUser: state.auth.user,
+              };
             };
-          };
-        },
-        {
-          ...browsingHistoryNovelsActionCreators,
-          ...muteUsersActionCreators,
-          ...novelDetailActionCreators,
-        },
-      )(NovelDetail),
+          },
+          {
+            ...browsingHistoryNovelsActionCreators,
+            ...muteUsersActionCreators,
+            ...novelDetailActionCreators,
+          },
+        )(NovelDetail),
+      ),
     ),
   ),
 );

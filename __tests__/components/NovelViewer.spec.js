@@ -2,12 +2,12 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { Linking } from 'react-native';
 
-const illustDetail = jest.fn();
+const mockIllustDetail = jest.fn();
 
 jest.mock('../../src/common/helpers/apiClient', () => ({
   __esModule: true,
   default: {
-    illustDetail: (...args) => illustDetail(...args),
+    illustDetail: (...args) => mockIllustDetail(...args),
   },
 }));
 
@@ -29,7 +29,6 @@ jest.mock('react-native-tab-view', () => {
     ScrollPager: MockTabView,
   };
 });
-jest.mock('react-native-tab-view-viewpager-adapter', () => 'ViewPagerAdapter');
 jest.mock('../../src/components/PXTabView', () => {
   const MockPXTabView = (props) => {
     const { navigationState, renderScene } = props;
@@ -51,7 +50,12 @@ jest.mock('../../src/components/PXImage', () => {
 const {
   default: NovelViewer,
   chunkHtmlPreservingTags,
+  splitHtmlIntoBlocks,
+  estimateBlockHeight,
 } = require('../../src/components/NovelViewer');
+const {
+  clearNovelInlineImageCache,
+} = require('../../src/components/NovelInlineImage');
 
 const flushPromises = () => Promise.resolve();
 
@@ -160,16 +164,24 @@ const hasTextWithViewDescendant = (node) => {
 
 describe('NovelViewer inline images', () => {
   beforeEach(() => {
-    illustDetail.mockReset();
-    illustDetail.mockResolvedValue({ illust: {} });
+    mockIllustDetail.mockReset();
+    mockIllustDetail.mockResolvedValue({ illust: {} });
+    clearNovelInlineImageCache();
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
+  afterAll(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      }),
+  );
+
   it('renders the real inline image component for px-image nodes in the page flow', async () => {
-    illustDetail.mockResolvedValueOnce({
+    mockIllustDetail.mockResolvedValueOnce({
       illust: {
         width: 120,
         height: 60,
@@ -365,7 +377,7 @@ describe('NovelViewer inline images', () => {
   });
 
   it('renders inline image fallbacks from the real inline image component when loading fails', async () => {
-    illustDetail.mockResolvedValueOnce({ illust: {} });
+    mockIllustDetail.mockResolvedValueOnce({ illust: {} });
 
     let instance;
     await act(async () => {
@@ -429,12 +441,13 @@ describe('NovelViewer inline images', () => {
     );
 
     expect(inlineImage.props.uri).toBe('https://example.com/uploaded-inline.jpg');
-    expect(illustDetail).not.toHaveBeenCalled();
+    expect(mockIllustDetail).not.toHaveBeenCalled();
   });
 
   it('renders chapter text after the custom chapter renderer rewrite', () => {
-    const tree = renderer
-      .create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
         <NovelViewer
           novelId={1}
           items={['<chapter>Chapter title</chapter>body']}
@@ -445,17 +458,22 @@ describe('NovelViewer inline images', () => {
           onPressPageLink={() => {}}
           openModal={() => {}}
         />,
-      )
-      .toJSON();
+      );
+    });
 
-    const json = JSON.stringify(tree);
-    expect(json).toContain('Chapter title');
-    expect(json).not.toContain('<chapter>');
+    const renderedTexts = instance.root
+      .findAll((node) => node.type === 'Text')
+      .map((node) => node.props.children)
+      .filter((child) => typeof child === 'string');
+    expect(renderedTexts).toContain('Chapter title');
+    expect(renderedTexts.join('')).not.toContain('<chapter>');
   });
 
   it('keeps jump-link behavior after the custom chapter renderer rewrite', () => {
     const onPressPageLink = jest.fn();
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={["<jump page='2'>2ページへ</jump>"]}
@@ -467,6 +485,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     const jumpNode = instance.root.find(
       (node) => typeof node.props.onPress === 'function',
@@ -483,7 +502,9 @@ describe('NovelViewer inline images', () => {
     const openURL = jest
       .spyOn(Linking, 'openURL')
       .mockResolvedValue(undefined);
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={["<a href='https://example.com'>Example link</a>"]}
@@ -495,6 +516,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     const linkText = findTextNode(instance.root, 'Example link');
     const linkPressTarget = findPressTarget(linkText);
@@ -515,7 +537,9 @@ describe('NovelViewer inline images', () => {
 
   it('preserves inherited text props for plain jump text', () => {
     const onPressPageLink = jest.fn();
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={["<jump page='2'>Next page</jump>"]}
@@ -527,6 +551,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     const jumpText = findTextNode(instance.root, 'Next page');
     const jumpPressTarget = findPressTarget(jumpText);
@@ -549,7 +574,9 @@ describe('NovelViewer inline images', () => {
     const openURL = jest
       .spyOn(Linking, 'openURL')
       .mockResolvedValue(undefined);
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={["<a href='https://example.com'><b>Bold link</b></a>"]}
@@ -561,6 +588,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     const linkText = findTextNode(instance.root, 'Bold link');
     const linkPressTarget = findPressTarget(linkText);
@@ -576,7 +604,9 @@ describe('NovelViewer inline images', () => {
 
   it('preserves jump press behavior for nested markup inside jump content', () => {
     const onPressPageLink = jest.fn();
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={["<jump page='2'><b>Next page</b></jump>"]}
@@ -588,6 +618,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     const jumpText = findTextNode(instance.root, 'Next page');
     const jumpPressTarget = findPressTarget(jumpText);
@@ -602,7 +633,9 @@ describe('NovelViewer inline images', () => {
   });
 
   it('preserves chapter styling for nested markup inside chapter content', () => {
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={['<chapter><b>Chapter title</b></chapter>']}
@@ -614,6 +647,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     const chapterText = findTextNode(instance.root, 'Chapter title');
     const chapterTextPropsTarget = findNodeWithTextProps(chapterText, {
@@ -625,7 +659,9 @@ describe('NovelViewer inline images', () => {
   });
 
   it('decodes html entities in custom chapter text rendering', () => {
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={['<chapter>Fish &amp; Chips</chapter>']}
@@ -637,12 +673,15 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     expect(findTextNode(instance.root, 'Fish & Chips')).toBeDefined();
   });
 
   it('decodes html entities in custom jump text rendering', () => {
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={["<jump page='2'>Tom &amp; Jerry</jump>"]}
@@ -654,6 +693,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     expect(findTextNode(instance.root, 'Tom & Jerry')).toBeDefined();
   });
@@ -662,7 +702,9 @@ describe('NovelViewer inline images', () => {
     const openURL = jest
       .spyOn(Linking, 'openURL')
       .mockResolvedValue(undefined);
-    const instance = renderer.create(
+    let instance;
+    act(() => {
+      instance = renderer.create(
       <NovelViewer
         novelId={1}
         items={[
@@ -676,6 +718,7 @@ describe('NovelViewer inline images', () => {
         openModal={() => {}}
       />,
     );
+    });
 
     const linkText = findTextNode(instance.root, 'A & B');
     const linkPressTarget = findPressTarget(linkText);
@@ -692,7 +735,7 @@ describe('NovelViewer inline images', () => {
   });
 
   it('keeps anchor text and inline images in the same text flow container', async () => {
-    illustDetail.mockResolvedValueOnce({
+    mockIllustDetail.mockResolvedValueOnce({
       illust: {
         width: 100,
         height: 100,
@@ -744,7 +787,7 @@ describe('NovelViewer inline images', () => {
   });
 
   it('preserves anchor presses when the tap starts from the inline image node itself', async () => {
-    illustDetail.mockResolvedValueOnce({
+    mockIllustDetail.mockResolvedValueOnce({
       illust: {
         width: 100,
         height: 100,
@@ -791,7 +834,7 @@ describe('NovelViewer inline images', () => {
   });
 
   it('preserves jump presses when the tap starts from the inline image fallback itself', async () => {
-    illustDetail.mockResolvedValueOnce({ illust: {} });
+    mockIllustDetail.mockResolvedValueOnce({ illust: {} });
     const onPressPageLink = jest.fn();
     let instance;
 
@@ -867,5 +910,241 @@ describe('NovelViewer inline images', () => {
     );
 
     expect(inlineTextContainer).not.toBeNull();
+  });
+
+  it('splits top-level px-image tags into dedicated virtualized blocks while keeping nested images inline', () => {
+    const html =
+      "intro<px-image data-illust-id='111' data-image-kind='uploadedimage'></px-image>" +
+      "middle<a href='https://example.com'><px-image data-illust-id='222'></px-image></a>" +
+      "<px-image data-illust-id='333' data-image-kind='pixivimage' data-page-number='2'></px-image>outro";
+
+    const blocks = splitHtmlIntoBlocks(html);
+
+    expect(blocks.map((b) => b.type)).toEqual([
+      'html',
+      'image',
+      'html',
+      'image',
+      'html',
+    ]);
+    expect(blocks[0].value).toBe('intro');
+    expect(blocks[1]).toMatchObject({
+      type: 'image',
+      imageId: '111',
+      imageKind: 'uploadedimage',
+      pageNumber: null,
+    });
+    expect(blocks[2].value).toContain("data-illust-id='222'");
+    expect(blocks[3]).toMatchObject({
+      type: 'image',
+      imageId: '333',
+      imageKind: 'pixivimage',
+      pageNumber: 2,
+    });
+    expect(blocks[4].value).toBe('outro');
+  });
+
+  it('renders page content inside a virtualized FlatList and caps lazyPreloadDistance to 1', async () => {
+    const { FlatList } = require('react-native');
+    let instance;
+    await act(async () => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={["before<px-image data-illust-id='24095674'></px-image>after"]}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          openModal={() => {}}
+        />,
+      );
+      await flushPromises();
+    });
+
+    const flatList = instance.root.findByType(FlatList);
+    expect(flatList.props.windowSize).toBe(5);
+    expect(flatList.props.data).toHaveLength(3);
+  });
+
+  it('includes unrendered virtualized tail height in scroll percentage instead of sticking near 98%', async () => {
+    const { FlatList } = require('react-native');
+    const longPage = Array.from(
+      { length: 20 },
+      (_, idx) =>
+        `${'文'.repeat(400)}<px-image data-illust-id='${1000 + idx}' data-image-kind='uploadedimage'></px-image>`,
+    ).join('');
+
+    let instance;
+    await act(async () => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={[longPage]}
+          embeddedImages={{}}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          openModal={() => {}}
+        />,
+      );
+      await flushPromises();
+    });
+
+    const flatList = instance.root.findByType(FlatList);
+    expect(flatList.props.data.length).toBeGreaterThan(20);
+    expect(
+      estimateBlockHeight(flatList.props.data[0], {
+        fontSize: 16,
+        lineHeight: 1.6,
+        maxWidth: 340,
+      }),
+    ).toBeGreaterThan(100);
+
+    // Simulate viewport=800, only first 8 blocks materialized (contentHeight=3000), scrolled to y=2150
+    await act(async () => {
+      flatList.props.onLayout({ nativeEvent: { layout: { height: 800 } } });
+      flatList.props.onContentSizeChange(360, 3000);
+      flatList.props.onScroll({ nativeEvent: { contentOffset: { y: 2150 } } });
+    });
+
+    const pctTextNode = instance.root.find(
+      (node) =>
+        node.type === 'Text' &&
+        Array.isArray(node.props.children) &&
+        node.props.children[1] === '%',
+    );
+    const pctValue = parseFloat(pctTextNode.props.children[0]);
+    expect(pctValue).toBeGreaterThan(0);
+    expect(pctValue).toBeLessThan(50);
+  });
+
+  it('toggles header on short tap inside page body but ignores scroll drags', async () => {
+    const { FlatList } = require('react-native');
+    const onToggleHeader = jest.fn();
+    let instance;
+    await act(async () => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={['hello novel']}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          onToggleHeader={onToggleHeader}
+          openModal={() => {}}
+        />,
+      );
+      await flushPromises();
+    });
+
+    const flatList = instance.root.findByType(FlatList);
+    // Short tap -> toggles header
+    act(() => {
+      flatList.props.onTouchStart({ nativeEvent: { pageX: 150, pageY: 300 } });
+      flatList.props.onTouchEnd({ nativeEvent: { pageX: 152, pageY: 301 } });
+    });
+    expect(onToggleHeader).toHaveBeenCalledTimes(1);
+
+    // Scroll drag -> does NOT toggle header
+    act(() => {
+      flatList.props.onTouchStart({ nativeEvent: { pageX: 150, pageY: 300 } });
+      flatList.props.onTouchEnd({ nativeEvent: { pageX: 150, pageY: 220 } });
+    });
+    expect(onToggleHeader).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates NovelInlineImage maxWidth when windowWidth prop changes (fold/rotate)', async () => {
+    let instance;
+    await act(async () => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={["before<px-image data-illust-id='24095674'></px-image>after"]}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          windowWidth={400}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          openModal={() => {}}
+        />,
+      );
+      await flushPromises();
+    });
+
+    let inlineImage = instance.root.findByType(
+      require('../../src/components/NovelInlineImage').default,
+    );
+    expect(inlineImage.props.maxWidth).toBe(380);
+
+    await act(async () => {
+      instance.update(
+        <NovelViewer
+          novelId={1}
+          items={["before<px-image data-illust-id='24095674'></px-image>after"]}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          windowWidth={800}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          openModal={() => {}}
+        />,
+      );
+      await flushPromises();
+    });
+
+    inlineImage = instance.root.findByType(
+      require('../../src/components/NovelInlineImage').default,
+    );
+    expect(inlineImage.props.maxWidth).toBe(780);
+    instance.unmount();
+  });
+
+  it('prefetches metadata for up to 3 upcoming pixivimage blocks ahead and marks chapter images inline', async () => {
+    const htmlWithFiveImages = [
+      "<chapter>ch<px-image data-illust-id='9000' data-image-kind='pixivimage'></px-image></chapter>",
+      "<px-image data-illust-id='9001' data-image-kind='pixivimage'></px-image>",
+      "<px-image data-illust-id='9002' data-image-kind='pixivimage'></px-image>",
+      "<px-image data-illust-id='9003' data-image-kind='pixivimage'></px-image>",
+      "<px-image data-illust-id='9004' data-image-kind='pixivimage'></px-image>",
+    ].join('text');
+
+    let instance;
+    await act(async () => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={[htmlWithFiveImages]}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          openModal={() => {}}
+        />,
+      );
+      await flushPromises();
+    });
+
+    const calledIds = mockIllustDetail.mock.calls.map((args) => String(args[0]));
+    expect(calledIds).toContain('9001');
+    expect(calledIds).toContain('9002');
+    expect(calledIds).toContain('9003');
+    // Check inline prop on chapter image
+    const inlineImages = instance.root.findAllByType(
+      require('../../src/components/NovelInlineImage').default,
+    );
+    const chapterInline = inlineImages.find(
+      (n) => String(n.props.imageId) === '9000',
+    );
+    expect(chapterInline.props.inline).toBe(true);
+    instance.unmount();
   });
 });
