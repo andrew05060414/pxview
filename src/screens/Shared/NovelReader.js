@@ -1,5 +1,5 @@
 import React, { Component } from 'react';
-import { View, InteractionManager } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { connect } from 'react-redux';
 import { bindActionCreators } from 'redux';
 import { withTheme, Button } from 'react-native-paper';
@@ -7,8 +7,10 @@ import NovelViewer from '../../components/NovelViewer';
 import PXHeader from '../../components/PXHeader';
 import HeaderTextTitle from '../../components/HeaderTextTitle';
 import HeaderSettingsButton from '../../components/HeaderSettingsButton';
+import BookmarkNovelButton from '../../components/BookmarkNovelButton';
 import Loader from '../../components/Loader';
 import EmptyStateView from '../../components/EmptyStateView';
+import withWindowWidth from '../../components/withWindowWidth';
 import { connectLocalization } from '../../components/Localization';
 import * as novelTextActionCreators from '../../common/actions/novelText';
 import * as modalActionCreators from '../../common/actions/modal';
@@ -17,34 +19,66 @@ import { MODAL_TYPES, READING_DIRECTION_TYPES } from '../../common/constants';
 import { READING_PROGRESS } from '../../common/constants/actionTypes';
 import { globalStyles } from '../../styles';
 
+const styles = StyleSheet.create({
+  floatingHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 100,
+    elevation: 6,
+  },
+  headerRightContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  headerBookmarkContainer: {
+    marginRight: 8,
+    padding: 8,
+  },
+});
+
+export const resolveInitialNovelPageIndex = ({
+  parsedNovelText,
+  savedPageIndex,
+  novelReadingDirection,
+}) => {
+  if (!Array.isArray(parsedNovelText) || parsedNovelText.length === 0) {
+    return 0;
+  }
+  if (typeof savedPageIndex === 'number' && Number.isFinite(savedPageIndex)) {
+    return Math.min(
+      Math.max(Math.trunc(savedPageIndex), 0),
+      parsedNovelText.length - 1,
+    );
+  }
+  return novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
+    ? parsedNovelText.length - 1
+    : 0;
+};
+
 class NovelReader extends Component {
   constructor(props) {
     super(props);
     const { novelReadingDirection, parsedNovelText, savedPageIndex } = props;
-    let index = 0;
-    if (parsedNovelText) {
-      if (
-        savedPageIndex != null &&
-        savedPageIndex > 0 &&
-        savedPageIndex < parsedNovelText.length
-      ) {
-        index = savedPageIndex;
-      } else if (
-        novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-      ) {
-        index = parsedNovelText.length - 1;
-      }
-    }
-    this.state = { index };
+    const index = resolveInitialNovelPageIndex({
+      parsedNovelText,
+      savedPageIndex,
+      novelReadingDirection,
+    });
+    this.state = {
+      index,
+      showHeader: false,
+    };
   }
 
   componentDidMount() {
     const { fetchNovelText, clearNovelText, novelText, novelId } = this.props;
     if (!novelText || !novelText.text) {
       clearNovelText(novelId);
-      InteractionManager.runAfterInteractions(() => {
-        fetchNovelText(novelId);
-      });
+      fetchNovelText(novelId);
+    } else if (novelText.embeddedImagesIncomplete) {
+      fetchNovelText(novelId, true);
     }
   }
 
@@ -56,19 +90,11 @@ class NovelReader extends Component {
     } = this.props;
     const { parsedNovelText: prevParsedNovelText } = prevProps;
     if (parsedNovelText && !prevParsedNovelText) {
-      let index;
-      if (
-        savedPageIndex != null &&
-        savedPageIndex > 0 &&
-        savedPageIndex < parsedNovelText.length
-      ) {
-        index = savedPageIndex;
-      } else {
-        index =
-          novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-            ? parsedNovelText.length - 1
-            : 0;
-      }
+      const index = resolveInitialNovelPageIndex({
+        parsedNovelText,
+        savedPageIndex,
+        novelReadingDirection,
+      });
       this.setState({ index });
     }
   }
@@ -76,9 +102,7 @@ class NovelReader extends Component {
   handleOnRetry = () => {
     const { fetchNovelText, clearNovelText, novelId } = this.props;
     clearNovelText(novelId);
-    InteractionManager.runAfterInteractions(() => {
-      fetchNovelText(novelId);
-    });
+    fetchNovelText(novelId);
   };
 
   handleOnIndexChange = (index) => {
@@ -106,6 +130,12 @@ class NovelReader extends Component {
     openModal(MODAL_TYPES.NOVEL_SETTINGS);
   };
 
+  handleToggleHeader = () => {
+    this.setState((prevState) => ({
+      showHeader: !prevState.showHeader,
+    }));
+  };
+
   renderHeaderTitle = () => {
     const { parsedNovelText, novelReadingDirection } = this.props;
     const { index } = this.state;
@@ -120,9 +150,19 @@ class NovelReader extends Component {
     );
   };
 
-  renderHeaderRight = () => (
-    <HeaderSettingsButton onPress={this.handleOnPressOpenSettings} />
-  );
+  renderHeaderRight = () => {
+    const { novelItem } = this.props;
+    return (
+      <View style={styles.headerRightContainer}>
+        {novelItem && (
+          <View style={styles.headerBookmarkContainer}>
+            <BookmarkNovelButton item={novelItem} size={24} />
+          </View>
+        )}
+        <HeaderSettingsButton onPress={this.handleOnPressOpenSettings} />
+      </View>
+    );
+  };
 
   render() {
     const {
@@ -133,15 +173,15 @@ class NovelReader extends Component {
       i18n,
       theme,
     } = this.props;
-    const { index } = this.state;
+    const { index, showHeader } = this.state;
+    const hasCachedText = Boolean(novelText && novelText.text);
     const isLoading =
-      !novelText ||
-      !novelText.loaded ||
-      novelText.loading ||
+      (!hasCachedText && (!novelText || !novelText.loaded || novelText.loading)) ||
       (parsedNovelText && index === null);
     const isErrorOrEmpty =
       !isLoading &&
       (!parsedNovelText || !parsedNovelText.length);
+    const isHeaderVisible = showHeader || isLoading || isErrorOrEmpty;
 
     return (
       <View
@@ -150,13 +190,6 @@ class NovelReader extends Component {
           { backgroundColor: theme.colors.background },
         ]}
       >
-        <PXHeader
-          darkTheme
-          withShadow
-          showBackButton
-          headerTitle={parsedNovelText && this.renderHeaderTitle()}
-          headerRight={this.renderHeaderRight()}
-        />
         {isLoading && <Loader />}
         {isErrorOrEmpty && (
           <EmptyStateView
@@ -184,55 +217,77 @@ class NovelReader extends Component {
             index={index}
             fontSize={fontSize}
             lineHeight={lineHeight}
+            windowWidth={this.props.windowWidth}
+            windowHeight={this.props.windowHeight}
             onIndexChange={this.handleOnIndexChange}
             onPressPageLink={this.handleOnPressPageLink}
+            onToggleHeader={this.handleToggleHeader}
             sliderSide={this.props.sliderSide}
             sliderPercentageSide={this.props.sliderPercentageSide}
           />
+        )}
+        {isHeaderVisible && (
+          <View style={styles.floatingHeader}>
+            <PXHeader
+              darkTheme
+              withShadow
+              showBackButton
+              headerTitle={parsedNovelText && this.renderHeaderTitle()}
+              headerRight={this.renderHeaderRight()}
+            />
+          </View>
         )}
       </View>
     );
   }
 }
 
-export default withTheme(
-  connectLocalization(
-    connect(
-    () => {
-      const getParsedNovelText = makeGetParsedNovelText();
-      return (state, props) => {
-        const {
-          novelText,
-          novelSettings,
-          readingSettings,
-          readingProgress,
-        } = state;
-        const parsedNovelText = getParsedNovelText(state, props);
-        const novelId = props.novelId || props.route.params.novelId;
-        return {
-          novelText: novelText[novelId],
-          novelId,
-          parsedNovelText,
-          novelSettings,
-          novelReadingDirection: readingSettings.novelReadingDirection,
-          sliderSide: readingSettings.sliderSide || 'right',
-          sliderPercentageSide:
-            readingSettings.sliderPercentageSide ||
-            readingSettings.sliderSide ||
-            'right',
-          savedPageIndex:
-            readingProgress[novelId] != null
-              ? readingProgress[novelId].pageIndex
-              : null,
-        };
-      };
-    },
-    (dispatch) => ({
-      dispatch,
-      ...bindActionCreators(
-        { ...novelTextActionCreators, ...modalActionCreators },
-        dispatch,
-      ),
-    }),
-  )(NovelReader)),
+export default withWindowWidth(
+  withTheme(
+    connectLocalization(
+      connect(
+        () => {
+          const getParsedNovelText = makeGetParsedNovelText();
+          return (state, props) => {
+            const {
+              entities,
+              novelText,
+              novelSettings,
+              readingSettings,
+              readingProgress,
+            } = state;
+            const parsedNovelText = getParsedNovelText(state, props);
+            const novelId = props.novelId || props.route.params.novelId;
+            const novelItem =
+              (entities && entities.novels && entities.novels[novelId]) ||
+              (novelId ? { id: novelId, is_bookmarked: false } : null);
+            return {
+              novelText: novelText[novelId],
+              novelId,
+              novelItem,
+              parsedNovelText,
+              novelSettings,
+              novelReadingDirection: readingSettings.novelReadingDirection,
+              sliderSide: readingSettings.sliderSide || 'right',
+              sliderPercentageSide:
+                readingSettings.sliderPercentageSide ||
+                readingSettings.sliderSide ||
+                'right',
+              savedPageIndex:
+                readingProgress[novelId] != null
+                  ? readingProgress[novelId].pageIndex
+                  : null,
+            };
+          };
+        },
+        (dispatch) => ({
+          dispatch,
+          ...bindActionCreators(
+            { ...novelTextActionCreators, ...modalActionCreators },
+            dispatch,
+          ),
+        }),
+      )(NovelReader),
+    ),
+  ),
 );

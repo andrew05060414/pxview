@@ -1,7 +1,6 @@
 import React, { Component } from 'react';
-import { View, InteractionManager, StyleSheet } from 'react-native';
+import { View, StyleSheet, FlatList } from 'react-native';
 import { connect } from 'react-redux';
-import Carousel from 'react-native-snap-carousel';
 import { withTheme, Text } from 'react-native-paper';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import IllustItem from '../../components/IllustItem';
@@ -23,7 +22,11 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   image: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
     resizeMode: 'contain',
   },
   sliderContainer: {
@@ -48,11 +51,12 @@ const styles = StyleSheet.create({
 
 class RankingHorizontalList extends Component {
   componentDidMount() {
-    const { rankingMode, options, fetchRanking, clearRanking } = this.props;
-    InteractionManager.runAfterInteractions(() => {
-      clearRanking(rankingMode);
-      fetchRanking(rankingMode, options);
-    });
+    const { rankingMode, options, fetchRanking, clearRanking, items } = this.props;
+    if (items && items.length) {
+      return;
+    }
+    clearRanking(rankingMode);
+    fetchRanking(rankingMode, options);
   }
 
   componentDidUpdate(prevProps) {
@@ -126,6 +130,7 @@ class RankingHorizontalList extends Component {
           illustId={item.id}
           index={index}
           numColumns={columns}
+          windowWidth={windowWidth}
           onPressItem={() => this.handleOnPressItem(item)}
         />
       </View>
@@ -139,10 +144,11 @@ class RankingHorizontalList extends Component {
       rankingType,
       i18n,
       theme,
+      windowWidth,
     } = this.props;
-    const sliderWidth = globalStyleVariables.getWindowWidth();
-    const itemWidth =
-      globalStyleVariables.getWindowWidth() / 3 + ITEM_HORIZONTAL_PADDING * 2;
+    const currentWidth = windowWidth ?? globalStyleVariables.getWindowWidth();
+    const columns = getResponsiveGridColumns(currentWidth);
+    const itemWidth = currentWidth / columns + ITEM_HORIZONTAL_PADDING * 2;
     return (
       <View style={styles.container}>
         <View style={styles.titleContainer}>
@@ -164,18 +170,14 @@ class RankingHorizontalList extends Component {
         </View>
         {loading && <Loader />}
         {loaded && (
-          <Carousel
-            ref={(ref) => {
-              this.carousel = ref;
-            }}
+          <FlatList
+            horizontal
             data={items}
             renderItem={this.renderItem}
-            sliderWidth={sliderWidth}
-            itemWidth={itemWidth}
-            activeSlideAlignment="start"
-            enableMomentum
-            decelerationRate={0.9}
-            enableSnap={false}
+            keyExtractor={(item) => item.id.toString()}
+            showsHorizontalScrollIndicator={false}
+            snapToInterval={itemWidth}
+            decelerationRate="fast"
           />
         )}
       </View>
@@ -191,8 +193,8 @@ export default withTheme(
         return (state, props) => {
           const { ranking } = state;
           return {
-            ranking: ranking[props.rankingMode],
-            items: getRankingItems(state, props),
+            ranking: props.ranking || ranking[props.rankingMode],
+            items: props.items || getRankingItems(state, props),
           };
         };
       }, rankingActionCreators)(RankingHorizontalList),

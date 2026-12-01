@@ -794,19 +794,27 @@ export const makeGetNovelSeriesItems = () =>
     },
   );
 
+const selectCurrentNovelRawText = (state, props) => {
+  const novelId =
+    props.novelId ||
+    (props.route && props.route.params && props.route.params.novelId);
+  return state.novelText && novelId && state.novelText[novelId]
+    ? state.novelText[novelId].text || null
+    : null;
+};
+
+const selectNovelReadingDirection = (state) =>
+  state.readingSettings && state.readingSettings.novelReadingDirection;
+
 export const makeGetParsedNovelText = () =>
   createSelector(
-    [selectNovelText, selectReadingSettings, getProps],
-    (novelText, readingSettings, props) => {
-      const novelId = props.novelId || props.route.params.novelId;
-      if (novelText[novelId] && novelText[novelId].text) {
-        if (
-          readingSettings.novelReadingDirection ===
-          READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-        ) {
-          return parseNovelText(novelText[novelId].text).reverse();
+    [selectCurrentNovelRawText, selectNovelReadingDirection],
+    (rawText, novelReadingDirection) => {
+      if (rawText) {
+        if (novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT) {
+          return parseNovelText(rawText).reverse();
         }
-        return parseNovelText(novelText[novelId].text);
+        return parseNovelText(rawText);
       }
       return null;
     },
@@ -877,16 +885,19 @@ export const makeGetDetailItem = () =>
     const {
       illust_id: illustIdFromQS, // from deep link query string
       illustId, // from deep link params
+      id: idParam,
       items,
       index,
-    } = props.route.params;
+    } = props.route?.params || {};
+    const directId = illustIdFromQS ?? illustId ?? idParam;
     let id;
-    if (illustIdFromQS) {
-      id = parseInt(illustIdFromQS, 10);
-    } else if (illustId) {
-      id = parseInt(illustId, 10);
-    } else {
+    if (directId != null && directId !== '') {
+      id = parseInt(directId, 10);
+    } else if (Array.isArray(items) && items[index]) {
       id = items[index].id;
+    }
+    if (id == null || Number.isNaN(id)) {
+      return undefined;
     }
     return denormalize(id, Schemas.ILLUST, entities);
   });
@@ -898,14 +909,16 @@ export const makeGetDetailNovelItem = () =>
       novelId, // from deep link params
       items,
       index,
-    } = props.route.params;
+    } = props.route?.params || {};
+    const directId = novelIdFromQS ?? novelId;
     let id;
-    if (novelIdFromQS) {
-      id = parseInt(novelIdFromQS, 10);
-    } else if (novelId) {
-      id = parseInt(novelId, 10);
-    } else {
+    if (directId != null && directId !== '') {
+      id = parseInt(directId, 10);
+    } else if (Array.isArray(items) && items[index]) {
       id = items[index].id;
+    }
+    if (id == null || Number.isNaN(id)) {
+      return undefined;
     }
     return denormalize(id, Schemas.NOVEL, entities);
   });

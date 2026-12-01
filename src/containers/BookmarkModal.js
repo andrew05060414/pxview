@@ -15,13 +15,14 @@ import {
   Switch,
   Text,
   TextInput,
+  Snackbar,
 } from 'react-native-paper';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
-import Toast from 'react-native-easy-toast';
 import { connectLocalization } from '../components/Localization';
 import PXTouchable from '../components/PXTouchable';
 import Separator from '../components/Separator';
+import withWindowWidth from '../components/withWindowWidth';
 import { BOOKMARK_TYPES } from '../common/constants';
 import { globalStyleVariables } from '../styles';
 
@@ -45,9 +46,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
-  },
-  tagsContainer: {
-    maxHeight: globalStyleVariables.getWindowHeight() - 300,
   },
   newTagContainer: {
     padding: 10,
@@ -90,11 +88,23 @@ class BookmarkModal extends Component {
 
   constructor(props) {
     super(props);
+    const item = props.item;
+    let tags = [];
+    let selectedTagsCount = 0;
+    if (item && item.tags && item.tags.length) {
+      selectedTagsCount = this.countSelectedTags(item.tags);
+      tags = item.tags.map((tag) => ({
+        ...tag,
+        editable: !!(tag.is_registered || selectedTagsCount < MAX_TAGS_COUNT),
+      }));
+    }
     this.state = {
-      tags: [],
-      isPrivate: false,
-      selectedTagsCount: 0,
+      tags,
+      isPrivate: item ? item.restrict === 'private' : false,
+      selectedTagsCount,
       newTag: null,
+      toastVisible: !!props.initialToastVisible,
+      toastMessage: props.initialToastMessage || '',
     };
   }
 
@@ -131,7 +141,7 @@ class BookmarkModal extends Component {
     let selectedTagsCount = this.countSelectedTags(tags);
     if (!checkedTag.editable) {
       if (selectedTagsCount > MAX_TAGS_COUNT - 1) {
-        this.toast.show(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
+        this.showToast(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
       }
       return;
     }
@@ -155,6 +165,13 @@ class BookmarkModal extends Component {
     this.setState({
       tags: updatedTags,
       selectedTagsCount,
+    });
+  };
+
+  showToast = (message) => {
+    this.setState({
+      toastVisible: true,
+      toastMessage: message,
     });
   };
 
@@ -197,7 +214,7 @@ class BookmarkModal extends Component {
     } else {
       updatedTags = [newTagEntry, ...tags];
       if (this.countSelectedTags(updatedTags) > MAX_TAGS_COUNT) {
-        this.toast.show(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
+        this.showToast(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
         this.setState({
           newTag: null,
         });
@@ -272,7 +289,13 @@ class BookmarkModal extends Component {
                     <Icon name="plus" size={20} color={theme.colors.text} />
                   </PXTouchable>
                 </View>
-                <View style={styles.tagsContainer}>
+                <View
+                  style={{
+                    maxHeight:
+                      (this.props.windowHeight ||
+                        globalStyleVariables.getWindowHeight()) - 300,
+                  }}
+                >
                   <FlatList
                     data={tags}
                     keyExtractor={(item) => item.name}
@@ -328,10 +351,18 @@ class BookmarkModal extends Component {
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
-        <Toast ref={(ref) => (this.toast = ref)} />
+        <Snackbar
+          visible={this.state.toastVisible}
+          onDismiss={() => this.setState({ toastVisible: false })}
+          duration={Snackbar.DURATION_SHORT}
+        >
+          {this.state.toastMessage}
+        </Snackbar>
       </Modal>
     );
   }
 }
 
-export default withTheme(connectLocalization(BookmarkModal));
+export default withWindowWidth(
+  withTheme(connectLocalization(BookmarkModal)),
+);

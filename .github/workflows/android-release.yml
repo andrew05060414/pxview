@@ -5,136 +5,103 @@ on:
     types: [published]
   workflow_dispatch:
 
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
 permissions:
   contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node 14
+      - name: Set up Node 24
         uses: actions/setup-node@v4
         with:
-          node-version: 14.21.3
-
-      # lockfileVersion 3 requires npm 9+; npm 9 still supports Node 14.21.
-      - name: Upgrade npm for lockfile v3
-        run: npm install -g npm@9
+          node-version: '24'
+          cache: 'npm'
 
       - name: Install JS dependencies
-        # legacy-peer-deps: RN 0.63-era packages declare stale peer ranges
-        # (e.g. react-native-elements wants react-native-vector-icons 4.x)
-        run: npm ci --legacy-peer-deps
+        run: npm ci
 
-      # Older RN libs (photo-view-ex) use pre-AndroidX support annotations;
-      # jetifier rewrites them to androidx.* so javac can compile.
-      - name: Jetify Android dependencies
-        run: npx jetify
+      - name: Verify dependency tree
+        run: npm run verify:dependencies
 
-      - name: Set up JDK 11
+      - name: Run Jest gate
+        run: node scripts/jest-gate.js
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '11'
+          java-version: '21'
+          cache: 'gradle'
 
-      - name: Run tests
-        run: npx jest
-
-      - name: Bundle JS
-        run: sh ./scripts/bundle-android-release.sh
-
-      # google-services.json is gitignored locally; a placeholder with the
-      # right package name is enough for the google-services plugin at build
-      # time (same approach as the retired copilot cloud-build branch).
-      - name: Create placeholder google-services.json
-        run: |
-          cat > android/app/google-services.json <<'EOF'
-          {
-            "project_info": {
-              "project_number": "123456789012",
-              "project_id": "pxview-ci-placeholder",
-              "storage_bucket": "pxview-ci-placeholder.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:123456789012:android:1234567890abcdef1234567890abcdef",
-                  "android_client_info": {
-                    "package_name": "com.utopia.pxviewr"
-                  }
-                },
-                "oauth_client": [],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyA12345678901234567890123456789012"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
-
-      # AGP 3.5.3 auto-discovers NDK under $ANDROID_HOME/ndk* even with the
-      # env vars cleared; runners ship NDK 29+ whose toolchain layout it
-      # cannot use (arm-linux-androideabi prefix removed). The local builds
-      # succeed precisely because no NDK is installed, so match that: with no
-      # NDK present AGP skips stripReleaseDebugSymbols and the (doNotStrip'd)
-      # native libs ship as-is.
-      - name: Remove runner NDK (AGP 3.5 incompatible)
-        run: rm -rf ${ANDROID_HOME}/ndk ${ANDROID_HOME}/ndk-bundle
-
-      - name: Build release APK
+      - name: Build universal release APK (all 4 ABIs)
         working-directory: android
-        env:
-          ANDROID_NDK_HOME: ''
-          ANDROID_NDK_ROOT: ''
         run: |
           chmod +x gradlew
-          # clean runs in its own invocation; see pxview-build skill pitfall
-          ./gradlew clean --no-daemon
-          ./gradlew assembleRelease --no-daemon \
-            -x bundleReleaseJsAndAssets \
-            "-PPXVIEWR_RELEASE_STORE_FILE=$PWD/app/debug.keystore" \
-            "-PPXVIEWR_RELEASE_STORE_PASSWORD=android" \
-            "-PPXVIEWR_RELEASE_KEY_ALIAS=androiddebugkey" \
-            "-PPXVIEWR_RELEASE_KEY_PASSWORD=android"
+          for attempt in 1 2; do
+            ./gradlew assembleRelease --no-daemon \
+              "-PPXVIEWR_RELEASE_STORE_FILE=$PWD/app/debug.keystore" \
+              "-PPXVIEWR_RELEASE_STORE_PASSWORD=android" \
+              "-PPXVIEWR_RELEASE_KEY_ALIAS=androiddebugkey" \
+              "-PPXVIEWR_RELEASE_KEY_PASSWORD=android" && break
+            if [ "$attempt" -eq 2 ]; then
+              exit 1
+            fi
+            echo "Gradle build failed on attempt $attempt; retrying in 15s..."
+            sleep 15
+          done
 
-      # Release assets get a stable, versioned download name instead of the
-      # gradle default (app-release.apk): PxViewR-<tag>.apk for releases,
-      # PxViewR-<short-sha>.apk for manual dispatch runs.
-      - name: Rename APK
+      - name: Verify APK ABI coverage (split + universal)
         run: |
+          RELEASE_DIR="android/app/build/outputs/apk/release"
+          UNIVERSAL_APK="$RELEASE_DIR/app-universal-release.apk"
+          ARM64_APK="$RELEASE_DIR/app-arm64-v8a-release.apk"
+          for apk in "$UNIVERSAL_APK" "$ARM64_APK" "$RELEASE_DIR/app-armeabi-v7a-release.apk"; do
+            [ -f "$apk" ] || { echo "Missing expected APK: $apk"; exit 1; }
+          done
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            unzip -l "$UNIVERSAL_APK" | grep -q "lib/$abi/" || { echo "Missing ABI $abi in $UNIVERSAL_APK"; exit 1; }
+          done
+          unzip -l "$ARM64_APK" | grep -q "lib/arm64-v8a/" || { echo "Missing arm64-v8a in $ARM64_APK"; exit 1; }
+          if unzip -l "$ARM64_APK" | grep -qE "lib/(armeabi-v7a|x86|x86_64)/"; then
+            echo "Unexpected extra ABI in $ARM64_APK"
+            exit 1
+          fi
+
+      - name: Rename APKs
+        run: |
+          RELEASE_DIR="android/app/build/outputs/apk/release"
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             SUFFIX="$GITHUB_REF_NAME"
           else
             SUFFIX="$(git rev-parse --short HEAD)"
           fi
-          mv android/app/build/outputs/apk/release/app-release.apk \
-            "android/app/build/outputs/apk/release/PxViewR-$SUFFIX.apk"
-          ls -la android/app/build/outputs/apk/release/
+          mv "$RELEASE_DIR/app-arm64-v8a-release.apk" "$RELEASE_DIR/PxViewR-$SUFFIX-arm64-v8a.apk"
+          mv "$RELEASE_DIR/app-armeabi-v7a-release.apk" "$RELEASE_DIR/PxViewR-$SUFFIX-armeabi-v7a.apk"
+          mv "$RELEASE_DIR/app-universal-release.apk" "$RELEASE_DIR/PxViewR-$SUFFIX-universal.apk"
+          rm -f "$RELEASE_DIR"/app-*-release.apk
+          ls -lh "$RELEASE_DIR"/PxViewR-*.apk
 
       - name: Attach APK to release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/apk/release/PxViewR-*.apk
 
       - name: Upload APK artifact
         if: github.event_name != 'release'
         uses: actions/upload-artifact@v4
         with:
           name: pxviewr-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/app/build/outputs/apk/release/PxViewR-*.apk
           if-no-files-found: error
