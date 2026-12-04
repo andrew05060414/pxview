@@ -8,6 +8,8 @@ import {
 import { addSearchHistory } from '../../src/common/actions/searchHistory';
 import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
 import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
+import { setInitialRoute } from '../../src/common/actions/initialScreenSettings';
+import { SCREENS } from '../../src/common/constants';
 import { AUTH_LOGIN, AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
 jest.mock('redux-persist-filesystem-storage', () => ({
@@ -993,5 +995,211 @@ describe('legacy migration with a failed key read', () => {
       name: 'v4-user',
     });
     expect(partialLegacy.map.size).toBe(0);
+  });
+
+  test('PX2581-F10: post-migrate initialScreenSettings baseline restores v5 choice when user did not edit', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'reduxPersist:initialScreenSettings',
+        JSON.stringify({ routeName: SCREENS.Ranking }),
+      ],
+      [
+        'persist:root',
+        JSON.stringify({
+          initialScreenSettings: JSON.stringify({
+            routeName: SCREENS.Recommended,
+          }),
+          _persist: JSON.stringify({ version: 0, rehydrated: true }),
+        }),
+      ],
+    ]);
+    const failed = failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(failed()).toBe(1);
+    expect(first.store.getState().initialScreenSettings.routeName).toBe(
+      SCREENS.RankingPreview,
+    );
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().initialScreenSettings.routeName).toBe(
+      SCREENS.Recommended,
+    );
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('PX2581-F10: preserves user edit to initialScreenSettings over v5 and keeps persist:root when baseline fails', async () => {
+    const editedFile = createInMemoryKv();
+    const editedLegacy = createInMemoryKv([
+      [
+        'reduxPersist:initialScreenSettings',
+        JSON.stringify({ routeName: SCREENS.Ranking }),
+      ],
+      [
+        'persist:root',
+        JSON.stringify({
+          initialScreenSettings: JSON.stringify({
+            routeName: SCREENS.Recommended,
+          }),
+          _persist: JSON.stringify({ version: 0, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(editedLegacy, 'persist:root');
+
+    const firstEdited = await boot({
+      fileStorage: editedFile,
+      legacyStorage: editedLegacy,
+    });
+    expect(firstEdited.store.getState().initialScreenSettings.routeName).toBe(
+      SCREENS.RankingPreview,
+    );
+    firstEdited.persistor.persist();
+    firstEdited.store.dispatch(setInitialRoute(SCREENS.Trending));
+    await firstEdited.persistor.flush();
+    firstEdited.persistor.pause();
+
+    restoreReads(editedLegacy);
+    const secondEdited = await boot({
+      fileStorage: editedFile,
+      legacyStorage: editedLegacy,
+    });
+    expect(secondEdited.store.getState().initialScreenSettings.routeName).toBe(
+      SCREENS.Trending,
+    );
+    expect(editedLegacy.map.has('persist:root')).toBe(false);
+
+    // Without a persisted baseline, RankingPreview != default Recommended cannot be proven untouched,
+    // so persist:root must be retained instead of deleting unconfirmed v5 Recommended.
+    const unconfirmedFile = createInMemoryKv();
+    const realSetItem = unconfirmedFile.setItem;
+    unconfirmedFile.setItem = jest.fn((key, val) =>
+      key === LEGACY_BASELINE_KEY
+        ? Promise.resolve()
+        : realSetItem(key, val),
+    );
+    const unconfirmedLegacy = createInMemoryKv([
+      [
+        'reduxPersist:initialScreenSettings',
+        JSON.stringify({ routeName: SCREENS.Ranking }),
+      ],
+      [
+        'persist:root',
+        JSON.stringify({
+          initialScreenSettings: JSON.stringify({
+            routeName: SCREENS.Recommended,
+          }),
+          _persist: JSON.stringify({ version: 0, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(unconfirmedLegacy, 'persist:root');
+
+    const firstUnconfirmed = await boot({
+      fileStorage: unconfirmedFile,
+      legacyStorage: unconfirmedLegacy,
+    });
+    expect(firstUnconfirmed.store.getState().initialScreenSettings.routeName).toBe(
+      SCREENS.RankingPreview,
+    );
+
+    restoreReads(unconfirmedLegacy);
+    const secondUnconfirmed = await boot({
+      fileStorage: unconfirmedFile,
+      legacyStorage: unconfirmedLegacy,
+    });
+    expect(
+      secondUnconfirmed.store.getState().initialScreenSettings.routeName,
+    ).toBe(SCREENS.RankingPreview);
+    expect(unconfirmedLegacy.map.has('persist:root')).toBe(true);
+  });
+
+  test('PX2581-F10: merges autoMergeLevel2 defaults in baseline and preserves v4-only migration behavior', async () => {
+    const partialScalarFile = createInMemoryKv();
+    const partialScalarLegacy = createInMemoryKv([
+      ['reduxPersist:novelSettings', JSON.stringify({ fontSize: 16 })],
+      [
+        'persist:root',
+        JSON.stringify({
+          novelSettings: JSON.stringify({ fontSize: 22, lineHeight: 1.8 }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(partialScalarLegacy, 'persist:root');
+
+    const firstPartial = await boot({
+      fileStorage: partialScalarFile,
+      legacyStorage: partialScalarLegacy,
+    });
+    expect(firstPartial.store.getState().novelSettings.fontSize).toBe(16);
+
+    restoreReads(partialScalarLegacy);
+    const secondPartial = await boot({
+      fileStorage: partialScalarFile,
+      legacyStorage: partialScalarLegacy,
+    });
+    expect(secondPartial.store.getState().novelSettings).toEqual({
+      fontSize: 22,
+      lineHeight: 1.8,
+    });
+    expect(partialScalarLegacy.map.has('persist:root')).toBe(false);
+
+    const v4OnlyFile = createInMemoryKv();
+    const v4OnlyLegacy = createInMemoryKv([
+      [
+        'reduxPersist:initialScreenSettings',
+        JSON.stringify({ routeName: SCREENS.Ranking }),
+      ],
+      ['reduxPersist:novelSettings', JSON.stringify({ fontSize: 18, lineHeight: 1.5 })],
+      [
+        'reduxPersist:entities',
+        JSON.stringify({
+          illusts: {},
+          novels: {},
+          users: {
+            '123': {
+              id: 123,
+              name: 'muted-user',
+              profile_image_urls: { medium: 'https://example.com/u.jpg' },
+            },
+          },
+        }),
+      ],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [123] })],
+    ]);
+    failReads(v4OnlyLegacy, 'reduxPersist:novelSettings');
+
+    const firstV4Only = await boot({
+      fileStorage: v4OnlyFile,
+      legacyStorage: v4OnlyLegacy,
+    });
+    expect(firstV4Only.store.getState().initialScreenSettings.routeName).toBe(
+      SCREENS.RankingPreview,
+    );
+    expect(firstV4Only.store.getState().muteUsers.items).toEqual([
+      {
+        id: 123,
+        name: 'muted-user',
+        profile_image_urls: { medium: 'https://example.com/u.jpg' },
+      },
+    ]);
+
+    restoreReads(v4OnlyLegacy);
+    const secondV4Only = await boot({
+      fileStorage: v4OnlyFile,
+      legacyStorage: v4OnlyLegacy,
+    });
+    expect(secondV4Only.store.getState().initialScreenSettings.routeName).toBe(
+      SCREENS.RankingPreview,
+    );
+    expect(secondV4Only.store.getState().novelSettings).toEqual({
+      fontSize: 18,
+      lineHeight: 1.5,
+    });
+    expect(v4OnlyLegacy.map.size).toBe(0);
   });
 });
