@@ -2,6 +2,10 @@
 // fails during the AsyncStorage -> file storage migration must be kept, and a
 // later launch must retry it instead of deleting it as "already migrated".
 import { LEGACY_PENDING_KEY } from '../../src/common/store/getStoredStateMigrateToFileSystemStorage';
+import { addSearchHistory } from '../../src/common/actions/searchHistory';
+import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
+import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
+import { AUTH_LOGIN } from '../../src/common/constants/actionTypes';
 
 jest.mock('redux-persist-filesystem-storage', () => ({
   getItem: jest.fn(() => Promise.resolve(null)),
@@ -333,5 +337,175 @@ describe('legacy migration with a failed key read', () => {
     expect(store.getState().searchHistory.items).toEqual(['my saved query']);
     expect(legacyStorage.map.size).toBe(0);
     expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('PX2581-F1 (v4): retry merges recovered searchHistory without overwriting searches added after upgrade', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+      [
+        'reduxPersist:searchHistory',
+        JSON.stringify({ items: ['old search', 'shared query'] }),
+      ],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.store.dispatch(addSearchHistory('shared query'));
+    first.store.dispatch(addSearchHistory('new search'));
+    await first.persistor.flush();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().searchHistory.items).toEqual([
+      'new search',
+      'shared query',
+      'old search',
+    ]);
+    expect(second.store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('PX2581-F1 (v5): retry of failed persist:root preserves post-upgrade writes, entities, and user-changed settings', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          theme: JSON.stringify({ name: 'dark' }),
+          novelSettings: JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+          searchHistory: JSON.stringify({ items: ['old v5 search'] }),
+          highlightTags: JSON.stringify({ items: ['old tag'] }),
+          entities: JSON.stringify({
+            users: {
+              1: { id: 1, name: 'OldArtist', profile_image_urls: {} },
+            },
+            illusts: {
+              101: { id: 101, user: 1, title: 'OldIllust' },
+            },
+            novels: {},
+          }),
+          browsingHistoryIllusts: JSON.stringify({ items: [101] }),
+          auth: JSON.stringify({
+            user: { id: 42, name: 'OldUser' },
+            loaded: true,
+          }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.store.dispatch(addSearchHistory('new v5 search'));
+    first.store.dispatch(
+      setNovelSettings({ fontSize: 20, lineHeight: 1.2 }),
+    );
+    first.store.dispatch({
+      type: 'TEST_ADD_ENTITIES',
+      payload: {
+        entities: {
+          users: { 2: { id: 2, name: 'NewArtist', profile_image_urls: {} } },
+          illusts: { 202: { id: 202, user: 2, title: 'NewIllust' } },
+        },
+      },
+    });
+    first.store.dispatch(addBrowsingHistoryIllusts(202));
+    await first.persistor.flush();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    const state = second.store.getState();
+    expect(state.searchHistory.items).toEqual([
+      'new v5 search',
+      'old v5 search',
+    ]);
+    expect(state.highlightTags.items).toEqual(['old tag']);
+    expect(state.browsingHistoryIllusts.items).toEqual([202, 101]);
+    expect(state.entities.illusts[101].title).toBe('OldIllust');
+    expect(state.entities.illusts[202].title).toBe('NewIllust');
+    expect(state.theme).toEqual({ name: 'dark' });
+    expect(state.novelSettings.fontSize).toBe(20);
+    expect(state.auth.user.id).toBe(42);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('PX2581-F2: when pending record write fails silently, second launch does not delete unmigrated searchHistory', async () => {
+    const fileStorage = createInMemoryKv();
+    const writeFile = fileStorage.setItem;
+    fileStorage.setItem = jest.fn((key, val) =>
+      key === LEGACY_PENDING_KEY ? Promise.resolve() : writeFile(key, val),
+    );
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    await first.persistor.flush();
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(true);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    const hasMigrated = second.store
+      .getState()
+      .searchHistory.items.includes('my saved query');
+    const stillInLegacy = legacyStorage.map.has('reduxPersist:searchHistory');
+    expect(hasMigrated || stillInLegacy).toBe(true);
+    expect(second.store.getState().highlightTags.items).toEqual(['saved tag']);
+  });
+
+  test('PX2581-F2: when all migration metadata writes fail silently, second launch preserves all unconfirmed legacy keys', async () => {
+    const fileStorage = createInMemoryKv();
+    const writeFile = fileStorage.setItem;
+    fileStorage.setItem = jest.fn((key, val) =>
+      key === 'persist:root' ? writeFile(key, val) : Promise.resolve(),
+    );
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    await first.persistor.flush();
+    expect(legacyStorage.map.size).toBe(2);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(true);
+  });
+
+  test('PX2581-F1 (v5): retry does not overwrite an account logged in after upgrade', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({
+            user: { id: 42, name: 'OldUser' },
+            loaded: true,
+          }),
+          searchHistory: JSON.stringify({ items: ['old'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: {
+        user: { id: 99, name: 'NewUser' },
+        timestamp: 123456,
+      },
+    });
+    await first.persistor.flush();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().auth.user.id).toBe(99);
+    expect(second.store.getState().searchHistory.items).toEqual(['old']);
   });
 });
