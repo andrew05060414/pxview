@@ -601,8 +601,27 @@ export default function getStoredStateMigrateToFileSystemStorage(
       });
     };
 
-    const buildInitialBaseline = (state) => {
-      const slices = state && typeof state === 'object' ? state : {};
+    const isPlainObject = (value) =>
+      value !== null && !Array.isArray(value) && typeof value === 'object';
+
+    const buildInitialBaseline = async (state) => {
+      let migratedState = state;
+      if (
+        migratedState &&
+        currentConfig &&
+        typeof currentConfig.migrate === 'function'
+      ) {
+        try {
+          migratedState = await currentConfig.migrate(
+            migratedState,
+            currentConfig.version,
+          );
+        } catch (_migrateErr) {
+          migratedState = state;
+        }
+      }
+      const slices =
+        migratedState && typeof migratedState === 'object' ? migratedState : {};
       const baseDefault =
         defaultState && typeof defaultState === 'object' ? defaultState : {};
       const baselineKeys =
@@ -614,15 +633,20 @@ export default function getStoredStateMigrateToFileSystemStorage(
             ]).filter((key) => key !== '_persist');
       const baseline = {};
       baselineKeys.forEach((sliceKey) => {
-        if (
+        const hasMigratedSlice =
           Object.prototype.hasOwnProperty.call(slices, sliceKey) &&
-          slices[sliceKey] !== undefined
-        ) {
-          baseline[sliceKey] = slices[sliceKey];
-        } else if (
+          slices[sliceKey] !== undefined;
+        const hasDefaultSlice =
           Object.prototype.hasOwnProperty.call(baseDefault, sliceKey) &&
-          baseDefault[sliceKey] !== undefined
-        ) {
+          baseDefault[sliceKey] !== undefined;
+        if (hasMigratedSlice) {
+          const sliceVal = slices[sliceKey];
+          const defaultVal = hasDefaultSlice ? baseDefault[sliceKey] : undefined;
+          baseline[sliceKey] =
+            isPlainObject(defaultVal) && isPlainObject(sliceVal)
+              ? { ...defaultVal, ...sliceVal }
+              : sliceVal;
+        } else if (hasDefaultSlice) {
           baseline[sliceKey] = baseDefault[sliceKey];
         }
       });
@@ -685,10 +709,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
           try {
             const existingBaseline = await readMigrationBaseline(markerStorage);
             if (!existingBaseline) {
-              await writeMigrationBaseline(
-                markerStorage,
-                buildInitialBaseline(state),
-              );
+              const initialBaseline = await buildInitialBaseline(state);
+              await writeMigrationBaseline(markerStorage, initialBaseline);
             }
           } catch (_err) {
             // Leave baseline absent if persistence fails; never fabricate later.
