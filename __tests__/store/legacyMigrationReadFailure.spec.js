@@ -1,7 +1,10 @@
 // Regression tests for PX-2581 / weekly review PX-2420: a legacy key whose read
 // fails during the AsyncStorage -> file storage migration must be kept, and a
 // later launch must retry it instead of deleting it as "already migrated".
-import { LEGACY_PENDING_KEY } from '../../src/common/store/getStoredStateMigrateToFileSystemStorage';
+import {
+  LEGACY_BASELINE_KEY,
+  LEGACY_PENDING_KEY,
+} from '../../src/common/store/getStoredStateMigrateToFileSystemStorage';
 import { addSearchHistory } from '../../src/common/actions/searchHistory';
 import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
 import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
@@ -614,6 +617,215 @@ describe('legacy migration with a failed key read', () => {
     expect(second.store.getState().searchHistory.items).toEqual([
       'old v5 search',
     ]);
+    expect(legacyStorage.map.size).toBe(0);
+  });
+
+  test('PX2581-F5: v5 root with empty searchHistory does not delete unread v4 searchHistory and second launch migrates it', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          searchHistory: JSON.stringify({ items: [] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      [
+        'reduxPersist:searchHistory',
+        JSON.stringify({ items: ['v4-only search'] }),
+      ],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    const firstReadCalls = legacyStorage.getItem.mock.calls.filter(
+      ([key]) => key === 'reduxPersist:searchHistory',
+    ).length;
+    expect(firstReadCalls).toBe(0);
+    expect(first.store.getState().searchHistory.items).toEqual([]);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+
+    const second = await boot({ fileStorage, legacyStorage });
+    const secondReadCalls = legacyStorage.getItem.mock.calls.filter(
+      ([key]) => key === 'reduxPersist:searchHistory',
+    ).length;
+    expect(secondReadCalls).toBe(1);
+    expect(second.store.getState().searchHistory.items).toEqual([
+      'v4-only search',
+    ]);
+    expect(legacyStorage.map.size).toBe(0);
+  });
+
+  test('PX2581-F5: retry merges recovered v4 and v5 values for the same slice without dropping v4 items', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          searchHistory: JSON.stringify({ items: ['v5 search'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      ['reduxPersist:searchHistory', JSON.stringify({ items: ['v4 search'] })],
+    ]);
+    const realGetItem = legacyStorage.getItem;
+    let failFirstReads = true;
+    legacyStorage.getItem = jest.fn((key) => {
+      if (
+        failFirstReads &&
+        (key === 'persist:root' || key === 'reduxPersist:searchHistory')
+      ) {
+        return Promise.reject(new Error('simulated first read failure'));
+      }
+      return realGetItem(key);
+    });
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().searchHistory.items).toEqual([]);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+
+    failFirstReads = false;
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().searchHistory.items).toEqual([
+      'v5 search',
+      'v4 search',
+    ]);
+    expect(legacyStorage.map.size).toBe(0);
+  });
+
+  test('PX2581-F6: repeated retry preserves the original baseline and keeps post-upgrade scalar edits', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+      [
+        'reduxPersist:novelSettings',
+        JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+      ],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:novelSettings', 2);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().novelSettings.fontSize).toBe(14);
+    first.persistor.persist();
+    first.store.dispatch(setNovelSettings({ fontSize: 20, lineHeight: 1.2 }));
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().novelSettings.fontSize).toBe(20);
+    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(true);
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().novelSettings).toEqual({
+      fontSize: 20,
+      lineHeight: 1.2,
+    });
+    expect(legacyStorage.map.size).toBe(0);
+  });
+
+  test('PX2581-F6: silent baseline write failure restores untouched default scalar or preserves modified local value without deleting legacy key', async () => {
+    // Untouched default scalar still recovers legacy value.
+    const untouchedFile = createInMemoryKv();
+    const realSetUntouched = untouchedFile.setItem;
+    untouchedFile.setItem = jest.fn((key, val) =>
+      key === LEGACY_BASELINE_KEY
+        ? Promise.resolve()
+        : realSetUntouched(key, val),
+    );
+    const untouchedLegacy = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+      [
+        'reduxPersist:novelSettings',
+        JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+      ],
+    ]);
+    failReads(untouchedLegacy, 'reduxPersist:novelSettings');
+
+    const firstUntouched = await boot({
+      fileStorage: untouchedFile,
+      legacyStorage: untouchedLegacy,
+    });
+    expect(firstUntouched.store.getState().novelSettings.fontSize).toBe(14);
+    expect(untouchedFile.map.has(LEGACY_BASELINE_KEY)).toBe(false);
+
+    restoreReads(untouchedLegacy);
+    const secondUntouched = await boot({
+      fileStorage: untouchedFile,
+      legacyStorage: untouchedLegacy,
+    });
+    expect(secondUntouched.store.getState().novelSettings).toEqual({
+      fontSize: 18,
+      lineHeight: 1.5,
+    });
+    expect(untouchedLegacy.map.has('reduxPersist:novelSettings')).toBe(false);
+
+    // Modified local scalar without a persisted baseline must not be overwritten or lose legacy key.
+    const modifiedFile = createInMemoryKv();
+    const realSetModified = modifiedFile.setItem;
+    modifiedFile.setItem = jest.fn((key, val) =>
+      key === LEGACY_BASELINE_KEY
+        ? Promise.resolve()
+        : realSetModified(key, val),
+    );
+    const modifiedLegacy = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+      [
+        'reduxPersist:novelSettings',
+        JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+      ],
+    ]);
+    failReads(modifiedLegacy, 'reduxPersist:novelSettings');
+
+    const firstModified = await boot({
+      fileStorage: modifiedFile,
+      legacyStorage: modifiedLegacy,
+    });
+    firstModified.persistor.persist();
+    firstModified.store.dispatch(
+      setNovelSettings({ fontSize: 20, lineHeight: 1.2 }),
+    );
+    await firstModified.persistor.flush();
+    firstModified.persistor.pause();
+
+    restoreReads(modifiedLegacy);
+    const secondModified = await boot({
+      fileStorage: modifiedFile,
+      legacyStorage: modifiedLegacy,
+    });
+    expect(secondModified.store.getState().novelSettings).toEqual({
+      fontSize: 20,
+      lineHeight: 1.2,
+    });
+    expect(modifiedLegacy.map.has('reduxPersist:novelSettings')).toBe(true);
+  });
+
+  test('PX2581-F6: v4-only scalar beside a partial v5 root is retained on first launch and restored on second launch', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          highlightTags: JSON.stringify({ items: ['v5 tag'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      [
+        'reduxPersist:novelSettings',
+        JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+      ],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().highlightTags.items).toEqual(['v5 tag']);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(true);
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().novelSettings).toEqual({
+      fontSize: 18,
+      lineHeight: 1.5,
+    });
     expect(legacyStorage.map.size).toBe(0);
   });
 });
