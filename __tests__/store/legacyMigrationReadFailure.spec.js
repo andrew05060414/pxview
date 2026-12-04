@@ -828,4 +828,170 @@ describe('legacy migration with a failed key read', () => {
     });
     expect(legacyStorage.map.size).toBe(0);
   });
+
+  test('PX2581-F7: preserves post-upgrade scalar edits dispatched concurrently during first-launch cleanup', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+      [
+        'reduxPersist:novelSettings',
+        JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+      ],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:novelSettings');
+
+    let app;
+    let dispatchedDuringCleanup = false;
+    const realRemoveMany = legacyStorage.removeMany;
+    legacyStorage.removeMany = jest.fn(async (keys) => {
+      if (!dispatchedDuringCleanup && app) {
+        dispatchedDuringCleanup = true;
+        app.store.dispatch(setNovelSettings({ fontSize: 20, lineHeight: 1.2 }));
+      }
+      return realRemoveMany(keys);
+    });
+
+    app = configureStore({
+      fileStorage,
+      legacyStorage,
+      fileSystem: createFakeFs(fileStorage.map),
+      runSagas: false,
+    });
+    await app.persistor.legacyCleanupPromise;
+    expect(dispatchedDuringCleanup).toBe(true);
+    app.persistor.persist();
+    await app.persistor.flush();
+    app.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().novelSettings).toEqual({
+      fontSize: 20,
+      lineHeight: 1.2,
+    });
+    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(false);
+  });
+
+  test('PX2581-F7: transient baseline write failure does not backfill from launch 2 state or clobber user edit', async () => {
+    const fileStorage = createInMemoryKv();
+    let failBaselineOnce = true;
+    const realSetItem = fileStorage.setItem;
+    fileStorage.setItem = jest.fn((key, val) => {
+      if (key === LEGACY_BASELINE_KEY && failBaselineOnce) {
+        failBaselineOnce = false;
+        return Promise.resolve();
+      }
+      return realSetItem(key, val);
+    });
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+      [
+        'reduxPersist:novelSettings',
+        JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+      ],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:novelSettings');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(fileStorage.map.has(LEGACY_BASELINE_KEY)).toBe(false);
+    first.persistor.persist();
+    first.store.dispatch(setNovelSettings({ fontSize: 20, lineHeight: 1.2 }));
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().novelSettings).toEqual({
+      fontSize: 20,
+      lineHeight: 1.2,
+    });
+    expect(fileStorage.map.has(LEGACY_BASELINE_KEY)).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(true);
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().novelSettings).toEqual({
+      fontSize: 20,
+      lineHeight: 1.2,
+    });
+    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(true);
+  });
+
+  test('PX2581-F8: retains malformed v4 JSON key without deleting it while migrating readable siblings', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+      ['reduxPersist:novelSettings', '{not valid json'],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(false);
+    expect(legacyStorage.map.get('reduxPersist:novelSettings')).toBe(
+      '{not valid json',
+    );
+    expect(pendingRecord(fileStorage)).toEqual(['reduxPersist:novelSettings']);
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(legacyStorage.map.get('reduxPersist:novelSettings')).toBe(
+      '{not valid json',
+    );
+    expect(pendingRecord(fileStorage)).toEqual(['reduxPersist:novelSettings']);
+  });
+
+  test('PX2581-F9: v5 explicit logged-out user: null blocks stale v4 auth while missing v5 auth still restores v4 auth', async () => {
+    const loggedOutFile = createInMemoryKv();
+    const loggedOutLegacy = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({ user: null, loaded: true }),
+          _persist: JSON.stringify({ version: 3, rehydrated: true }),
+        }),
+      ],
+      [
+        'reduxPersist:auth',
+        JSON.stringify({ user: { id: 41, name: 'v4-user' } }),
+      ],
+    ]);
+
+    const loggedOutFirst = await boot({
+      fileStorage: loggedOutFile,
+      legacyStorage: loggedOutLegacy,
+    });
+    expect(loggedOutFirst.store.getState().auth.user).toBeNull();
+
+    const loggedOutSecond = await boot({
+      fileStorage: loggedOutFile,
+      legacyStorage: loggedOutLegacy,
+    });
+    expect(loggedOutSecond.store.getState().auth.user).toBeNull();
+    expect(loggedOutLegacy.map.size).toBe(0);
+
+    const partialFile = createInMemoryKv();
+    const partialLegacy = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          highlightTags: JSON.stringify({ items: ['v5 tag'] }),
+          _persist: JSON.stringify({ version: 3, rehydrated: true }),
+        }),
+      ],
+      [
+        'reduxPersist:auth',
+        JSON.stringify({ user: { id: 41, name: 'v4-user' } }),
+      ],
+    ]);
+
+    await boot({ fileStorage: partialFile, legacyStorage: partialLegacy });
+    const partialSecond = await boot({
+      fileStorage: partialFile,
+      legacyStorage: partialLegacy,
+    });
+    expect(partialSecond.store.getState().auth.user).toEqual({
+      id: 41,
+      name: 'v4-user',
+    });
+    expect(partialLegacy.map.size).toBe(0);
+  });
 });
