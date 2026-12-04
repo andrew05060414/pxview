@@ -5,7 +5,7 @@ import { LEGACY_PENDING_KEY } from '../../src/common/store/getStoredStateMigrate
 import { addSearchHistory } from '../../src/common/actions/searchHistory';
 import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
 import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
-import { AUTH_LOGIN } from '../../src/common/constants/actionTypes';
+import { AUTH_LOGIN, AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
 jest.mock('redux-persist-filesystem-storage', () => ({
   getItem: jest.fn(() => Promise.resolve(null)),
@@ -513,5 +513,107 @@ describe('legacy migration with a failed key read', () => {
     const second = await boot({ fileStorage, legacyStorage });
     expect(second.store.getState().auth.user.id).toBe(99);
     expect(second.store.getState().searchHistory.items).toEqual(['old']);
+  });
+
+  test('PX2581-F2: once metadata writes recover after a failed first launch, next launch retries and migrates unconfirmed keys', async () => {
+    const fileStorage = createInMemoryKv();
+    const writeFile = fileStorage.setItem;
+    fileStorage.setItem = jest.fn((key, val) =>
+      key === 'persist:root' ? writeFile(key, val) : Promise.resolve(),
+    );
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    await first.persistor.flush();
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(true);
+
+    // Metadata writes recover and legacy reads succeed on subsequent launches.
+    fileStorage.setItem = writeFile;
+    restoreReads(legacyStorage);
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().searchHistory.items).toEqual([
+      'my saved query',
+    ]);
+    expect(second.store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().searchHistory.items).toEqual([
+      'my saved query',
+    ]);
+  });
+
+  test('PX2581-F3: v5 root migration does not confirm or delete unread v4 keys whose slice was absent from v5', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          highlightTags: JSON.stringify({ items: ['v5 tag'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      [
+        'reduxPersist:searchHistory',
+        JSON.stringify({ items: ['v4-only search'] }),
+      ],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    const searchReadCalls = legacyStorage.getItem.mock.calls.filter(
+      ([key]) => key === 'reduxPersist:searchHistory',
+    ).length;
+    expect(searchReadCalls).toBe(0);
+    expect(first.store.getState().highlightTags.items).toEqual(['v5 tag']);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().searchHistory.items).toEqual([
+      'v4-only search',
+    ]);
+    expect(second.store.getState().highlightTags.items).toEqual(['v5 tag']);
+    expect(legacyStorage.map.size).toBe(0);
+  });
+
+  test('PX2581-F4: retry of failed v5 persist:root does not undo an explicit AUTH_LOGOUT.SUCCESS persisted to file', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyUser = { id: 41, name: 'OldUser' };
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({ user: legacyUser, loaded: true }),
+          searchHistory: JSON.stringify({ items: ['old v5 search'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      [
+        'reduxPersist:auth',
+        JSON.stringify({ user: legacyUser, loaded: true }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().auth.user.id).toBe(41);
+
+    first.persistor.persist();
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    await first.persistor.flush();
+    first.persistor.pause();
+    expect(first.store.getState().auth.user).toBeNull();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().auth.user).toBeNull();
+    expect(second.store.getState().searchHistory.items).toEqual([
+      'old v5 search',
+    ]);
+    expect(legacyStorage.map.size).toBe(0);
   });
 });
