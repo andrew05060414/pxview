@@ -338,8 +338,12 @@ function normalizeLegacyAuth(authSlice) {
   return authSlice;
 }
 
-// Baseline field listing the slices the first launch restored from v5.
+// Baseline field listing the slices already written from v5 (first launch or
+// a later retry); a v4-only value read afterwards never replaces them.
 const BASELINE_V5_KEYS = '_v5Keys';
+// Baseline field listing collection slices already merged from a retried
+// persist:root, so a root kept for another slice is not re-merged each launch.
+const BASELINE_V5_WRITTEN = '_v5Written';
 
 const COLLECTION_SLICES = new Set([
   'entities',
@@ -367,20 +371,12 @@ const sameValue = (a, b) => stableStringify(a) === stableStringify(b);
 const isPlainRecord = (value) =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// True when `legacy` is already fully present in `current` (objects compare
-// field by field, so reducer defaults merged into `current` do not count).
-function containsValue(current, legacy) {
-  if (isPlainRecord(current) && isPlainRecord(legacy)) {
-    return Object.keys(legacy).every(
-      (k) => legacy[k] === undefined || sameValue(current[k], legacy[k]),
-    );
-  }
-  return sameValue(current, legacy);
-}
-
 // The single rule for a legacy slice recovered on a retry launch. Returns the
-// value to rehydrate and whether the legacy value is actually contained in it
-// (`confirmed`); only confirmed legacy keys may later be deleted.
+// value to rehydrate, whether the legacy value was written into it
+// (`written`), and whether the legacy key may later be deleted (`confirmed`).
+// A legacy key is confirmed only when its value was written; a value that is
+// not written keeps its key for the next launch, even if the file happens to
+// hold an equal value.
 //
 // - Collections (lists, muteUsers, entities) are unioned, file entries first,
 //   so the legacy entries are always contained.
@@ -388,7 +384,7 @@ function containsValue(current, legacy) {
 //   first-launch baseline (post-migrate, pre-user-edit) — or, without a
 //   baseline, is absent or the reducer default — the user has not touched it
 //   and the legacy value is written. Otherwise the user's value is kept and
-//   the legacy key is confirmed only if the user's value already contains it.
+//   the legacy key is kept for the next launch.
 //
 // Generation priority (v5 over v4): a slice that the first launch already
 // restored from v5 is never replaced by a v4-only value read later; that v4
@@ -402,26 +398,29 @@ function mergeRetriedSlice(
   fromV4Only = false,
 ) {
   if (legacySlice === undefined) {
-    return { value: fileSlice, confirmed: true };
+    return { value: fileSlice, written: false, confirmed: true };
   }
   if (fileSlice === undefined) {
-    return { value: legacySlice, confirmed: true };
+    return { value: legacySlice, written: true, confirmed: true };
   }
   const restoredFromV5 =
     baseline &&
     Array.isArray(baseline[BASELINE_V5_KEYS]) &&
     baseline[BASELINE_V5_KEYS].indexOf(key) !== -1;
   if (fromV4Only && restoredFromV5 && !COLLECTION_SLICES.has(key)) {
-    return { value: fileSlice, confirmed: true };
+    // Superseded by the newer generation already written (rule 1), exactly
+    // as when v4 and v5 are read together; the stale v4 key may go.
+    return { value: fileSlice, written: false, confirmed: true };
   }
+  const merge = (value) => ({ value, written: true, confirmed: true });
   if (key === 'entities') {
-    return { value: mergeEntities(legacySlice, fileSlice), confirmed: true };
+    return merge(mergeEntities(legacySlice, fileSlice));
   }
   if (key === 'muteUsers') {
-    return { value: mergeMuteUsers(legacySlice, fileSlice), confirmed: true };
+    return merge(mergeMuteUsers(legacySlice, fileSlice));
   }
   if (ITEMS_MERGE_SLICES.has(key)) {
-    return { value: mergeItemsSlice(legacySlice, fileSlice), confirmed: true };
+    return merge(mergeItemsSlice(legacySlice, fileSlice));
   }
   const hasBaseline =
     baseline && Object.prototype.hasOwnProperty.call(baseline, key);
@@ -429,9 +428,9 @@ function mergeRetriedSlice(
     ? sameValue(fileSlice, baseline[key])
     : defaultSlice !== undefined && sameValue(fileSlice, defaultSlice);
   if (untouched) {
-    return { value: legacySlice, confirmed: true };
+    return merge(legacySlice);
   }
-  return { value: fileSlice, confirmed: containsValue(fileSlice, legacySlice) };
+  return { value: fileSlice, written: false, confirmed: false };
 }
 
 // Legacy keys whose read failed are recorded here (in the new file storage)
@@ -563,6 +562,27 @@ function hasRestorableState(state) {
 //   on this launch; cleanup only deletes keys covered by a persisted receipt.
 // - `cleanupBlocked`: the pending record could not be read or written, so
 //   cleanup must not delete any legacy key this launch.
+// Fold the slices a retry wrote into the baseline. Called only after the
+// written state was read back from disk, so a crash before that leaves the
+// old baseline and the next launch simply redoes the same write.
+export async function applyMigrationBaselinePatch(storage, patch) {
+  if (!patch) {
+    return;
+  }
+  const current = (await readMigrationBaseline(storage)) || {};
+  const union = (field, keys) =>
+    uniqueSorted([
+      ...(Array.isArray(current[field]) ? current[field] : []),
+      ...(keys || []),
+    ]);
+  await writeMigrationBaseline(storage, {
+    ...current,
+    ...patch.slices,
+    [BASELINE_V5_KEYS]: union(BASELINE_V5_KEYS, patch.v5Keys),
+    [BASELINE_V5_WRITTEN]: union(BASELINE_V5_WRITTEN, patch.v5Written),
+  });
+}
+
 export default function getStoredStateMigrateToFileSystemStorage(
   v5Config,
   v4Config,
@@ -589,6 +609,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let knownV4Keys = null;
     // Slices this launch restored from a readable v5 root (first launch only).
     let v5SliceKeys = [];
+    // Baseline changes from slices a retry wrote; applied by configureStore
+    // only after the written state is verified on disk.
+    let baselinePatch = null;
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
 
@@ -736,6 +759,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           markerKeys,
           migratedKeys,
           cleanupBlocked,
+          baselinePatch,
         });
       }
       return state;
@@ -880,11 +904,22 @@ export default function getStoredStateMigrateToFileSystemStorage(
       // slices, as on a direct v4/v5 migration (they are idempotent).
       const { _persist, ...fileSlices } = fileState;
       const merged = { ...fileSlices };
+      const v5Written =
+        baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
+          ? baseline[BASELINE_V5_WRITTEN]
+          : [];
+      const patch = { slices: {}, v5Keys: [], v5Written: [] };
       combinedKeys.forEach((key) => {
+        // A collection already merged from this kept root is not merged again,
+        // so entries the user removed since then stay removed.
+        const v5Value =
+          COLLECTION_SLICES.has(key) && v5Written.indexOf(key) !== -1
+            ? undefined
+            : v5Slices[key];
         const legacySlice = combineLegacyGeneration(
           key,
           v4Slices[key],
-          v5Slices[key],
+          v5Value,
         );
         const result = mergeRetriedSlice(
           key,
@@ -892,9 +927,29 @@ export default function getStoredStateMigrateToFileSystemStorage(
           fileSlices[key],
           baseline,
           defaultState ? defaultState[key] : undefined,
-          !Object.prototype.hasOwnProperty.call(v5Slices, key),
+          v5Value === undefined,
         );
         merged[key] = result.value;
+        if (result.written) {
+          if (COLLECTION_SLICES.has(key)) {
+            if (v5Value !== undefined) {
+              patch.v5Written.push(key);
+            }
+          } else {
+            // The written legacy value becomes the untouched reference, so a
+            // later generation can still replace it (v5 after a late v4).
+            // Same shape as the first-launch baseline: reducer defaults
+            // merged under the written value, as rehydration stores it.
+            const defaultSlice = defaultState ? defaultState[key] : undefined;
+            patch.slices[key] =
+              isPlainObject(defaultSlice) && isPlainObject(result.value)
+                ? { ...defaultSlice, ...result.value }
+                : result.value;
+            if (v5Value !== undefined) {
+              patch.v5Keys.push(key);
+            }
+          }
+        }
         if (!result.confirmed) {
           const v4StorageKey = `${v4Prefix}${key}`;
           if (succeeded.has(v4StorageKey)) {
@@ -905,6 +960,13 @@ export default function getStoredStateMigrateToFileSystemStorage(
           }
         }
       });
+      if (
+        Object.keys(patch.slices).length ||
+        patch.v5Keys.length ||
+        patch.v5Written.length
+      ) {
+        baselinePatch = patch;
+      }
       return merged;
     };
 

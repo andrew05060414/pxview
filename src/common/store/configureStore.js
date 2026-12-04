@@ -18,6 +18,7 @@ import RNFetchBlob from 'react-native-blob-util';
 import rootReducer from '../reducers';
 import rootSaga from '../sagas';
 import getStoredStateMigrateToFileSystemStorage, {
+  applyMigrationBaselinePatch,
   isConfirmedLegacyKey,
   isPendingLegacyKey,
   readConfirmedLegacyKeys,
@@ -487,15 +488,15 @@ export default function configureStore(options = {}) {
         migrationResult.source === 'asyncstorage_v5' ||
         migrationResult.source === 'asyncstorage_v4';
 
-      const expectedState =
-        migratedKeys.length || pendingKeys.length || hasCandidateDeletes
-          ? store.getState()
-          : null;
+      const baselinePatch = migrationResult.baselinePatch || null;
+      const needsVerify =
+        migratedKeys.length ||
+        pendingKeys.length ||
+        hasCandidateDeletes ||
+        baselinePatch;
+      const expectedState = needsVerify ? store.getState() : null;
       let verified = false;
-      if (
-        canVerifyRoot &&
-        (migratedKeys.length || pendingKeys.length || hasCandidateDeletes)
-      ) {
+      if (canVerifyRoot && needsVerify) {
         await persistor.flush();
         verified = await verifyPersistedRoot(
           fileStorage,
@@ -503,6 +504,13 @@ export default function configureStore(options = {}) {
           migrationResult,
           expectedState,
         );
+        if (verified && baselinePatch) {
+          try {
+            await applyMigrationBaselinePatch(fileStorage, baselinePatch);
+          } catch (_err) {
+            // Old baseline stays; the next launch redoes the same write.
+          }
+        }
         if (verified && migratedKeys.length) {
           const nextConfirmed = Array.from(
             new Set([...confirmedKeys, ...migratedKeys]),

@@ -5,7 +5,10 @@ import {
   LEGACY_BASELINE_KEY,
   LEGACY_PENDING_KEY,
 } from '../../src/common/store/getStoredStateMigrateToFileSystemStorage';
-import { addSearchHistory } from '../../src/common/actions/searchHistory';
+import {
+  addSearchHistory,
+  clearSearchHistory,
+} from '../../src/common/actions/searchHistory';
 import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
 import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
 import { setInitialRoute } from '../../src/common/actions/initialScreenSettings';
@@ -1296,6 +1299,60 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
     const third = await boot({ fileStorage, legacyStorage });
     expect(third.store.getState().auth.user).toEqual({ id: 'relogin-user' });
     expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test('a kept persist:root does not re-merge a list the user cleared after it was written', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: v5User, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: { id: 'relogin-user' }, timestamp: 1 },
+    });
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().searchHistory.items).toEqual(['v5 search']);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+    second.persistor.persist();
+    second.store.dispatch(clearSearchHistory());
+    await second.persistor.flush();
+    second.persistor.pause();
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().searchHistory.items).toEqual([]);
+    expect(third.store.getState().auth.user).toEqual({ id: 'relogin-user' });
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test('v4 auth arriving late, then v5 logout arriving later: v5 still wins', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });
+    const remaining = { 'persist:root': 2, 'reduxPersist:auth': 1 };
+    legacyStorage.getItem = jest.fn(async (key) => {
+      if (remaining[key] > 0) {
+        remaining[key] -= 1;
+        throw new Error('simulated read error');
+      }
+      return legacyStorage.map.has(key) ? legacyStorage.map.get(key) : null;
+    });
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().auth.user).toBeFalsy();
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().auth.user).toBeNull();
+    expect(third.store.getState().auth.loggedOut).toBe(true);
+    expect(legacyStorage.map.size).toBe(0);
   });
 
   test('without v5 auth, the v4 account is still restored and kept', async () => {
