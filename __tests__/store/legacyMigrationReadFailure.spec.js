@@ -351,9 +351,11 @@ describe('legacy migration with a failed key read', () => {
     failReads(legacyStorage, 'reduxPersist:searchHistory');
 
     const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
     first.store.dispatch(addSearchHistory('shared query'));
     first.store.dispatch(addSearchHistory('new search'));
     await first.persistor.flush();
+    first.persistor.pause();
 
     restoreReads(legacyStorage);
     const second = await boot({ fileStorage, legacyStorage });
@@ -398,6 +400,7 @@ describe('legacy migration with a failed key read', () => {
     failReads(legacyStorage, 'persist:root');
 
     const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
     first.store.dispatch(addSearchHistory('new v5 search'));
     first.store.dispatch(
       setNovelSettings({ fontSize: 20, lineHeight: 1.2 }),
@@ -413,6 +416,7 @@ describe('legacy migration with a failed key read', () => {
     });
     first.store.dispatch(addBrowsingHistoryIllusts(202));
     await first.persistor.flush();
+    first.persistor.pause();
 
     restoreReads(legacyStorage);
     const second = await boot({ fileStorage, legacyStorage });
@@ -494,6 +498,7 @@ describe('legacy migration with a failed key read', () => {
     failReads(legacyStorage, 'persist:root');
 
     const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
     first.store.dispatch({
       type: AUTH_LOGIN.SUCCESS,
       payload: {
@@ -502,6 +507,7 @@ describe('legacy migration with a failed key read', () => {
       },
     });
     await first.persistor.flush();
+    first.persistor.pause();
 
     restoreReads(legacyStorage);
     const second = await boot({ fileStorage, legacyStorage });

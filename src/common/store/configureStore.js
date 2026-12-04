@@ -18,7 +18,11 @@ import RNFetchBlob from 'react-native-blob-util';
 import rootReducer from '../reducers';
 import rootSaga from '../sagas';
 import getStoredStateMigrateToFileSystemStorage, {
+  isConfirmedLegacyKey,
   isPendingLegacyKey,
+  readConfirmedLegacyKeys,
+  writeConfirmedLegacyKeys,
+  writeMigrationBaseline,
   writePendingLegacyKeys,
 } from './getStoredStateMigrateToFileSystemStorage';
 import { SCREENS } from '../constants';
@@ -454,32 +458,91 @@ export default function configureStore(options = {}) {
     try {
       const pendingKeys = migrationResult.pendingKeys || [];
       const markerKeys = migrationResult.markerKeys || [];
-      if (migrationResult.cleanupBlocked) {
-        return false;
-      }
+      const migratedKeys = migrationResult.migratedKeys || [];
       const allKeys = await getAllLegacyKeys(legacyStorage);
-      // Keys whose read failed were never migrated: keep them for a retry.
-      const legacyKeys = findLegacyPersistedKeys(allKeys).filter(
-        (key) => !isPendingLegacyKey(key, pendingKeys),
-      );
-      let removed = false;
-      if (legacyKeys.length) {
-        if (
-          migrationResult.source !== 'filesystem' &&
-          migrationResult.source !== 'asyncstorage_v5' &&
-          migrationResult.source !== 'asyncstorage_v4'
-        ) {
-          return false;
+      const allLegacyKeys = findLegacyPersistedKeys(allKeys);
+
+      let persistedConfirmed = null;
+      if (
+        allLegacyKeys.length ||
+        migratedKeys.length ||
+        pendingKeys.length
+      ) {
+        try {
+          persistedConfirmed = await readConfirmedLegacyKeys(fileStorage);
+        } catch (_err) {
+          persistedConfirmed = null;
         }
-        const expectedState = store.getState();
+      }
+
+      let confirmedKeys = persistedConfirmed ? [...persistedConfirmed] : [];
+      const hasCandidateDeletes = allLegacyKeys.some(
+        (key) =>
+          !isPendingLegacyKey(key, pendingKeys) &&
+          isConfirmedLegacyKey(key, confirmedKeys),
+      );
+      const canVerifyRoot =
+        migrationResult.source === 'filesystem' ||
+        migrationResult.source === 'asyncstorage_v5' ||
+        migrationResult.source === 'asyncstorage_v4';
+
+      const expectedState =
+        migratedKeys.length || pendingKeys.length || hasCandidateDeletes
+          ? store.getState()
+          : null;
+      let verified = false;
+      if (
+        canVerifyRoot &&
+        (migratedKeys.length || pendingKeys.length || hasCandidateDeletes)
+      ) {
         await persistor.flush();
-        const verified = await verifyPersistedRoot(
+        verified = await verifyPersistedRoot(
           fileStorage,
           persistConfig,
           migrationResult,
           expectedState,
         );
-        if (!verified) {
+        if (verified && migratedKeys.length) {
+          const nextConfirmed = Array.from(
+            new Set([...confirmedKeys, ...migratedKeys]),
+          ).sort();
+          try {
+            await writeConfirmedLegacyKeys(fileStorage, nextConfirmed);
+            confirmedKeys = nextConfirmed;
+          } catch (_err) {
+            // Keep only previously persisted confirmations when receipt write fails.
+          }
+        }
+      }
+
+      if (pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
+        const baseline = {};
+        (persistConfig.whitelist || []).forEach((sliceKey) => {
+          if (expectedState[sliceKey] !== undefined) {
+            baseline[sliceKey] = expectedState[sliceKey];
+          }
+        });
+        try {
+          await writeMigrationBaseline(fileStorage, baseline);
+        } catch (_err) {
+          // Best-effort baseline for scalar settings; never blocks migration.
+        }
+      }
+
+      if (migrationResult.cleanupBlocked) {
+        return false;
+      }
+
+      // Only delete legacy keys that are not pending and are backed by a
+      // persisted migration receipt confirming they entered file storage.
+      const legacyKeys = allLegacyKeys.filter(
+        (key) =>
+          !isPendingLegacyKey(key, pendingKeys) &&
+          isConfirmedLegacyKey(key, confirmedKeys),
+      );
+      let removed = false;
+      if (legacyKeys.length) {
+        if (!canVerifyRoot || !verified) {
           return false;
         }
         await removeAsyncStorageKeys(legacyStorage, legacyKeys);
@@ -491,6 +554,17 @@ export default function configureStore(options = {}) {
         JSON.stringify(markerKeys) !== JSON.stringify(pendingKeys)
       ) {
         await writePendingLegacyKeys(fileStorage, pendingKeys);
+      }
+      const remainingLegacyCount = allLegacyKeys.filter(
+        (key) => legacyKeys.indexOf(key) === -1,
+      ).length;
+      if (pendingKeys.length === 0 && remainingLegacyCount === 0) {
+        if (confirmedKeys.length) {
+          await writeConfirmedLegacyKeys(fileStorage, []);
+        }
+        if (migratedKeys.length || markerKeys.length || confirmedKeys.length) {
+          await writeMigrationBaseline(fileStorage, null);
+        }
       }
       return removed;
     } catch (_e) {
