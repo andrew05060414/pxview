@@ -1,0 +1,254 @@
+// Regression tests for PX-2581 / weekly review PX-2420: a legacy key whose read
+// fails during the AsyncStorage -> file storage migration must be kept, and a
+// later launch must retry it instead of deleting it as "already migrated".
+import { LEGACY_PENDING_KEY } from '../../src/common/store/getStoredStateMigrateToFileSystemStorage';
+
+jest.mock('redux-persist-filesystem-storage', () => ({
+  getItem: jest.fn(() => Promise.resolve(null)),
+  setItem: jest.fn(() => Promise.resolve()),
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getAllKeys: jest.fn(() => Promise.resolve([])),
+  getItem: jest.fn(() => Promise.resolve(null)),
+  setItem: jest.fn(() => Promise.resolve()),
+  removeItem: jest.fn(() => Promise.resolve()),
+  removeMany: jest.fn(() => Promise.resolve()),
+}));
+jest.mock('../../src/common/store/appStateEnhancer', () => () => (createStore) =>
+  createStore);
+jest.mock('react-native-offline', () => ({
+  createNetworkMiddleware: () => () => (next) => next,
+  reducer: (state = { isConnected: true }) => state,
+}));
+jest.mock('../../src/common/helpers/i18n', () => ({
+  getLanguage: () => 'en',
+  setLanguage: () => {},
+}));
+
+// eslint-disable-next-line global-require
+const configureStore = require('../../src/common/store/configureStore')
+  .default;
+
+const createInMemoryKv = (initialEntries = []) => {
+  const map = new Map(initialEntries);
+  return {
+    map,
+    getAllKeys: jest.fn(() => Promise.resolve(Array.from(map.keys()))),
+    getItem: jest.fn((key) =>
+      Promise.resolve(map.has(key) ? map.get(key) : null),
+    ),
+    setItem: jest.fn((key, val) => {
+      map.set(key, val);
+      return Promise.resolve();
+    }),
+    removeMany: jest.fn((keys) => {
+      keys.forEach((k) => map.delete(k));
+      return Promise.resolve();
+    }),
+    removeItem: jest.fn((key) => {
+      map.delete(key);
+      return Promise.resolve();
+    }),
+  };
+};
+
+// The real persistStore directory exists once anything was written to it.
+const createFakeFs = (fileMap) => ({
+  dirs: { DocumentDir: '/mock/docs' },
+  exists: jest.fn(async () => fileMap.size > 0),
+});
+
+// Make `getItem(failingKey)` reject the first `times` calls.
+const failReads = (storage, failingKey, times = 1) => {
+  let remaining = times;
+  storage.getItem = jest.fn(async (key) => {
+    if (key === failingKey && remaining > 0) {
+      remaining -= 1;
+      throw new Error('simulated read error');
+    }
+    return storage.map.has(key) ? storage.map.get(key) : null;
+  });
+  return () => times - remaining;
+};
+
+const restoreReads = (storage) => {
+  storage.getItem = jest.fn((key) =>
+    Promise.resolve(storage.map.has(key) ? storage.map.get(key) : null),
+  );
+};
+
+const boot = async ({ fileStorage, legacyStorage }) => {
+  const app = configureStore({
+    fileStorage,
+    legacyStorage,
+    fileSystem: createFakeFs(fileStorage.map),
+    runSagas: false,
+  });
+  await app.persistor.legacyCleanupPromise;
+  app.persistor.pause();
+  return app;
+};
+
+const pendingRecord = (fileStorage) =>
+  fileStorage.map.has(LEGACY_PENDING_KEY)
+    ? JSON.parse(fileStorage.map.get(LEGACY_PENDING_KEY))
+    : null;
+
+let warnSpy;
+beforeEach(() => {
+  warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  warnSpy.mockRestore();
+});
+
+describe('legacy migration with a failed key read', () => {
+  const legacyEntries = () => [
+    ['reduxPersist:highlightTags', JSON.stringify({ items: ['saved tag'] })],
+    ['reduxPersist:searchHistory', JSON.stringify({ items: ['my saved query'] })],
+  ];
+
+  test('PX-2420 repro: keeps the legacy key whose read failed once', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    const failedCount = failReads(legacyStorage, 'reduxPersist:searchHistory');
+
+    const { store } = await boot({ fileStorage, legacyStorage });
+
+    expect(failedCount()).toBe(1);
+    expect(store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(store.getState().searchHistory.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+    // The key that was read and verified is migrated and cleaned as before.
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(false);
+    expect(pendingRecord(fileStorage)).toEqual(['reduxPersist:searchHistory']);
+  });
+
+  test('the next launch migrates the retained key and then cleans it', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+    await boot({ fileStorage, legacyStorage });
+    restoreReads(legacyStorage);
+
+    const { store } = await boot({ fileStorage, legacyStorage });
+
+    expect(store.getState().searchHistory.items).toEqual(['my saved query']);
+    expect(store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+
+    // A third launch reads only the file store and keeps the restored data.
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().searchHistory.items).toEqual([
+      'my saved query',
+    ]);
+    expect(third.store.getState().highlightTags.items).toEqual(['saved tag']);
+  });
+
+  test('a retry that fails again keeps the key for the launch after', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+    await boot({ fileStorage, legacyStorage });
+
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().searchHistory.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(true);
+    expect(pendingRecord(fileStorage)).toEqual(['reduxPersist:searchHistory']);
+
+    restoreReads(legacyStorage);
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().searchHistory.items).toEqual([
+      'my saved query',
+    ]);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('when every key reads fine, all legacy keys are cleaned as before', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv(legacyEntries());
+
+    const { store } = await boot({ fileStorage, legacyStorage });
+
+    expect(store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(store.getState().searchHistory.items).toEqual(['my saved query']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(fileStorage.map.has(LEGACY_PENDING_KEY)).toBe(false);
+  });
+
+  test('when every key read fails, nothing is deleted and the next launch migrates all', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    let failing = true;
+    legacyStorage.getItem = jest.fn(async (key) => {
+      if (failing && key.indexOf('reduxPersist:') === 0) {
+        throw new Error('simulated read error');
+      }
+      return legacyStorage.map.has(key) ? legacyStorage.map.get(key) : null;
+    });
+
+    await boot({ fileStorage, legacyStorage });
+    expect(legacyStorage.map.size).toBe(2);
+
+    failing = false;
+    const { store } = await boot({ fileStorage, legacyStorage });
+    expect(store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(store.getState().searchHistory.items).toEqual(['my saved query']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('if the pending record cannot be written, no legacy key is deleted', async () => {
+    const fileStorage = createInMemoryKv();
+    const writeFile = fileStorage.setItem;
+    // redux-persist-filesystem-storage resolves failed writes silently.
+    fileStorage.setItem = jest.fn((key, val) =>
+      key === LEGACY_PENDING_KEY ? Promise.resolve() : writeFile(key, val),
+    );
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    failReads(legacyStorage, 'reduxPersist:searchHistory');
+
+    const { store } = await boot({ fileStorage, legacyStorage });
+
+    expect(store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(legacyStorage.map.size).toBe(2);
+  });
+
+  test('a failed muteUsers read keeps the legacy entities it needs and restores muted users next launch', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:searchHistory', JSON.stringify({ items: ['q'] })],
+      [
+        'reduxPersist:entities',
+        JSON.stringify({
+          users: { 5: { id: 5, name: 'U5', profile_image_urls: {} } },
+          illusts: {},
+          novels: {},
+        }),
+      ],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [5] })],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:muteUsers');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().muteUsers.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:entities')).toBe(true);
+    expect(pendingRecord(fileStorage)).toEqual([
+      'reduxPersist:entities',
+      'reduxPersist:muteUsers',
+    ]);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().muteUsers.items).toEqual([
+      { id: 5, name: 'U5', profile_image_urls: {} },
+    ]);
+    expect(second.store.getState().searchHistory.items).toEqual(['q']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+});

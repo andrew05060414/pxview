@@ -17,7 +17,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
 import rootReducer from '../reducers';
 import rootSaga from '../sagas';
-import getStoredStateMigrateToFileSystemStorage from './getStoredStateMigrateToFileSystemStorage';
+import getStoredStateMigrateToFileSystemStorage, {
+  isPendingLegacyKey,
+  writePendingLegacyKeys,
+} from './getStoredStateMigrateToFileSystemStorage';
 import { SCREENS } from '../constants';
 
 const myTransform = createTransform(
@@ -449,31 +452,47 @@ export default function configureStore(options = {}) {
 
   const verifyAndClearLegacyStorage = async () => {
     try {
+      const pendingKeys = migrationResult.pendingKeys || [];
+      const markerKeys = migrationResult.markerKeys || [];
+      if (migrationResult.cleanupBlocked) {
+        return false;
+      }
       const allKeys = await getAllLegacyKeys(legacyStorage);
-      const legacyKeys = findLegacyPersistedKeys(allKeys);
-      if (!legacyKeys.length) {
-        return false;
-      }
-      if (
-        migrationResult.source !== 'filesystem' &&
-        migrationResult.source !== 'asyncstorage_v5' &&
-        migrationResult.source !== 'asyncstorage_v4'
-      ) {
-        return false;
-      }
-      const expectedState = store.getState();
-      await persistor.flush();
-      const verified = await verifyPersistedRoot(
-        fileStorage,
-        persistConfig,
-        migrationResult,
-        expectedState,
+      // Keys whose read failed were never migrated: keep them for a retry.
+      const legacyKeys = findLegacyPersistedKeys(allKeys).filter(
+        (key) => !isPendingLegacyKey(key, pendingKeys),
       );
-      if (!verified) {
-        return false;
+      let removed = false;
+      if (legacyKeys.length) {
+        if (
+          migrationResult.source !== 'filesystem' &&
+          migrationResult.source !== 'asyncstorage_v5' &&
+          migrationResult.source !== 'asyncstorage_v4'
+        ) {
+          return false;
+        }
+        const expectedState = store.getState();
+        await persistor.flush();
+        const verified = await verifyPersistedRoot(
+          fileStorage,
+          persistConfig,
+          migrationResult,
+          expectedState,
+        );
+        if (!verified) {
+          return false;
+        }
+        await removeAsyncStorageKeys(legacyStorage, legacyKeys);
+        removed = true;
       }
-      await removeAsyncStorageKeys(legacyStorage, legacyKeys);
-      return true;
+      // Shrink the pending record only after the retried keys are deleted.
+      if (
+        markerKeys.length &&
+        JSON.stringify(markerKeys) !== JSON.stringify(pendingKeys)
+      ) {
+        await writePendingLegacyKeys(fileStorage, pendingKeys);
+      }
+      return removed;
     } catch (_e) {
       return false;
     } finally {

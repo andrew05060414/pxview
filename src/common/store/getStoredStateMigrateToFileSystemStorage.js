@@ -110,7 +110,10 @@ function callStorageMethod(storage, methodName, ...args) {
   });
 }
 
-async function getStoredStateV4(v4Config) {
+// Returns `{ state, failedKeys }`. `failedKeys` lists the legacy storage keys
+// whose read failed: they were NOT restored and must not count as migrated.
+// `onlyKeys` limits the restore to the given sub-keys (retry pass).
+async function getStoredStateV4(v4Config, onlyKeys = null) {
   let storage = v4Config.storage || createAsyncLocalStorage();
   const deserializer =
     v4Config.serialize === false
@@ -173,10 +176,13 @@ async function getStoredStateV4(v4Config) {
   const persistKeys = allKeys
     .filter((key) => typeof key === 'string' && key.indexOf(keyPrefix) === 0)
     .map((key) => key.slice(keyPrefix.length));
-  const keysToRestore = persistKeys.filter(passWhitelistBlacklist);
+  const keysToRestore = persistKeys
+    .filter(passWhitelistBlacklist)
+    .filter((key) => !onlyKeys || onlyKeys.indexOf(key) !== -1);
+  const failedKeys = [];
 
   if (keysToRestore.length === 0) {
-    return undefined;
+    return { state: undefined, failedKeys };
   }
 
   const restoredState = {};
@@ -190,6 +196,7 @@ async function getStoredStateV4(v4Config) {
         );
         restoredState[key] = rehydrate(key, serialized);
       } catch (err) {
+        failedKeys.push(createStorageKey(key));
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             'redux-persist/getStoredState: Error restoring data for key:',
@@ -200,7 +207,81 @@ async function getStoredStateV4(v4Config) {
       }
     }),
   );
-  return restoredState;
+  return { state: restoredState, failedKeys };
+}
+
+function mergeEntities(legacyEntities, fileEntities) {
+  const legacy =
+    legacyEntities && typeof legacyEntities === 'object' ? legacyEntities : {};
+  const current =
+    fileEntities && typeof fileEntities === 'object' ? fileEntities : {};
+  const merged = { ...legacy, ...current };
+  Object.keys(legacy).forEach((type) => {
+    if (
+      legacy[type] &&
+      typeof legacy[type] === 'object' &&
+      current[type] &&
+      typeof current[type] === 'object'
+    ) {
+      merged[type] = { ...legacy[type], ...current[type] };
+    }
+  });
+  return merged;
+}
+
+// Legacy keys whose read failed are recorded here (in the new file storage)
+// before any new state is persisted, so a later launch retries them instead
+// of treating them as migrated. A bare prefix entry (e.g. `reduxPersist:`)
+// means every legacy key under that prefix is pending.
+export const LEGACY_PENDING_KEY = 'pxviewLegacyMigrationPending';
+
+const uniqueSorted = (keys) =>
+  Array.from(new Set(keys.filter((k) => typeof k === 'string'))).sort();
+
+const sameKeys = (a, b) =>
+  JSON.stringify(uniqueSorted(a)) === JSON.stringify(uniqueSorted(b));
+
+export function isPendingLegacyKey(key, pendingKeys) {
+  return (pendingKeys || []).some(
+    (pending) =>
+      pending === key ||
+      (pending.endsWith(':') &&
+        typeof key === 'string' &&
+        key.indexOf(pending) === 0),
+  );
+}
+
+async function readPendingLegacyKeys(storage) {
+  const raw = await callStorageMethod(storage, 'getItem', LEGACY_PENDING_KEY);
+  if (raw == null || raw === '') {
+    return [];
+  }
+  const parsed = JSON.parse(raw);
+  return Array.isArray(parsed) ? uniqueSorted(parsed) : [];
+}
+
+export async function writePendingLegacyKeys(storage, keys) {
+  const nextKeys = uniqueSorted(keys);
+  if (!nextKeys.length) {
+    if (storage && typeof storage.removeItem === 'function') {
+      await callStorageMethod(storage, 'removeItem', LEGACY_PENDING_KEY);
+    } else {
+      await callStorageMethod(storage, 'setItem', LEGACY_PENDING_KEY, '[]');
+    }
+    return;
+  }
+  const serialized = JSON.stringify(nextKeys);
+  await callStorageMethod(storage, 'setItem', LEGACY_PENDING_KEY, serialized);
+  // redux-persist-filesystem-storage can resolve a failed write silently, so
+  // only a read-back proves the record exists.
+  const readBack = await callStorageMethod(
+    storage,
+    'getItem',
+    LEGACY_PENDING_KEY,
+  );
+  if (readBack !== serialized) {
+    throw new Error('legacy migration pending record was not persisted');
+  }
 }
 
 function hasRestorableState(state) {
@@ -211,6 +292,16 @@ function hasRestorableState(state) {
   );
 }
 
+// Restores state for the new file storage, migrating from legacy AsyncStorage
+// (v5 `persist:root`, then v4 `reduxPersist:*`) when needed.
+//
+// `onResult` receives `{ source, state, pendingKeys, markerKeys, cleanupBlocked }`:
+// - `pendingKeys`: legacy keys still not migrated after this launch (read
+//   failed, or recorded earlier and not retried); cleanup must keep them.
+// - `markerKeys`: what the pending record holds now (a superset of
+//   `pendingKeys`); cleanup shrinks it only after deleting legacy keys.
+// - `cleanupBlocked`: the pending record could not be read or written, so
+//   cleanup must not delete any legacy key this launch.
 export default function getStoredStateMigrateToFileSystemStorage(
   v5Config,
   v4Config,
@@ -219,51 +310,173 @@ export default function getStoredStateMigrateToFileSystemStorage(
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
   const onResult =
     typeof options.onResult === 'function' ? options.onResult : null;
+  const v5Key = `persist:${v5Config.key}`;
+  const v4Prefix =
+    v4Config.keyPrefix !== undefined ? v4Config.keyPrefix : KEY_PREFIX;
+  const v4MuteUsersKey = `${v4Prefix}muteUsers`;
+  const v4EntitiesKey = `${v4Prefix}entities`;
 
   return async (currentConfig) => {
-    const notify = (source, state) => {
+    const markerStorage = currentConfig && currentConfig.storage;
+    const failed = new Set();
+    const resolved = new Set();
+    let previousPending = [];
+    let markerReadable = true;
+
+    const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
+
+    const recordV4Read = (failedKeys, attemptedKeys) => {
+      failedKeys.forEach((key) => failed.add(key));
+      resolved.add(v4Prefix);
+      attemptedKeys.forEach((key) => {
+        if (!failed.has(key)) {
+          resolved.add(key);
+        }
+      });
+    };
+
+    const finish = async (source, state) => {
+      const stillPending = [
+        ...failed,
+        ...previousPending.filter((key) => !resolved.has(key)),
+      ];
+      // Keep the legacy entities a pending muteUsers retry depends on.
+      if (stillPending.indexOf(v4MuteUsersKey) !== -1) {
+        stillPending.push(v4EntitiesKey);
+      }
+      const pendingKeys = uniqueSorted(stillPending);
+      let markerKeys = previousPending;
+      let cleanupBlocked = !markerReadable;
+      // Grow the record before any new state is persisted; it only shrinks
+      // after the matching legacy keys are deleted (see configureStore).
+      const nextMarker = uniqueSorted([...previousPending, ...pendingKeys]);
+      if (markerReadable && !sameKeys(nextMarker, previousPending)) {
+        try {
+          await writePendingLegacyKeys(markerStorage, nextMarker);
+          markerKeys = nextMarker;
+        } catch (_err) {
+          cleanupBlocked = true;
+        }
+      }
       if (onResult) {
-        onResult({ source, state });
+        onResult({ source, state, pendingKeys, markerKeys, cleanupBlocked });
       }
       return state;
     };
 
+    // Re-read legacy keys that an earlier launch failed to read; they replace
+    // the matching slices (still at defaults) of the migrated file state.
+    const retryPending = async (fileState) => {
+      let v5Slices = {};
+      let v4Slices = {};
+      if (previousPending.indexOf(v5Key) !== -1) {
+        try {
+          const restored = await getStoredState(v5Config);
+          resolved.add(v5Key);
+          if (hasRestorableState(restored)) {
+            const { _persist, ...slices } = restored;
+            v5Slices = slices;
+          }
+        } catch (_err) {
+          failed.add(v5Key);
+        }
+      }
+      const v4Pending = previousPending.filter(isV4Key);
+      if (v4Pending.length) {
+        const onlyKeys =
+          v4Pending.indexOf(v4Prefix) !== -1
+            ? null
+            : v4Pending.map((key) => key.slice(v4Prefix.length));
+        try {
+          const { state, failedKeys } = await getStoredStateV4(
+            v4Config,
+            onlyKeys,
+          );
+          v4Slices = { ...(state || {}) };
+          // v4 muteUsers ids resolve through entities.users; without them the
+          // version migration drops the muted users, so retry both together.
+          if (
+            v4Slices.muteUsers !== undefined &&
+            failedKeys.indexOf(v4EntitiesKey) !== -1
+          ) {
+            delete v4Slices.muteUsers;
+            failedKeys.push(v4MuteUsersKey);
+          }
+          recordV4Read(failedKeys, v4Pending);
+        } catch (_err) {
+          failed.add(v4Prefix);
+        }
+      }
+      const { entities: legacyEntities, ...v4Rest } = v4Slices;
+      const retried = { ...v4Rest, ...v5Slices };
+      if (!Object.keys(retried).length && !legacyEntities) {
+        return fileState;
+      }
+      // Drop `_persist` so the version migrations run over the merged legacy
+      // slices, as on a direct v4/v5 migration (they are idempotent).
+      const { _persist, ...fileSlices } = fileState;
+      const merged = { ...fileSlices, ...retried };
+      if (legacyEntities && !v5Slices.entities) {
+        // Entities already migrated may be newer: keep them, fill the gaps.
+        merged.entities = mergeEntities(legacyEntities, fileSlices.entities);
+      }
+      return merged;
+    };
+
+    let fileStoreExists = false;
     try {
       const documentDir = fileSystem?.dirs?.DocumentDir;
       if (documentDir != null && typeof fileSystem.exists === 'function') {
-        const filePersistStorePath = `${documentDir}/persistStore`;
-        const isFilePersistStoreExists = await fileSystem.exists(
-          filePersistStorePath,
+        fileStoreExists = await fileSystem.exists(
+          `${documentDir}/persistStore`,
         );
-        if (isFilePersistStoreExists) {
-          const fileState = await getStoredState(currentConfig);
-          if (hasRestorableState(fileState)) {
-            return notify('filesystem', fileState);
-          }
-        }
       }
     } catch (_err) {
-      // Fall back to legacy AsyncStorage stores when file storage is unreadable.
+      fileStoreExists = false;
+    }
+
+    try {
+      previousPending = await readPendingLegacyKeys(markerStorage);
+    } catch (_err) {
+      markerReadable = false;
+    }
+
+    if (fileStoreExists) {
+      try {
+        const fileState = await getStoredState(currentConfig);
+        if (hasRestorableState(fileState)) {
+          const state = previousPending.length
+            ? await retryPending(fileState)
+            : fileState;
+          return finish('filesystem', state);
+        }
+      } catch (_err) {
+        // Fall back to legacy AsyncStorage stores when file storage is unreadable.
+      }
     }
 
     try {
       const v5State = await getStoredState(v5Config);
+      resolved.add(v5Key);
       if (hasRestorableState(v5State)) {
-        return notify('asyncstorage_v5', v5State);
+        return finish('asyncstorage_v5', v5State);
       }
     } catch (_err) {
       // Fall back to v4 AsyncStorage migration when v5 key is unreadable.
+      failed.add(v5Key);
     }
 
     try {
-      const v4State = await getStoredStateV4(v4Config);
+      const { state: v4State, failedKeys } = await getStoredStateV4(v4Config);
+      recordV4Read(failedKeys, previousPending.filter(isV4Key));
       if (hasRestorableState(v4State)) {
-        return notify('asyncstorage_v4', v4State);
+        return finish('asyncstorage_v4', v4State);
       }
     } catch (_err) {
-      // Ignore unreadable legacy state.
+      // Listing legacy keys failed: every v4 key stays pending.
+      failed.add(v4Prefix);
     }
 
-    return notify('empty', undefined);
+    return finish('empty', undefined);
   };
 }
