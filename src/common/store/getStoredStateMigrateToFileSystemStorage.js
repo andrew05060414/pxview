@@ -338,73 +338,81 @@ function normalizeLegacyAuth(authSlice) {
   return authSlice;
 }
 
-function mergeAuthSlice(legacyAuth, fileAuth, baselineAuth) {
-  if (fileAuth && fileAuth.loggedOut === true) {
-    return fileAuth;
+// Baseline field listing the slices the first launch restored from v5.
+const BASELINE_V5_KEYS = '_v5Keys';
+
+const COLLECTION_SLICES = new Set([
+  'entities',
+  'muteUsers',
+  ...ITEMS_MERGE_SLICES,
+]);
+
+// Key-order-insensitive structural equality for persisted JSON values.
+function stableStringify(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(',')}]`;
   }
-  if (fileAuth && fileAuth.user != null) {
-    return fileAuth;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .filter((k) => value[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`)
+      .join(',')}}`;
   }
-  if (
-    baselineAuth &&
-    baselineAuth.user != null &&
-    fileAuth &&
-    fileAuth.user == null
-  ) {
-    return fileAuth;
-  }
-  if (
-    legacyAuth &&
-    legacyAuth.loggedOut === true &&
-    fileAuth &&
-    fileAuth.user == null
-  ) {
-    return { ...fileAuth, ...legacyAuth, loggedOut: true };
-  }
-  if (
-    legacyAuth &&
-    legacyAuth.user != null &&
-    legacyAuth.loggedOut !== true
-  ) {
-    return legacyAuth;
-  }
-  return fileAuth !== undefined ? fileAuth : legacyAuth;
+  return value === undefined ? 'undefined' : JSON.stringify(value);
 }
 
-function mergeScalarSlice(key, legacySlice, fileSlice, baseline, defaultSlice) {
-  if (baseline && Object.prototype.hasOwnProperty.call(baseline, key)) {
-    const userModified =
-      JSON.stringify(fileSlice) !== JSON.stringify(baseline[key]);
-    return {
-      value: userModified ? fileSlice : legacySlice,
-      confirmed: true,
-    };
+const sameValue = (a, b) => stableStringify(a) === stableStringify(b);
+
+const isPlainRecord = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// True when `legacy` is already fully present in `current` (objects compare
+// field by field, so reducer defaults merged into `current` do not count).
+function containsValue(current, legacy) {
+  if (isPlainRecord(current) && isPlainRecord(legacy)) {
+    return Object.keys(legacy).every(
+      (k) => legacy[k] === undefined || sameValue(current[k], legacy[k]),
+    );
   }
-  const isUntouchedDefault =
-    fileSlice === undefined ||
-    (defaultSlice !== undefined &&
-      JSON.stringify(fileSlice) === JSON.stringify(defaultSlice));
-  if (isUntouchedDefault) {
-    return { value: legacySlice, confirmed: true };
-  }
-  if (JSON.stringify(fileSlice) === JSON.stringify(legacySlice)) {
-    return { value: fileSlice, confirmed: true };
-  }
-  return { value: fileSlice, confirmed: false };
+  return sameValue(current, legacy);
 }
 
+// The single rule for a legacy slice recovered on a retry launch. Returns the
+// value to rehydrate and whether the legacy value is actually contained in it
+// (`confirmed`); only confirmed legacy keys may later be deleted.
+//
+// - Collections (lists, muteUsers, entities) are unioned, file entries first,
+//   so the legacy entries are always contained.
+// - Every other slice (auth, settings): if the file value still equals the
+//   first-launch baseline (post-migrate, pre-user-edit) — or, without a
+//   baseline, is absent or the reducer default — the user has not touched it
+//   and the legacy value is written. Otherwise the user's value is kept and
+//   the legacy key is confirmed only if the user's value already contains it.
+//
+// Generation priority (v5 over v4): a slice that the first launch already
+// restored from v5 is never replaced by a v4-only value read later; that v4
+// value is superseded, exactly as when both generations are read together.
 function mergeRetriedSlice(
   key,
   legacySlice,
   fileSlice,
   baseline,
   defaultSlice,
+  fromV4Only = false,
 ) {
   if (legacySlice === undefined) {
     return { value: fileSlice, confirmed: true };
   }
   if (fileSlice === undefined) {
     return { value: legacySlice, confirmed: true };
+  }
+  const restoredFromV5 =
+    baseline &&
+    Array.isArray(baseline[BASELINE_V5_KEYS]) &&
+    baseline[BASELINE_V5_KEYS].indexOf(key) !== -1;
+  if (fromV4Only && restoredFromV5 && !COLLECTION_SLICES.has(key)) {
+    return { value: fileSlice, confirmed: true };
   }
   if (key === 'entities') {
     return { value: mergeEntities(legacySlice, fileSlice), confirmed: true };
@@ -415,17 +423,15 @@ function mergeRetriedSlice(
   if (ITEMS_MERGE_SLICES.has(key)) {
     return { value: mergeItemsSlice(legacySlice, fileSlice), confirmed: true };
   }
-  if (key === 'auth') {
-    return {
-      value: mergeAuthSlice(
-        legacySlice,
-        fileSlice,
-        baseline ? baseline.auth : undefined,
-      ),
-      confirmed: true,
-    };
+  const hasBaseline =
+    baseline && Object.prototype.hasOwnProperty.call(baseline, key);
+  const untouched = hasBaseline
+    ? sameValue(fileSlice, baseline[key])
+    : defaultSlice !== undefined && sameValue(fileSlice, defaultSlice);
+  if (untouched) {
+    return { value: legacySlice, confirmed: true };
   }
-  return mergeScalarSlice(key, legacySlice, fileSlice, baseline, defaultSlice);
+  return { value: fileSlice, confirmed: containsValue(fileSlice, legacySlice) };
 }
 
 // Legacy keys whose read failed are recorded here (in the new file storage)
@@ -581,6 +587,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let v5Migrated = false;
     let v4Attempted = false;
     let knownV4Keys = null;
+    // Slices this launch restored from a readable v5 root (first launch only).
+    let v5SliceKeys = [];
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
 
@@ -710,6 +718,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
             const existingBaseline = await readMigrationBaseline(markerStorage);
             if (!existingBaseline) {
               const initialBaseline = await buildInitialBaseline(state);
+              if (v5SliceKeys.length) {
+                initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
+              }
               await writeMigrationBaseline(markerStorage, initialBaseline);
             }
           } catch (_err) {
@@ -881,6 +892,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           fileSlices[key],
           baseline,
           defaultState ? defaultState[key] : undefined,
+          !Object.prototype.hasOwnProperty.call(v5Slices, key),
         );
         merged[key] = result.value;
         if (!result.confirmed) {
@@ -937,6 +949,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
       resolved.add(v5Key);
       if (hasRestorableState(v5State)) {
         v5Migrated = true;
+        v5SliceKeys = Object.keys(v5State).filter((key) => key !== '_persist');
         const normalizedV5State = Object.prototype.hasOwnProperty.call(
           v5State,
           'auth',

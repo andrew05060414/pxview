@@ -437,8 +437,16 @@ describe('legacy migration with a failed key read', () => {
     expect(state.theme).toEqual({ name: 'dark' });
     expect(state.novelSettings.fontSize).toBe(20);
     expect(state.auth.user.id).toBe(42);
-    expect(legacyStorage.map.size).toBe(0);
-    expect(pendingRecord(fileStorage)).toBeNull();
+    // Rule 3: the user changed novelSettings after the upgrade, so the v5 value was never written;
+    // persist:root stays for the next launch instead of being confirmed by the file contents.
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+    second.persistor.pause();
+
+    // Next launch re-checks the kept root; the user's setting still wins and nothing is deleted.
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().novelSettings.fontSize).toBe(20);
+    expect(third.store.getState().auth.user.id).toBe(42);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
   });
 
   test('PX2581-F2: when pending record write fails silently, second launch does not delete unmigrated searchHistory', async () => {
@@ -619,7 +627,10 @@ describe('legacy migration with a failed key read', () => {
     expect(second.store.getState().searchHistory.items).toEqual([
       'old v5 search',
     ]);
-    expect(legacyStorage.map.size).toBe(0);
+    // PX2581-F11 rule 3: the v5 auth was not written (user logged out after
+    // the upgrade), so persist:root is kept; the v4 key was already migrated.
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:auth')).toBe(false);
   });
 
   test('PX2581-F5: v5 root with empty searchHistory does not delete unread v4 searchHistory and second launch migrates it', async () => {
@@ -723,7 +734,9 @@ describe('legacy migration with a failed key read', () => {
       fontSize: 20,
       lineHeight: 1.2,
     });
-    expect(legacyStorage.map.size).toBe(0);
+    // PX2581-F11 rule 3: the legacy value was not written, so its key stays.
+    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(false);
   });
 
   test('PX2581-F6: silent baseline write failure restores untouched default scalar or preserves modified local value without deleting legacy key', async () => {
@@ -871,7 +884,8 @@ describe('legacy migration with a failed key read', () => {
       fontSize: 20,
       lineHeight: 1.2,
     });
-    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(false);
+    // PX2581-F11 rule 3: the legacy value was not written, so its key stays.
+    expect(legacyStorage.map.has('reduxPersist:novelSettings')).toBe(true);
   });
 
   test('PX2581-F7: transient baseline write failure does not backfill from launch 2 state or clobber user edit', async () => {
@@ -1070,7 +1084,8 @@ describe('legacy migration with a failed key read', () => {
     expect(secondEdited.store.getState().initialScreenSettings.routeName).toBe(
       SCREENS.Trending,
     );
-    expect(editedLegacy.map.has('persist:root')).toBe(false);
+    // Rule 3: the edited route was kept, so the unwritten v5 value keeps persist:root.
+    expect(editedLegacy.map.has('persist:root')).toBe(true);
 
     // Without a persisted baseline, RankingPreview != default Recommended cannot be proven untouched,
     // so persist:root must be retained instead of deleting unconfirmed v5 Recommended.
@@ -1201,5 +1216,100 @@ describe('legacy migration with a failed key read', () => {
       lineHeight: 1.5,
     });
     expect(v4OnlyLegacy.map.size).toBe(0);
+  });
+});
+
+// PX2581-F11: a v5 persist:root that fails its first read is retried with the
+// same rule as every other slice (mergeRetriedSlice): an untouched slice takes
+// the later legacy value, a user-changed slice is kept, and persist:root is
+// deleted only once its values are actually in the new store.
+describe('PX2581-F11: delayed v5 auth on retry', () => {
+  const v4User = { id: 'v4-user', account: 'old' };
+  const v5User = { id: 'v5-user', account: 'new' };
+  const legacyWithV5Auth = (v5Auth) =>
+    createInMemoryKv([
+      ['reduxPersist:auth', JSON.stringify({ user: v4User, loaded: true })],
+      [
+        'persist:root',
+        JSON.stringify({
+          ...(v5Auth !== undefined ? { auth: JSON.stringify(v5Auth) } : {}),
+          searchHistory: JSON.stringify({ items: ['v5 search'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+
+  test('a delayed v5 logout replaces the untouched v4 login', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().auth.user).toEqual(v4User);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().auth.user).toBeNull();
+    expect(second.store.getState().auth.loggedOut).toBe(true);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().auth.user).toBeNull();
+  });
+
+  test('a delayed newer v5 login replaces the untouched v4 login', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: v5User, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    await boot({ fileStorage, legacyStorage });
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v5User);
+    expect(second.store.getState().searchHistory.items).toEqual(['v5 search']);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('a login made after the upgrade is kept and persist:root is not deleted', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: v5User, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: { id: 'relogin-user' }, timestamp: 1 },
+    });
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().auth.user).toEqual({ id: 'relogin-user' });
+    // Collections still merge in, but the unwritten v5 auth keeps its key.
+    expect(second.store.getState().searchHistory.items).toEqual(['v5 search']);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().auth.user).toEqual({ id: 'relogin-user' });
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test('without v5 auth, the v4 account is still restored and kept', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth(undefined);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().auth.user).toEqual(v4User);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().searchHistory.items).toEqual(['v5 search']);
+    expect(legacyStorage.map.size).toBe(0);
   });
 });
