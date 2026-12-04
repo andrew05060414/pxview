@@ -1370,3 +1370,118 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
     expect(legacyStorage.map.size).toBe(0);
   });
 });
+
+// PX2581-F12: the baseline and every comparison use the persisted form the
+// app really writes (migrate -> REHYDRATE through the real reducers ->
+// whitelist/transforms/JSON). Reducers that rewrite fields on REHYDRATE:
+//   auth            rehydrated -> false, needsTokenRefresh -> false
+//   bookmarkLibrary syncing/cancelRequested -> false, ownerUserId, items
+//                   normalised (reset when the payload's auth has no user)
+//   classifications classifying -> false, items migrated
+// Runtime actions put those fields on disk on launch 1; none of them may
+// make an untouched slice look user-edited on the retry.
+describe('PX2581-F12: untouched slices in their real persisted form', () => {
+  // eslint-disable-next-line global-require
+  const rootReducer = require('../../src/common/reducers').default;
+  // eslint-disable-next-line global-require
+  const authActions = require('../../src/common/actions/auth');
+  // eslint-disable-next-line global-require
+  const { syncBookmarkLibraryStart } = require('../../src/common/actions/bookmarkLibrary');
+  // eslint-disable-next-line global-require
+  const { classifyStart } = require('../../src/common/actions/classifications');
+
+  const PERSISTED = [
+    'searchHistory', 'browsingHistoryIllusts', 'browsingHistoryNovels',
+    'highlightTags', 'muteSettings', 'muteTags', 'muteUsers',
+    'saveImageSettings', 'initialScreenSettings', 'novelSettings',
+    'novelRankingSettings', 'likeButtonSettings', 'readingSettings',
+    'trendingSearchSettings', 'readingProgress', 'bookmarkLibrary',
+    'followingInsights', 'aiSettings', 'classifications', 'bookmarkRules',
+    'entities', 'auth', 'i18n', 'theme',
+  ];
+  const COLLECTIONS = [
+    'searchHistory', 'browsingHistoryIllusts', 'browsingHistoryNovels',
+    'highlightTags', 'muteTags', 'muteUsers', 'entities',
+  ];
+  const V4_SLICES = [
+    'saveImageSettings', 'initialScreenSettings', 'novelSettings',
+    'novelRankingSettings', 'auth', 'i18n',
+  ];
+  const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const defaults = rootReducer(undefined, { type: '@@INIT' });
+  const scalarSlices = PERSISTED.filter(
+    (key) => COLLECTIONS.indexOf(key) === -1 && isPlain(defaults[key]),
+  );
+
+  const v5Slice = (key) => {
+    if (key === 'auth') {
+      return { user: { id: 5, refreshToken: 'r5' }, loaded: true, rehydrated: true, probeGen: 'v5' };
+    }
+    if (key === 'bookmarkLibrary') {
+      return { ...defaults[key], ownerUserId: '5', syncing: true, probeGen: 'v5' };
+    }
+    if (key === 'classifications') {
+      return { ...defaults[key], classifying: true, probeGen: 'v5' };
+    }
+    return { ...defaults[key], probeGen: 'v5' };
+  };
+  const v4Slice = (key) =>
+    key === 'auth'
+      ? {
+          user: { id: 4, refreshToken: 'r4' },
+          loaded: true,
+          rehydrated: true,
+          needsTokenRefresh: false,
+          loggedOut: false,
+          loading: false,
+          probeGen: 'v4',
+        }
+      : { ...defaults[key], probeGen: 'v4' };
+
+  test('every persisted settings slice is covered as a plain object', () => {
+    expect(scalarSlices).toEqual(
+      PERSISTED.filter((key) => COLLECTIONS.indexOf(key) === -1),
+    );
+  });
+
+  test('late v5 values replace every untouched slice despite runtime fields written on launch 1', async () => {
+    const root = { _persist: JSON.stringify({ version: 1, rehydrated: true }) };
+    scalarSlices.forEach((key) => {
+      root[key] = JSON.stringify(v5Slice(key));
+    });
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['persist:root', JSON.stringify(root)],
+      ...V4_SLICES.map((key) => [`reduxPersist:${key}`, JSON.stringify(v4Slice(key))]),
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().auth.user.id).toBe(4);
+    first.persistor.persist();
+    first.store.dispatch(authActions.rehydrateSuccess());
+    first.store.dispatch(authActions.refreshAccessTokenFailure());
+    first.store.dispatch(syncBookmarkLibraryStart(4));
+    first.store.dispatch(classifyStart());
+    await first.persistor.flush();
+    first.persistor.pause();
+    const onDisk = JSON.parse(fileStorage.map.get('persist:root'));
+    expect(JSON.parse(onDisk.auth)).toMatchObject({
+      rehydrated: true,
+      needsTokenRefresh: true,
+    });
+    expect(JSON.parse(onDisk.bookmarkLibrary).syncing).toBe(true);
+    expect(JSON.parse(onDisk.classifications).classifying).toBe(true);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    const state = second.store.getState();
+    const notWritten = scalarSlices.filter(
+      (key) => !state[key] || state[key].probeGen !== 'v5',
+    );
+    expect(notWritten).toEqual([]);
+    expect(state.auth.user.id).toBe(5);
+    expect(state.bookmarkLibrary.ownerUserId).toBe('5');
+    expect(legacyStorage.map.size).toBe(0);
+  });
+});

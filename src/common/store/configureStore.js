@@ -8,6 +8,7 @@ import {
   createTransform,
   createMigrate,
   getStoredState,
+  REHYDRATE,
 } from 'redux-persist';
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
 import getStoredStateMigrateV4 from 'redux-persist/lib/integration/getStoredStateMigrateV4';
@@ -202,6 +203,51 @@ const findLegacyPersistedKeys = (keys) =>
       typeof key === 'string' &&
       (key.indexOf('persist:root') === 0 || key.indexOf('reduxPersist:') === 0),
   );
+
+// What the app would write to file storage after rehydrating `state`, built
+// from the real pipeline instead of a hand-written model of it: version
+// migrations, REHYDRATE through the real reducers and state reconciler (so
+// fields a reducer resets on REHYDRATE, e.g. auth.rehydrated, come out as
+// they really persist), then the whitelist, inbound transforms, JSON
+// serialization and outbound transforms, as persistStore/getStoredState do.
+const toPersistedForm = async (config, state) => {
+  const { _persist, ...inbound } = state || {};
+  const migrated =
+    typeof config.migrate === 'function'
+      ? await config.migrate(inbound, config.version)
+      : inbound;
+  const { _persist: _ignored, ...slices } = migrated || {};
+  const initial = rootReducer(undefined, { type: '@@INIT' });
+  const reduced = rootReducer(initial, {
+    type: REHYDRATE,
+    key: config.key,
+    payload: slices,
+  });
+  const rehydrated = config.stateReconciler
+    ? config.stateReconciler(slices, initial, reduced, { debug: false })
+    : reduced;
+  const transforms = config.transforms || [];
+  const raw = {};
+  (config.whitelist || Object.keys(rehydrated)).forEach((key) => {
+    if (rehydrated[key] === undefined) {
+      return;
+    }
+    raw[key] = JSON.stringify(
+      transforms.reduce(
+        (sub, transformer) => transformer.in(sub, key, rehydrated),
+        rehydrated[key],
+      ),
+    );
+  });
+  const persisted = {};
+  Object.keys(raw).forEach((key) => {
+    persisted[key] = transforms.reduceRight(
+      (sub, transformer) => transformer.out(sub, key, raw),
+      JSON.parse(raw[key]),
+    );
+  });
+  return persisted;
+};
 
 const verifyPersistedRoot = async (
   fileStorage,
@@ -434,7 +480,7 @@ export default function configureStore(options = {}) {
       v4Config,
       {
         fileSystem,
-        defaultState: rootReducer(undefined, { type: '@@INIT' }),
+        toPersistedForm: (state) => toPersistedForm(persistConfig, state),
         onResult: (result) => {
           migrationResult = result || { source: 'empty', state: undefined };
         },

@@ -393,9 +393,7 @@ function mergeRetriedSlice(
   key,
   legacySlice,
   fileSlice,
-  baseline,
-  defaultSlice,
-  fromV4Only = false,
+  { baseline, fileForm, defaultForm, fromV4Only = false },
 ) {
   if (legacySlice === undefined) {
     return { value: fileSlice, written: false, confirmed: true };
@@ -424,9 +422,13 @@ function mergeRetriedSlice(
   }
   const hasBaseline =
     baseline && Object.prototype.hasOwnProperty.call(baseline, key);
-  const untouched = hasBaseline
-    ? sameValue(fileSlice, baseline[key])
-    : defaultSlice !== undefined && sameValue(fileSlice, defaultSlice);
+  // Both sides are in persisted form (see `toPersistedForm`), so runtime
+  // fields the reducers reset on REHYDRATE never count as a user edit.
+  const untouched =
+    fileForm !== undefined &&
+    (hasBaseline
+      ? sameValue(fileForm, baseline[key])
+      : defaultForm !== undefined && sameValue(fileForm, defaultForm));
   if (untouched) {
     return merge(legacySlice);
   }
@@ -589,7 +591,17 @@ export default function getStoredStateMigrateToFileSystemStorage(
   options = {},
 ) {
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
-  const defaultState = options.defaultState || null;
+  // Maps a state to exactly what this app would write to file storage after
+  // rehydrating it: version migrations, REHYDRATE through the real reducers
+  // and reconciler, the persist whitelist, transforms and JSON. The baseline
+  // and every comparison use this one form (configureStore supplies it).
+  const toPersistedForm =
+    typeof options.toPersistedForm === 'function'
+      ? options.toPersistedForm
+      : async (state) => {
+          const { _persist, ...slices } = state || {};
+          return JSON.parse(JSON.stringify(slices));
+        };
   const onResult =
     typeof options.onResult === 'function' ? options.onResult : null;
   const v5Key = `persist:${v5Config.key}`;
@@ -632,57 +644,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
       });
     };
 
-    const isPlainObject = (value) =>
-      value !== null && !Array.isArray(value) && typeof value === 'object';
-
-    const buildInitialBaseline = async (state) => {
-      let migratedState = state;
-      if (
-        migratedState &&
-        currentConfig &&
-        typeof currentConfig.migrate === 'function'
-      ) {
-        try {
-          migratedState = await currentConfig.migrate(
-            migratedState,
-            currentConfig.version,
-          );
-        } catch (_migrateErr) {
-          migratedState = state;
-        }
-      }
-      const slices =
-        migratedState && typeof migratedState === 'object' ? migratedState : {};
-      const baseDefault =
-        defaultState && typeof defaultState === 'object' ? defaultState : {};
-      const baselineKeys =
-        currentConfig && Array.isArray(currentConfig.whitelist)
-          ? currentConfig.whitelist
-          : uniqueSorted([
-              ...Object.keys(baseDefault),
-              ...Object.keys(slices),
-            ]).filter((key) => key !== '_persist');
-      const baseline = {};
-      baselineKeys.forEach((sliceKey) => {
-        const hasMigratedSlice =
-          Object.prototype.hasOwnProperty.call(slices, sliceKey) &&
-          slices[sliceKey] !== undefined;
-        const hasDefaultSlice =
-          Object.prototype.hasOwnProperty.call(baseDefault, sliceKey) &&
-          baseDefault[sliceKey] !== undefined;
-        if (hasMigratedSlice) {
-          const sliceVal = slices[sliceKey];
-          const defaultVal = hasDefaultSlice ? baseDefault[sliceKey] : undefined;
-          baseline[sliceKey] =
-            isPlainObject(defaultVal) && isPlainObject(sliceVal)
-              ? { ...defaultVal, ...sliceVal }
-              : sliceVal;
-        } else if (hasDefaultSlice) {
-          baseline[sliceKey] = baseDefault[sliceKey];
-        }
-      });
-      return baseline;
-    };
+    const buildInitialBaseline = (state) => toPersistedForm(state);
 
     const finish = async (source, state) => {
       const pendingKeys = uniqueSorted([
@@ -908,6 +870,17 @@ export default function getStoredStateMigrateToFileSystemStorage(
         baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
           ? baseline[BASELINE_V5_WRITTEN]
           : [];
+      const persistedForm = async (state) => {
+        try {
+          return await toPersistedForm(state);
+        } catch (_err) {
+          // Without a comparable form nothing counts as untouched: the
+          // user's value is kept and the legacy key stays for next launch.
+          return null;
+        }
+      };
+      const fileForms = (await persistedForm(fileSlices)) || {};
+      const defaultForms = baseline ? {} : (await persistedForm({})) || {};
       const patch = { slices: {}, v5Keys: [], v5Written: [] };
       combinedKeys.forEach((key) => {
         // A collection already merged from this kept root is not merged again,
@@ -925,9 +898,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
           key,
           legacySlice,
           fileSlices[key],
-          baseline,
-          defaultState ? defaultState[key] : undefined,
-          v5Value === undefined,
+          {
+            baseline,
+            fileForm: fileForms[key],
+            defaultForm: defaultForms[key],
+            fromV4Only: v5Value === undefined,
+          },
         );
         merged[key] = result.value;
         if (result.written) {
@@ -938,13 +914,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           } else {
             // The written legacy value becomes the untouched reference, so a
             // later generation can still replace it (v5 after a late v4).
-            // Same shape as the first-launch baseline: reducer defaults
-            // merged under the written value, as rehydration stores it.
-            const defaultSlice = defaultState ? defaultState[key] : undefined;
-            patch.slices[key] =
-              isPlainObject(defaultSlice) && isPlainObject(result.value)
-                ? { ...defaultSlice, ...result.value }
-                : result.value;
+            patch.slices[key] = true;
             if (v5Value !== undefined) {
               patch.v5Keys.push(key);
             }
@@ -960,6 +930,18 @@ export default function getStoredStateMigrateToFileSystemStorage(
           }
         }
       });
+      const writtenScalars = Object.keys(patch.slices);
+      if (writtenScalars.length) {
+        // Store the written values in the same persisted form as the baseline.
+        const mergedForms = await persistedForm(merged);
+        writtenScalars.forEach((key) => {
+          if (mergedForms && mergedForms[key] !== undefined) {
+            patch.slices[key] = mergedForms[key];
+          } else {
+            delete patch.slices[key];
+          }
+        });
+      }
       if (
         Object.keys(patch.slices).length ||
         patch.v5Keys.length ||
