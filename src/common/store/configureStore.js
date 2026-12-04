@@ -8,6 +8,7 @@ import {
   createTransform,
   createMigrate,
   getStoredState,
+  REHYDRATE,
 } from 'redux-persist';
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
 import getStoredStateMigrateV4 from 'redux-persist/lib/integration/getStoredStateMigrateV4';
@@ -17,7 +18,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
 import rootReducer from '../reducers';
 import rootSaga from '../sagas';
-import getStoredStateMigrateToFileSystemStorage from './getStoredStateMigrateToFileSystemStorage';
+import getStoredStateMigrateToFileSystemStorage, {
+  applyMigrationBaselinePatch,
+  isConfirmedLegacyKey,
+  isPendingLegacyKey,
+  readConfirmedLegacyKeys,
+  writeConfirmedLegacyKeys,
+  writeMigrationBaseline,
+  writePendingLegacyKeys,
+} from './getStoredStateMigrateToFileSystemStorage';
 import { SCREENS } from '../constants';
 
 const myTransform = createTransform(
@@ -194,6 +203,51 @@ const findLegacyPersistedKeys = (keys) =>
       typeof key === 'string' &&
       (key.indexOf('persist:root') === 0 || key.indexOf('reduxPersist:') === 0),
   );
+
+// What the app would write to file storage after rehydrating `state`, built
+// from the real pipeline instead of a hand-written model of it: version
+// migrations, REHYDRATE through the real reducers and state reconciler (so
+// fields a reducer resets on REHYDRATE, e.g. auth.rehydrated, come out as
+// they really persist), then the whitelist, inbound transforms, JSON
+// serialization and outbound transforms, as persistStore/getStoredState do.
+const toPersistedForm = async (config, state) => {
+  const { _persist, ...inbound } = state || {};
+  const migrated =
+    typeof config.migrate === 'function'
+      ? await config.migrate(inbound, config.version)
+      : inbound;
+  const { _persist: _ignored, ...slices } = migrated || {};
+  const initial = rootReducer(undefined, { type: '@@INIT' });
+  const reduced = rootReducer(initial, {
+    type: REHYDRATE,
+    key: config.key,
+    payload: slices,
+  });
+  const rehydrated = config.stateReconciler
+    ? config.stateReconciler(slices, initial, reduced, { debug: false })
+    : reduced;
+  const transforms = config.transforms || [];
+  const raw = {};
+  (config.whitelist || Object.keys(rehydrated)).forEach((key) => {
+    if (rehydrated[key] === undefined) {
+      return;
+    }
+    raw[key] = JSON.stringify(
+      transforms.reduce(
+        (sub, transformer) => transformer.in(sub, key, rehydrated),
+        rehydrated[key],
+      ),
+    );
+  });
+  const persisted = {};
+  Object.keys(raw).forEach((key) => {
+    persisted[key] = transforms.reduceRight(
+      (sub, transformer) => transformer.out(sub, key, raw),
+      JSON.parse(raw[key]),
+    );
+  });
+  return persisted;
+};
 
 const verifyPersistedRoot = async (
   fileStorage,
@@ -426,6 +480,7 @@ export default function configureStore(options = {}) {
       v4Config,
       {
         fileSystem,
+        toPersistedForm: (state) => toPersistedForm(persistConfig, state),
         onResult: (result) => {
           migrationResult = result || { source: 'empty', state: undefined };
         },
@@ -449,31 +504,118 @@ export default function configureStore(options = {}) {
 
   const verifyAndClearLegacyStorage = async () => {
     try {
+      const pendingKeys = migrationResult.pendingKeys || [];
+      const markerKeys = migrationResult.markerKeys || [];
+      const migratedKeys = migrationResult.migratedKeys || [];
       const allKeys = await getAllLegacyKeys(legacyStorage);
-      const legacyKeys = findLegacyPersistedKeys(allKeys);
-      if (!legacyKeys.length) {
-        return false;
-      }
+      const allLegacyKeys = findLegacyPersistedKeys(allKeys);
+
+      let persistedConfirmed = null;
       if (
-        migrationResult.source !== 'filesystem' &&
-        migrationResult.source !== 'asyncstorage_v5' &&
-        migrationResult.source !== 'asyncstorage_v4'
+        allLegacyKeys.length ||
+        migratedKeys.length ||
+        pendingKeys.length
       ) {
-        return false;
+        try {
+          persistedConfirmed = await readConfirmedLegacyKeys(fileStorage);
+        } catch (_err) {
+          persistedConfirmed = null;
+        }
       }
-      const expectedState = store.getState();
-      await persistor.flush();
-      const verified = await verifyPersistedRoot(
-        fileStorage,
-        persistConfig,
-        migrationResult,
-        expectedState,
+
+      let confirmedKeys = persistedConfirmed ? [...persistedConfirmed] : [];
+      const hasCandidateDeletes = allLegacyKeys.some(
+        (key) =>
+          !isPendingLegacyKey(key, pendingKeys) &&
+          isConfirmedLegacyKey(key, confirmedKeys),
       );
-      if (!verified) {
+      const canVerifyRoot =
+        migrationResult.source === 'filesystem' ||
+        migrationResult.source === 'asyncstorage_v5' ||
+        migrationResult.source === 'asyncstorage_v4';
+
+      const baselinePatch = migrationResult.baselinePatch || null;
+      const needsVerify =
+        migratedKeys.length ||
+        pendingKeys.length ||
+        hasCandidateDeletes ||
+        baselinePatch;
+      const expectedState = needsVerify ? store.getState() : null;
+      let verified = false;
+      if (canVerifyRoot && needsVerify) {
+        await persistor.flush();
+        verified = await verifyPersistedRoot(
+          fileStorage,
+          persistConfig,
+          migrationResult,
+          expectedState,
+        );
+        if (verified && baselinePatch) {
+          try {
+            await applyMigrationBaselinePatch(fileStorage, baselinePatch);
+          } catch (_err) {
+            // Old baseline stays; the next launch redoes the same write.
+          }
+        }
+        if (verified && migratedKeys.length) {
+          const nextConfirmed = Array.from(
+            new Set([...confirmedKeys, ...migratedKeys]),
+          ).sort();
+          try {
+            await writeConfirmedLegacyKeys(fileStorage, nextConfirmed);
+            confirmedKeys = nextConfirmed;
+          } catch (_err) {
+            // Keep only previously persisted confirmations when receipt write fails.
+          }
+        }
+      }
+
+      if (pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
+        try {
+          await persistor.flush();
+        } catch (_err) {
+          // Best-effort flush so subsequent launches can retry from file storage.
+        }
+      }
+
+      if (migrationResult.cleanupBlocked) {
         return false;
       }
-      await removeAsyncStorageKeys(legacyStorage, legacyKeys);
-      return true;
+
+      // Only delete legacy keys that are not pending and are backed by a
+      // persisted migration receipt confirming they entered file storage.
+      const legacyKeys = allLegacyKeys.filter(
+        (key) =>
+          !isPendingLegacyKey(key, pendingKeys) &&
+          isConfirmedLegacyKey(key, confirmedKeys),
+      );
+      let removed = false;
+      if (legacyKeys.length) {
+        if (!canVerifyRoot || !verified) {
+          return false;
+        }
+        await removeAsyncStorageKeys(legacyStorage, legacyKeys);
+        removed = true;
+      }
+      // Shrink the pending record only after the retried keys are deleted.
+      if (
+        markerKeys.length &&
+        JSON.stringify(markerKeys) !== JSON.stringify(pendingKeys)
+      ) {
+        await writePendingLegacyKeys(fileStorage, pendingKeys);
+      }
+      const remainingLegacyCount = allLegacyKeys.filter(
+        (key) => legacyKeys.indexOf(key) === -1,
+      ).length;
+      if (pendingKeys.length === 0 && remainingLegacyCount === 0) {
+        if (confirmedKeys.length) {
+          await writeConfirmedLegacyKeys(fileStorage, []);
+        }
+        if (migratedKeys.length || markerKeys.length || confirmedKeys.length) {
+          await writeMigrationBaseline(fileStorage, null);
+        }
+      }
+      return removed;
     } catch (_e) {
       return false;
     } finally {
