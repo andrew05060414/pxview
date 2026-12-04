@@ -354,35 +354,61 @@ function mergeAuthSlice(legacyAuth, fileAuth, baselineAuth) {
   return fileAuth !== undefined ? fileAuth : legacyAuth;
 }
 
-function mergeRetriedSlice(key, legacySlice, fileSlice, baseline) {
+function mergeScalarSlice(key, legacySlice, fileSlice, baseline, defaultSlice) {
+  if (baseline && Object.prototype.hasOwnProperty.call(baseline, key)) {
+    const userModified =
+      JSON.stringify(fileSlice) !== JSON.stringify(baseline[key]);
+    return {
+      value: userModified ? fileSlice : legacySlice,
+      confirmed: true,
+    };
+  }
+  const isUntouchedDefault =
+    fileSlice === undefined ||
+    (defaultSlice !== undefined &&
+      JSON.stringify(fileSlice) === JSON.stringify(defaultSlice));
+  if (isUntouchedDefault) {
+    return { value: legacySlice, confirmed: true };
+  }
+  if (JSON.stringify(fileSlice) === JSON.stringify(legacySlice)) {
+    return { value: fileSlice, confirmed: true };
+  }
+  return { value: fileSlice, confirmed: false };
+}
+
+function mergeRetriedSlice(
+  key,
+  legacySlice,
+  fileSlice,
+  baseline,
+  defaultSlice,
+) {
   if (legacySlice === undefined) {
-    return fileSlice;
+    return { value: fileSlice, confirmed: true };
   }
   if (fileSlice === undefined) {
-    return legacySlice;
+    return { value: legacySlice, confirmed: true };
   }
   if (key === 'entities') {
-    return mergeEntities(legacySlice, fileSlice);
+    return { value: mergeEntities(legacySlice, fileSlice), confirmed: true };
   }
   if (key === 'muteUsers') {
-    return mergeMuteUsers(legacySlice, fileSlice);
+    return { value: mergeMuteUsers(legacySlice, fileSlice), confirmed: true };
   }
   if (ITEMS_MERGE_SLICES.has(key)) {
-    return mergeItemsSlice(legacySlice, fileSlice);
+    return { value: mergeItemsSlice(legacySlice, fileSlice), confirmed: true };
   }
   if (key === 'auth') {
-    return mergeAuthSlice(
-      legacySlice,
-      fileSlice,
-      baseline ? baseline.auth : undefined,
-    );
+    return {
+      value: mergeAuthSlice(
+        legacySlice,
+        fileSlice,
+        baseline ? baseline.auth : undefined,
+      ),
+      confirmed: true,
+    };
   }
-  if (baseline && Object.prototype.hasOwnProperty.call(baseline, key)) {
-    return JSON.stringify(fileSlice) !== JSON.stringify(baseline[key])
-      ? fileSlice
-      : legacySlice;
-  }
-  return fileSlice;
+  return mergeScalarSlice(key, legacySlice, fileSlice, baseline, defaultSlice);
 }
 
 // Legacy keys whose read failed are recorded here (in the new file storage)
@@ -475,7 +501,7 @@ export async function writeConfirmedLegacyKeys(storage, keys) {
   );
 }
 
-async function readMigrationBaseline(storage) {
+export async function readMigrationBaseline(storage) {
   try {
     const raw = await callStorageMethod(storage, 'getItem', LEGACY_BASELINE_KEY);
     if (raw == null || raw === '') {
@@ -520,6 +546,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
   options = {},
 ) {
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
+  const defaultState = options.defaultState || null;
   const onResult =
     typeof options.onResult === 'function' ? options.onResult : null;
   const v5Key = `persist:${v5Config.key}`;
@@ -535,7 +562,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let previousConfirmed = null;
     let markerReadable = true;
     let v5Migrated = false;
-    let v5MigratedSlices = [];
     let v4Attempted = false;
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
@@ -565,9 +591,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
       const migratedSet = new Set();
       if (v5Migrated) {
         migratedSet.add(v5Key);
-        v5MigratedSlices.forEach((sliceKey) => {
-          migratedSet.add(`${v4Prefix}${sliceKey}`);
-        });
       }
       if (v4Attempted) {
         succeeded.forEach((key) => migratedSet.add(key));
@@ -599,6 +622,28 @@ export default function getStoredStateMigrateToFileSystemStorage(
       return state;
     };
 
+    const combineLegacyGeneration = (key, v4Value, v5Value) => {
+      if (v4Value === undefined) {
+        return v5Value;
+      }
+      if (v5Value === undefined) {
+        return v4Value;
+      }
+      if (key === 'entities') {
+        return mergeEntities(v4Value, v5Value);
+      }
+      if (key === 'muteUsers') {
+        return mergeMuteUsers(v4Value, v5Value);
+      }
+      if (ITEMS_MERGE_SLICES.has(key)) {
+        return mergeItemsSlice(v4Value, v5Value);
+      }
+      if (key === 'auth') {
+        return mergeAuthSlice(v4Value, v5Value, undefined);
+      }
+      return v5Value;
+    };
+
     // Re-read legacy keys that an earlier launch failed to read (or never
     // confirmed), merging them onto the file state without clobbering writes
     // added after the upgrade.
@@ -619,9 +664,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
             const { _persist, ...slices } = restored;
             v5Slices = slices;
             v5Migrated = true;
-            v5MigratedSlices = Object.keys(slices).filter(
-              (sliceKey) => slices[sliceKey] !== undefined,
-            );
           }
         } catch (_err) {
           failed.add(v5Key);
@@ -657,6 +699,51 @@ export default function getStoredStateMigrateToFileSystemStorage(
           failed.add(v4Prefix);
         }
       }
+      // Verify any non-whitelisted v4 key already covered by fileState (e.g.,
+      // `reduxPersist:theme` left behind after an interrupted v5 migration).
+      if (
+        Array.isArray(previousConfirmed) &&
+        isConfirmedLegacyKey(v5Key, previousConfirmed) &&
+        v4Config &&
+        v4Config.storage
+      ) {
+        try {
+          const allV4Keys =
+            (await callStorageMethod(v4Config.storage, 'getAllKeys')) || [];
+          const whitelist = v4Config.whitelist || [];
+          const coveredKeys = allV4Keys.filter((fullKey) => {
+            if (typeof fullKey !== 'string' || !isV4Key(fullKey)) {
+              return false;
+            }
+            if (
+              isConfirmedLegacyKey(fullKey, previousConfirmed) ||
+              succeeded.has(fullKey) ||
+              failed.has(fullKey)
+            ) {
+              return false;
+            }
+            const sliceKey = fullKey.slice(v4Prefix.length);
+            return (
+              whitelist.indexOf(sliceKey) === -1 &&
+              Object.prototype.hasOwnProperty.call(fileState, sliceKey) &&
+              fileState[sliceKey] !== undefined
+            );
+          });
+          await Promise.all(
+            coveredKeys.map(async (fullKey) => {
+              try {
+                await callStorageMethod(v4Config.storage, 'getItem', fullKey);
+                succeeded.add(fullKey);
+                v4Attempted = true;
+              } catch (_err) {
+                failed.add(fullKey);
+              }
+            }),
+          );
+        } catch (_err) {
+          // Leave unverified legacy keys untouched when key listing fails.
+        }
+      }
       const combinedKeys = uniqueSorted([
         ...Object.keys(v4Slices),
         ...Object.keys(v5Slices),
@@ -670,25 +757,28 @@ export default function getStoredStateMigrateToFileSystemStorage(
       const { _persist, ...fileSlices } = fileState;
       const merged = { ...fileSlices };
       combinedKeys.forEach((key) => {
-        if (key === 'entities') {
-          let combinedEntities = v4Slices.entities;
-          if (v5Slices.entities) {
-            combinedEntities = combinedEntities
-              ? mergeEntities(combinedEntities, v5Slices.entities)
-              : v5Slices.entities;
-          }
-          merged.entities = mergeEntities(combinedEntities, fileSlices.entities);
-          return;
-        }
-        const legacySlice = Object.prototype.hasOwnProperty.call(v5Slices, key)
-          ? v5Slices[key]
-          : v4Slices[key];
-        merged[key] = mergeRetriedSlice(
+        const legacySlice = combineLegacyGeneration(
+          key,
+          v4Slices[key],
+          v5Slices[key],
+        );
+        const result = mergeRetriedSlice(
           key,
           legacySlice,
           fileSlices[key],
           baseline,
+          defaultState ? defaultState[key] : undefined,
         );
+        merged[key] = result.value;
+        if (!result.confirmed) {
+          const v4StorageKey = `${v4Prefix}${key}`;
+          if (succeeded.has(v4StorageKey)) {
+            succeeded.delete(v4StorageKey);
+          }
+          if (Object.prototype.hasOwnProperty.call(v5Slices, key)) {
+            v5Migrated = false;
+          }
+        }
       });
       return merged;
     };
@@ -734,10 +824,35 @@ export default function getStoredStateMigrateToFileSystemStorage(
       resolved.add(v5Key);
       if (hasRestorableState(v5State)) {
         v5Migrated = true;
-        v5MigratedSlices = Object.keys(v5State).filter(
-          (sliceKey) =>
-            sliceKey !== '_persist' && v5State[sliceKey] !== undefined,
-        );
+        const v4Pending = previousPending.filter(isV4Key);
+        if (v4Pending.length) {
+          let onlyKeys = null;
+          if (v4Pending.indexOf(v4Prefix) === -1) {
+            onlyKeys = v4Pending.map((key) => key.slice(v4Prefix.length));
+            if (onlyKeys.some((key) => ENTITY_GROUP.indexOf(key) !== -1)) {
+              onlyKeys = uniqueSorted([...onlyKeys, ...ENTITY_GROUP]);
+            }
+          }
+          try {
+            const { state: v4State, failedKeys, succeededKeys } =
+              await getStoredStateV4(v4Config, onlyKeys);
+            recordV4Read(failedKeys, succeededKeys, v4Pending);
+            if (hasRestorableState(v4State)) {
+              const { _persist, ...v5Slices } = v5State;
+              const combined = { ...v5Slices };
+              Object.keys(v4State).forEach((key) => {
+                combined[key] = combineLegacyGeneration(
+                  key,
+                  v4State[key],
+                  v5Slices[key],
+                );
+              });
+              return finish('asyncstorage_v5', combined);
+            }
+          } catch (_v4Err) {
+            failed.add(v4Prefix);
+          }
+        }
         return finish('asyncstorage_v5', v5State);
       }
     } catch (_err) {

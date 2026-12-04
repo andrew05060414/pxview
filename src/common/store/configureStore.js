@@ -21,6 +21,7 @@ import getStoredStateMigrateToFileSystemStorage, {
   isConfirmedLegacyKey,
   isPendingLegacyKey,
   readConfirmedLegacyKeys,
+  readMigrationBaseline,
   writeConfirmedLegacyKeys,
   writeMigrationBaseline,
   writePendingLegacyKeys,
@@ -433,6 +434,7 @@ export default function configureStore(options = {}) {
       v4Config,
       {
         fileSystem,
+        defaultState: rootReducer(undefined, { type: '@@INIT' }),
         onResult: (result) => {
           migrationResult = result || { source: 'empty', state: undefined };
         },
@@ -515,15 +517,31 @@ export default function configureStore(options = {}) {
         }
       }
 
-      if (pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
-        const baseline = {};
+      const persistInitialBaseline = async () => {
+        if (!expectedState || migrationResult.cleanupBlocked) {
+          return;
+        }
+        const existingBaseline = await readMigrationBaseline(fileStorage);
+        const nextBaseline = existingBaseline ? { ...existingBaseline } : {};
+        let changed = !existingBaseline;
         (persistConfig.whitelist || []).forEach((sliceKey) => {
-          if (expectedState[sliceKey] !== undefined) {
-            baseline[sliceKey] = expectedState[sliceKey];
+          if (
+            !Object.prototype.hasOwnProperty.call(nextBaseline, sliceKey) &&
+            expectedState[sliceKey] !== undefined
+          ) {
+            nextBaseline[sliceKey] = expectedState[sliceKey];
+            changed = true;
           }
         });
+        if (changed) {
+          await writeMigrationBaseline(fileStorage, nextBaseline);
+        }
+      };
+
+      if (pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
         try {
-          await writeMigrationBaseline(fileStorage, baseline);
+          await persistor.flush();
+          await persistInitialBaseline();
         } catch (_err) {
           // Best-effort baseline for scalar settings; never blocks migration.
         }
@@ -558,6 +576,13 @@ export default function configureStore(options = {}) {
       const remainingLegacyCount = allLegacyKeys.filter(
         (key) => legacyKeys.indexOf(key) === -1,
       ).length;
+      if (remainingLegacyCount > 0 && !pendingKeys.length && expectedState) {
+        try {
+          await persistInitialBaseline();
+        } catch (_err) {
+          // Best-effort baseline when unconfirmed legacy keys remain.
+        }
+      }
       if (pendingKeys.length === 0 && remainingLegacyCount === 0) {
         if (confirmedKeys.length) {
           await writeConfirmedLegacyKeys(fileStorage, []);
