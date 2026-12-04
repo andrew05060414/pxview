@@ -251,4 +251,87 @@ describe('legacy migration with a failed key read', () => {
     expect(legacyStorage.map.size).toBe(0);
     expect(pendingRecord(fileStorage)).toBeNull();
   });
+
+  test('a failed entities read holds back muteUsers and browsing history too, then restores them together', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:searchHistory', JSON.stringify({ items: ['q'] })],
+      [
+        'reduxPersist:entities',
+        JSON.stringify({
+          users: { 5: { id: 5, name: 'U5', profile_image_urls: {} } },
+          illusts: { 101: { id: 101, user: 5, title: 'I101' } },
+          novels: {},
+        }),
+      ],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [5] })],
+      ['reduxPersist:browsingHistoryIllusts', JSON.stringify({ items: [101] })],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:entities');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().searchHistory.items).toEqual(['q']);
+    expect(first.store.getState().muteUsers.items).toEqual([]);
+    ['entities', 'muteUsers', 'browsingHistoryIllusts'].forEach((key) => {
+      expect(legacyStorage.map.has(`reduxPersist:${key}`)).toBe(true);
+    });
+    expect(legacyStorage.map.has('reduxPersist:searchHistory')).toBe(false);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().muteUsers.items).toEqual([
+      { id: 5, name: 'U5', profile_image_urls: {} },
+    ]);
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([101]);
+    expect(second.store.getState().entities.illusts[101].title).toBe('I101');
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('a failed v5 persist:root read keeps it and the next launch migrates it', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          theme: JSON.stringify({ name: 'dark' }),
+          searchHistory: JSON.stringify({ items: ['sakura'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().searchHistory.items).toEqual([]);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+    expect(pendingRecord(fileStorage)).toEqual(['persist:root']);
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().theme).toEqual({ name: 'dark' });
+    expect(second.store.getState().searchHistory.items).toEqual(['sakura']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('a failed legacy key listing keeps every v4 key and the next launch migrates them', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv(legacyEntries());
+    const listKeys = legacyStorage.getAllKeys;
+    legacyStorage.getAllKeys = jest.fn(() =>
+      Promise.reject(new Error('simulated listing error')),
+    );
+
+    await boot({ fileStorage, legacyStorage });
+    expect(legacyStorage.map.size).toBe(2);
+    expect(pendingRecord(fileStorage)).toEqual(['reduxPersist:']);
+
+    legacyStorage.getAllKeys = listKeys;
+    const { store } = await boot({ fileStorage, legacyStorage });
+    expect(store.getState().highlightTags.items).toEqual(['saved tag']);
+    expect(store.getState().searchHistory.items).toEqual(['my saved query']);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
 });

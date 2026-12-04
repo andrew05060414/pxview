@@ -207,8 +207,28 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
       }
     }),
   );
-  return { state: restoredState, failedKeys };
+  // These slices only make sense together: muteUsers ids and browsing
+  // history are resolved/filtered through entities during migration and
+  // persistence. If any of them failed, hold back the whole group so none
+  // is migrated (and then deleted) in a broken form; it is retried together.
+  const groupKeys = ENTITY_GROUP.map(createStorageKey);
+  if (failedKeys.some((key) => groupKeys.indexOf(key) !== -1)) {
+    ENTITY_GROUP.forEach((key) => {
+      if (restoredState[key] !== undefined) {
+        delete restoredState[key];
+        failedKeys.push(createStorageKey(key));
+      }
+    });
+  }
+  return { state: restoredState, failedKeys: uniqueSorted(failedKeys) };
 }
+
+const ENTITY_GROUP = [
+  'entities',
+  'muteUsers',
+  'browsingHistoryIllusts',
+  'browsingHistoryNovels',
+];
 
 function mergeEntities(legacyEntities, fileEntities) {
   const legacy =
@@ -313,8 +333,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
   const v5Key = `persist:${v5Config.key}`;
   const v4Prefix =
     v4Config.keyPrefix !== undefined ? v4Config.keyPrefix : KEY_PREFIX;
-  const v4MuteUsersKey = `${v4Prefix}muteUsers`;
-  const v4EntitiesKey = `${v4Prefix}entities`;
 
   return async (currentConfig) => {
     const markerStorage = currentConfig && currentConfig.storage;
@@ -336,15 +354,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
     };
 
     const finish = async (source, state) => {
-      const stillPending = [
+      const pendingKeys = uniqueSorted([
         ...failed,
         ...previousPending.filter((key) => !resolved.has(key)),
-      ];
-      // Keep the legacy entities a pending muteUsers retry depends on.
-      if (stillPending.indexOf(v4MuteUsersKey) !== -1) {
-        stillPending.push(v4EntitiesKey);
-      }
-      const pendingKeys = uniqueSorted(stillPending);
+      ]);
       let markerKeys = previousPending;
       let cleanupBlocked = !markerReadable;
       // Grow the record before any new state is persisted; it only shrinks
@@ -383,25 +396,19 @@ export default function getStoredStateMigrateToFileSystemStorage(
       }
       const v4Pending = previousPending.filter(isV4Key);
       if (v4Pending.length) {
-        const onlyKeys =
-          v4Pending.indexOf(v4Prefix) !== -1
-            ? null
-            : v4Pending.map((key) => key.slice(v4Prefix.length));
+        let onlyKeys = null;
+        if (v4Pending.indexOf(v4Prefix) === -1) {
+          onlyKeys = v4Pending.map((key) => key.slice(v4Prefix.length));
+          if (onlyKeys.some((key) => ENTITY_GROUP.indexOf(key) !== -1)) {
+            onlyKeys = uniqueSorted([...onlyKeys, ...ENTITY_GROUP]);
+          }
+        }
         try {
           const { state, failedKeys } = await getStoredStateV4(
             v4Config,
             onlyKeys,
           );
-          v4Slices = { ...(state || {}) };
-          // v4 muteUsers ids resolve through entities.users; without them the
-          // version migration drops the muted users, so retry both together.
-          if (
-            v4Slices.muteUsers !== undefined &&
-            failedKeys.indexOf(v4EntitiesKey) !== -1
-          ) {
-            delete v4Slices.muteUsers;
-            failedKeys.push(v4MuteUsersKey);
-          }
+          v4Slices = state || {};
           recordV4Read(failedKeys, v4Pending);
         } catch (_err) {
           failed.add(v4Prefix);
