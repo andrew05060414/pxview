@@ -146,6 +146,7 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
           key,
           err,
         );
+      throw err;
     }
 
     return state;
@@ -186,7 +187,7 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
   const failedKeys = [];
 
   if (keysToRestore.length === 0) {
-    return { state: undefined, failedKeys, succeededKeys: [] };
+    return { state: undefined, failedKeys, succeededKeys: [], allKeys };
   }
 
   const restoredState = {};
@@ -232,6 +233,7 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
     state: restoredState,
     failedKeys: uniqueSorted(failedKeys),
     succeededKeys: uniqueSorted(Array.from(succeededSet)),
+    allKeys,
   };
 }
 
@@ -329,6 +331,13 @@ function mergeMuteUsers(legacySlice, fileSlice) {
   };
 }
 
+function normalizeLegacyAuth(authSlice) {
+  if (authSlice && typeof authSlice === 'object' && authSlice.user == null) {
+    return { ...authSlice, loggedOut: true };
+  }
+  return authSlice;
+}
+
 function mergeAuthSlice(legacyAuth, fileAuth, baselineAuth) {
   if (fileAuth && fileAuth.loggedOut === true) {
     return fileAuth;
@@ -343,6 +352,14 @@ function mergeAuthSlice(legacyAuth, fileAuth, baselineAuth) {
     fileAuth.user == null
   ) {
     return fileAuth;
+  }
+  if (
+    legacyAuth &&
+    legacyAuth.loggedOut === true &&
+    fileAuth &&
+    fileAuth.user == null
+  ) {
+    return { ...fileAuth, ...legacyAuth, loggedOut: true };
   }
   if (
     legacyAuth &&
@@ -563,6 +580,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let markerReadable = true;
     let v5Migrated = false;
     let v4Attempted = false;
+    let knownV4Keys = null;
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
 
@@ -581,6 +599,34 @@ export default function getStoredStateMigrateToFileSystemStorage(
           resolved.add(key);
         }
       });
+    };
+
+    const buildInitialBaseline = (state) => {
+      const slices = state && typeof state === 'object' ? state : {};
+      const baseDefault =
+        defaultState && typeof defaultState === 'object' ? defaultState : {};
+      const baselineKeys =
+        currentConfig && Array.isArray(currentConfig.whitelist)
+          ? currentConfig.whitelist
+          : uniqueSorted([
+              ...Object.keys(baseDefault),
+              ...Object.keys(slices),
+            ]).filter((key) => key !== '_persist');
+      const baseline = {};
+      baselineKeys.forEach((sliceKey) => {
+        if (
+          Object.prototype.hasOwnProperty.call(slices, sliceKey) &&
+          slices[sliceKey] !== undefined
+        ) {
+          baseline[sliceKey] = slices[sliceKey];
+        } else if (
+          Object.prototype.hasOwnProperty.call(baseDefault, sliceKey) &&
+          baseDefault[sliceKey] !== undefined
+        ) {
+          baseline[sliceKey] = baseDefault[sliceKey];
+        }
+      });
+      return baseline;
     };
 
     const finish = async (source, state) => {
@@ -609,6 +655,46 @@ export default function getStoredStateMigrateToFileSystemStorage(
           cleanupBlocked = true;
         }
       }
+      // Capture scalar/auth baseline strictly from the pre-edit migrated or
+      // default state during initial migration—never from a later launch or
+      // post-dispatch Redux store state.
+      if (
+        source !== 'filesystem' &&
+        !cleanupBlocked &&
+        markerStorage &&
+        typeof markerStorage.setItem === 'function'
+      ) {
+        let shouldPersistBaseline = pendingKeys.length > 0;
+        if (!shouldPersistBaseline && v4Config && v4Config.storage) {
+          try {
+            const allV4Keys =
+              knownV4Keys ||
+              (await callStorageMethod(v4Config.storage, 'getAllKeys')) ||
+              [];
+            shouldPersistBaseline = allV4Keys.some(
+              (key) =>
+                typeof key === 'string' &&
+                isV4Key(key) &&
+                !isConfirmedLegacyKey(key, migratedKeys),
+            );
+          } catch (_err) {
+            shouldPersistBaseline = true;
+          }
+        }
+        if (shouldPersistBaseline) {
+          try {
+            const existingBaseline = await readMigrationBaseline(markerStorage);
+            if (!existingBaseline) {
+              await writeMigrationBaseline(
+                markerStorage,
+                buildInitialBaseline(state),
+              );
+            }
+          } catch (_err) {
+            // Leave baseline absent if persistence fails; never fabricate later.
+          }
+        }
+      }
       if (onResult) {
         onResult({
           source,
@@ -623,6 +709,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
     };
 
     const combineLegacyGeneration = (key, v4Value, v5Value) => {
+      if (key === 'auth') {
+        if (v5Value !== undefined) {
+          return normalizeLegacyAuth(v5Value);
+        }
+        return v4Value;
+      }
       if (v4Value === undefined) {
         return v5Value;
       }
@@ -637,9 +729,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
       }
       if (ITEMS_MERGE_SLICES.has(key)) {
         return mergeItemsSlice(v4Value, v5Value);
-      }
-      if (key === 'auth') {
-        return mergeAuthSlice(v4Value, v5Value, undefined);
       }
       return v5Value;
     };
@@ -662,7 +751,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
           resolved.add(v5Key);
           if (hasRestorableState(restored)) {
             const { _persist, ...slices } = restored;
-            v5Slices = slices;
+            v5Slices = Object.prototype.hasOwnProperty.call(slices, 'auth')
+              ? { ...slices, auth: normalizeLegacyAuth(slices.auth) }
+              : slices;
             v5Migrated = true;
           }
         } catch (_err) {
@@ -824,6 +915,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
       resolved.add(v5Key);
       if (hasRestorableState(v5State)) {
         v5Migrated = true;
+        const normalizedV5State = Object.prototype.hasOwnProperty.call(
+          v5State,
+          'auth',
+        )
+          ? { ...v5State, auth: normalizeLegacyAuth(v5State.auth) }
+          : v5State;
         const v4Pending = previousPending.filter(isV4Key);
         if (v4Pending.length) {
           let onlyKeys = null;
@@ -834,11 +931,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
             }
           }
           try {
-            const { state: v4State, failedKeys, succeededKeys } =
+            const { state: v4State, failedKeys, succeededKeys, allKeys } =
               await getStoredStateV4(v4Config, onlyKeys);
+            knownV4Keys = allKeys || null;
             recordV4Read(failedKeys, succeededKeys, v4Pending);
             if (hasRestorableState(v4State)) {
-              const { _persist, ...v5Slices } = v5State;
+              const { _persist, ...v5Slices } = normalizedV5State;
               const combined = { ...v5Slices };
               Object.keys(v4State).forEach((key) => {
                 combined[key] = combineLegacyGeneration(
@@ -853,7 +951,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
             failed.add(v4Prefix);
           }
         }
-        return finish('asyncstorage_v5', v5State);
+        return finish('asyncstorage_v5', normalizedV5State);
       }
     } catch (_err) {
       // Fall back to v4 AsyncStorage migration when v5 key is unreadable.
@@ -861,8 +959,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
     }
 
     try {
-      const { state: v4State, failedKeys, succeededKeys } =
+      const { state: v4State, failedKeys, succeededKeys, allKeys } =
         await getStoredStateV4(v4Config);
+      knownV4Keys = allKeys || null;
       recordV4Read(failedKeys, succeededKeys, previousPending.filter(isV4Key));
       if (hasRestorableState(v4State)) {
         return finish('asyncstorage_v4', v4State);
