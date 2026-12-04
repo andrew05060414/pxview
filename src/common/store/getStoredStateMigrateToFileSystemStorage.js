@@ -329,11 +329,26 @@ function mergeMuteUsers(legacySlice, fileSlice) {
   };
 }
 
-function mergeAuthSlice(legacyAuth, fileAuth) {
+function mergeAuthSlice(legacyAuth, fileAuth, baselineAuth) {
+  if (fileAuth && fileAuth.loggedOut === true) {
+    return fileAuth;
+  }
   if (fileAuth && fileAuth.user != null) {
     return fileAuth;
   }
-  if (legacyAuth && legacyAuth.user != null) {
+  if (
+    baselineAuth &&
+    baselineAuth.user != null &&
+    fileAuth &&
+    fileAuth.user == null
+  ) {
+    return fileAuth;
+  }
+  if (
+    legacyAuth &&
+    legacyAuth.user != null &&
+    legacyAuth.loggedOut !== true
+  ) {
     return legacyAuth;
   }
   return fileAuth !== undefined ? fileAuth : legacyAuth;
@@ -356,7 +371,11 @@ function mergeRetriedSlice(key, legacySlice, fileSlice, baseline) {
     return mergeItemsSlice(legacySlice, fileSlice);
   }
   if (key === 'auth') {
-    return mergeAuthSlice(legacySlice, fileSlice);
+    return mergeAuthSlice(
+      legacySlice,
+      fileSlice,
+      baseline ? baseline.auth : undefined,
+    );
   }
   if (baseline && Object.prototype.hasOwnProperty.call(baseline, key)) {
     return JSON.stringify(fileSlice) !== JSON.stringify(baseline[key])
@@ -516,16 +535,22 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let previousConfirmed = null;
     let markerReadable = true;
     let v5Migrated = false;
+    let v5MigratedSlices = [];
     let v4Attempted = false;
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
 
     const recordV4Read = (failedKeys, succeededKeys, attemptedKeys) => {
-      v4Attempted = true;
-      (failedKeys || []).forEach((key) => failed.add(key));
-      (succeededKeys || []).forEach((key) => succeeded.add(key));
+      const failedList = failedKeys || [];
+      const succeededList = succeededKeys || [];
+      const attemptedList = attemptedKeys || [];
+      if (failedList.length || succeededList.length || attemptedList.length) {
+        v4Attempted = true;
+      }
+      failedList.forEach((key) => failed.add(key));
+      succeededList.forEach((key) => succeeded.add(key));
       resolved.add(v4Prefix);
-      (attemptedKeys || []).forEach((key) => {
+      attemptedList.forEach((key) => {
         if (!failed.has(key)) {
           resolved.add(key);
         }
@@ -540,14 +565,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
       const migratedSet = new Set();
       if (v5Migrated) {
         migratedSet.add(v5Key);
-        migratedSet.add(v4Prefix);
+        v5MigratedSlices.forEach((sliceKey) => {
+          migratedSet.add(`${v4Prefix}${sliceKey}`);
+        });
       }
       if (v4Attempted) {
         succeeded.forEach((key) => migratedSet.add(key));
-        const hasPendingV4 = pendingKeys.some(isV4Key);
-        if (!hasPendingV4 && !Array.from(failed).some(isV4Key)) {
-          migratedSet.add(v4Prefix);
-        }
       }
       const migratedKeys = uniqueSorted(Array.from(migratedSet));
       let markerKeys = previousPending;
@@ -584,9 +607,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
       let v4Slices = {};
       const shouldRetryV5 =
         previousPending.indexOf(v5Key) !== -1 ||
-        (Array.isArray(previousConfirmed) &&
-          !isConfirmedLegacyKey(v5Key, previousConfirmed) &&
-          !isConfirmedLegacyKey(v4Prefix, previousConfirmed));
+        !(
+          Array.isArray(previousConfirmed) &&
+          isConfirmedLegacyKey(v5Key, previousConfirmed)
+        );
       if (shouldRetryV5) {
         try {
           const restored = await getStoredState(v5Config);
@@ -595,6 +619,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
             const { _persist, ...slices } = restored;
             v5Slices = slices;
             v5Migrated = true;
+            v5MigratedSlices = Object.keys(slices).filter(
+              (sliceKey) => slices[sliceKey] !== undefined,
+            );
           }
         } catch (_err) {
           failed.add(v5Key);
@@ -602,13 +629,15 @@ export default function getStoredStateMigrateToFileSystemStorage(
       }
       const v4Pending = previousPending.filter(isV4Key);
       const shouldScanUnconfirmedV4 =
-        Array.isArray(previousConfirmed) &&
-        !isConfirmedLegacyKey(v4Prefix, previousConfirmed);
+        v4Pending.indexOf(v4Prefix) !== -1 ||
+        previousConfirmed === null ||
+        (Array.isArray(previousConfirmed) &&
+          !isConfirmedLegacyKey(v4Prefix, previousConfirmed));
       if (v4Pending.length || shouldScanUnconfirmedV4) {
         let onlyKeys = null;
         let skipConfirmedKeys = null;
         if (shouldScanUnconfirmedV4) {
-          skipConfirmedKeys = previousConfirmed;
+          skipConfirmedKeys = previousConfirmed || [];
         } else if (v4Pending.indexOf(v4Prefix) === -1) {
           onlyKeys = v4Pending.map((key) => key.slice(v4Prefix.length));
           if (onlyKeys.some((key) => ENTITY_GROUP.indexOf(key) !== -1)) {
@@ -692,14 +721,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
       try {
         const fileState = await getStoredState(currentConfig);
         if (hasRestorableState(fileState)) {
-          const hasUnconfirmed =
-            Array.isArray(previousConfirmed) &&
-            (!isConfirmedLegacyKey(v4Prefix, previousConfirmed) ||
-              !isConfirmedLegacyKey(v5Key, previousConfirmed));
-          const state =
-            previousPending.length || hasUnconfirmed
-              ? await retryPending(fileState)
-              : fileState;
+          const state = await retryPending(fileState);
           return finish('filesystem', state);
         }
       } catch (_err) {
@@ -712,6 +734,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
       resolved.add(v5Key);
       if (hasRestorableState(v5State)) {
         v5Migrated = true;
+        v5MigratedSlices = Object.keys(v5State).filter(
+          (sliceKey) =>
+            sliceKey !== '_persist' && v5State[sliceKey] !== undefined,
+        );
         return finish('asyncstorage_v5', v5State);
       }
     } catch (_err) {
