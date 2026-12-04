@@ -3,16 +3,16 @@ name: pxview-build
 description: Use when building, testing, installing, or debugging the Android or iOS app in this pxview repository, especially when Gradle, CocoaPods, Xcode, Metro, Node 24, JDK 21, signing, or device install behavior is involved.
 ---
 
-# pxview Build Skill (v6.0.0 / RN 0.87.1)
+# pxview Build Skill (RN 0.87.1)
 
 Use the repo scripts first. Do not hand-type legacy Node 14 / JDK 11 / `jetify` / `--legacy-peer-deps` commands.
 
-## Toolchain Baseline (v6.0.0)
+## Toolchain Baseline
 
 - React Native `0.87.1` / React `19.2.3` (New Architecture + Hermes)
 - Node.js `24.x` (`>= 22.11.0`), strict `npm ci` (zero `--legacy-peer-deps`, zero `jetify`, zero `patch-package`)
 - Android: JDK 21, Gradle `9.4.1`, `compileSdk 37`, `targetSdk 36`, `minSdk 24`, `NDK 27.1.12297006`, Edge-to-Edge enabled
-- iOS: Xcode 26/27+, CocoaPods `1.17+`, iOS `15.1+`, Swift `AppDelegate` (`RCTReactNativeFactory`), static frameworks (`use_frameworks! :linkage => :static`)
+- iOS: Xcode 26/27+, CocoaPods `1.17+`, deployment target defined in `ios/Podfile` and `ios/PxViewR.xcodeproj/project.pbxproj`, Swift `AppDelegate` (`RCTReactNativeFactory`), static frameworks (`use_frameworks! :linkage => :static`)
 
 ## Primary Entry Points
 
@@ -56,6 +56,6 @@ Release builds default to the repository keystore so updated APKs overwrite-inst
 
 ## Output Paths
 
-- Android Release APK: `android/app/build/outputs/apk/release/app-release.apk`
-- Android Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`
+- Android Release APKs: `android/app/build/outputs/apk/release/app-<abi>-release.apk` for each ABI selected by `reactNativeArchitectures`, plus `android/app/build/outputs/apk/release/app-universal-release.apk`. The artifact upload in `.github/workflows/ci.yml` currently includes `android/app/build/outputs/apk/release/app-arm64-v8a-release.apk` and `android/app/build/outputs/apk/release/app-universal-release.apk`.
+- Android Debug APKs: `android/app/build/outputs/apk/debug/app-<abi>-debug.apk` for each ABI selected by `reactNativeArchitectures`, plus `android/app/build/outputs/apk/debug/app-universal-debug.apk`.
 - iOS Simulator build: `ios/build/Build/Products/<Configuration>-iphonesimulator/PxViewR.app`
