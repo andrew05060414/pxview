@@ -110,7 +110,10 @@ function callStorageMethod(storage, methodName, ...args) {
   });
 }
 
-async function getStoredStateV4(v4Config) {
+// Returns `{ state, failedKeys }`. `failedKeys` lists the legacy storage keys
+// whose read failed: they were NOT restored and must not count as migrated.
+// `onlyKeys` limits the restore to the given sub-keys (retry pass).
+async function getStoredStateV4(v4Config, onlyKeys = null) {
   let storage = v4Config.storage || createAsyncLocalStorage();
   const deserializer =
     v4Config.serialize === false
@@ -143,6 +146,7 @@ async function getStoredStateV4(v4Config) {
           key,
           err,
         );
+      throw err;
     }
 
     return state;
@@ -173,13 +177,21 @@ async function getStoredStateV4(v4Config) {
   const persistKeys = allKeys
     .filter((key) => typeof key === 'string' && key.indexOf(keyPrefix) === 0)
     .map((key) => key.slice(keyPrefix.length));
-  const keysToRestore = persistKeys.filter(passWhitelistBlacklist);
+  const keysToRestore = persistKeys
+    .filter(passWhitelistBlacklist)
+    .filter((key) => !onlyKeys || onlyKeys.indexOf(key) !== -1)
+    .filter((key) => {
+      const skipConfirmed = v4Config && v4Config.skipConfirmedKeys;
+      return !skipConfirmed || !isConfirmedLegacyKey(createStorageKey(key), skipConfirmed);
+    });
+  const failedKeys = [];
 
   if (keysToRestore.length === 0) {
-    return undefined;
+    return { state: undefined, failedKeys, succeededKeys: [], allKeys };
   }
 
   const restoredState = {};
+  const succeededSet = new Set();
   await Promise.all(
     keysToRestore.map(async (key) => {
       try {
@@ -189,7 +201,9 @@ async function getStoredStateV4(v4Config) {
           createStorageKey(key),
         );
         restoredState[key] = rehydrate(key, serialized);
+        succeededSet.add(createStorageKey(key));
       } catch (err) {
+        failedKeys.push(createStorageKey(key));
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             'redux-persist/getStoredState: Error restoring data for key:',
@@ -200,7 +214,334 @@ async function getStoredStateV4(v4Config) {
       }
     }),
   );
-  return restoredState;
+  // These slices only make sense together: muteUsers ids and browsing
+  // history are resolved/filtered through entities during migration and
+  // persistence. If any of them failed, hold back the whole group so none
+  // is migrated (and then deleted) in a broken form; it is retried together.
+  const groupKeys = ENTITY_GROUP.map(createStorageKey);
+  if (failedKeys.some((key) => groupKeys.indexOf(key) !== -1)) {
+    ENTITY_GROUP.forEach((key) => {
+      const storageKey = createStorageKey(key);
+      succeededSet.delete(storageKey);
+      if (restoredState[key] !== undefined) {
+        delete restoredState[key];
+        failedKeys.push(storageKey);
+      }
+    });
+  }
+  return {
+    state: restoredState,
+    failedKeys: uniqueSorted(failedKeys),
+    succeededKeys: uniqueSorted(Array.from(succeededSet)),
+    allKeys,
+  };
+}
+
+const ENTITY_GROUP = [
+  'entities',
+  'muteUsers',
+  'browsingHistoryIllusts',
+  'browsingHistoryNovels',
+];
+
+function mergeEntities(legacyEntities, fileEntities) {
+  const legacy =
+    legacyEntities && typeof legacyEntities === 'object' ? legacyEntities : {};
+  const current =
+    fileEntities && typeof fileEntities === 'object' ? fileEntities : {};
+  const merged = { ...legacy, ...current };
+  Object.keys(legacy).forEach((type) => {
+    if (
+      legacy[type] &&
+      typeof legacy[type] === 'object' &&
+      current[type] &&
+      typeof current[type] === 'object'
+    ) {
+      merged[type] = { ...legacy[type], ...current[type] };
+    }
+  });
+  return merged;
+}
+
+const ITEMS_MERGE_SLICES = new Set([
+  'searchHistory',
+  'highlightTags',
+  'muteTags',
+  'browsingHistoryIllusts',
+  'browsingHistoryNovels',
+]);
+
+function mergeItemsSlice(legacySlice, fileSlice) {
+  if (!legacySlice || typeof legacySlice !== 'object') {
+    return fileSlice;
+  }
+  if (!fileSlice || typeof fileSlice !== 'object') {
+    return legacySlice;
+  }
+  const fileItems = Array.isArray(fileSlice.items) ? fileSlice.items : [];
+  const legacyItems = Array.isArray(legacySlice.items) ? legacySlice.items : [];
+  const seen = new Set(fileItems);
+  const mergedItems = [
+    ...fileItems,
+    ...legacyItems.filter((item) => !seen.has(item)),
+  ];
+  return {
+    ...legacySlice,
+    ...fileSlice,
+    items: mergedItems,
+  };
+}
+
+function getMuteUserKey(item) {
+  const rawId = item && typeof item === 'object' ? item.id : item;
+  if (rawId === null || rawId === undefined) {
+    return null;
+  }
+  const str = String(rawId).trim();
+  return str.length > 0 ? str : null;
+}
+
+function mergeMuteUsers(legacySlice, fileSlice) {
+  if (!legacySlice || typeof legacySlice !== 'object') {
+    return fileSlice;
+  }
+  if (!fileSlice || typeof fileSlice !== 'object') {
+    return legacySlice;
+  }
+  const fileItems = Array.isArray(fileSlice.items) ? fileSlice.items : [];
+  const legacyItems = Array.isArray(legacySlice.items) ? legacySlice.items : [];
+  const seen = new Set();
+  const mergedItems = [];
+  const appendUnique = (items) => {
+    items.forEach((item) => {
+      const idKey = getMuteUserKey(item);
+      if (!idKey || seen.has(idKey)) {
+        return;
+      }
+      seen.add(idKey);
+      mergedItems.push(item);
+    });
+  };
+  appendUnique(fileItems);
+  appendUnique(legacyItems);
+  return {
+    ...legacySlice,
+    ...fileSlice,
+    items: mergedItems,
+  };
+}
+
+function normalizeLegacyAuth(authSlice) {
+  if (authSlice && typeof authSlice === 'object' && authSlice.user == null) {
+    return { ...authSlice, loggedOut: true };
+  }
+  return authSlice;
+}
+
+// Baseline field listing the slices already written from v5 (first launch or
+// a later retry); a v4-only value read afterwards never replaces them.
+const BASELINE_V5_KEYS = '_v5Keys';
+// Baseline field listing collection slices already merged from a retried
+// persist:root, so a root kept for another slice is not re-merged each launch.
+const BASELINE_V5_WRITTEN = '_v5Written';
+
+const COLLECTION_SLICES = new Set([
+  'entities',
+  'muteUsers',
+  ...ITEMS_MERGE_SLICES,
+]);
+
+// Key-order-insensitive structural equality for persisted JSON values.
+function stableStringify(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .filter((k) => value[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`)
+      .join(',')}}`;
+  }
+  return value === undefined ? 'undefined' : JSON.stringify(value);
+}
+
+const sameValue = (a, b) => stableStringify(a) === stableStringify(b);
+
+const isPlainRecord = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// The single rule for a legacy slice recovered on a retry launch. Returns the
+// value to rehydrate, whether the legacy value was written into it
+// (`written`), and whether the legacy key may later be deleted (`confirmed`).
+// A legacy key is confirmed only when its value was written; a value that is
+// not written keeps its key for the next launch, even if the file happens to
+// hold an equal value.
+//
+// - Collections (lists, muteUsers, entities) are unioned, file entries first,
+//   so the legacy entries are always contained.
+// - Every other slice (auth, settings): if the file value still equals the
+//   first-launch baseline (post-migrate, pre-user-edit) — or, without a
+//   baseline, is absent or the reducer default — the user has not touched it
+//   and the legacy value is written. Otherwise the user's value is kept and
+//   the legacy key is kept for the next launch.
+//
+// Generation priority (v5 over v4): a slice that the first launch already
+// restored from v5 is never replaced by a v4-only value read later; that v4
+// value is superseded, exactly as when both generations are read together.
+function mergeRetriedSlice(
+  key,
+  legacySlice,
+  fileSlice,
+  { baseline, fileForm, defaultForm, fromV4Only = false },
+) {
+  if (legacySlice === undefined) {
+    return { value: fileSlice, written: false, confirmed: true };
+  }
+  if (fileSlice === undefined) {
+    return { value: legacySlice, written: true, confirmed: true };
+  }
+  const restoredFromV5 =
+    baseline &&
+    Array.isArray(baseline[BASELINE_V5_KEYS]) &&
+    baseline[BASELINE_V5_KEYS].indexOf(key) !== -1;
+  if (fromV4Only && restoredFromV5 && !COLLECTION_SLICES.has(key)) {
+    // Superseded by the newer generation already written (rule 1), exactly
+    // as when v4 and v5 are read together; the stale v4 key may go.
+    return { value: fileSlice, written: false, confirmed: true };
+  }
+  const merge = (value) => ({ value, written: true, confirmed: true });
+  if (key === 'entities') {
+    return merge(mergeEntities(legacySlice, fileSlice));
+  }
+  if (key === 'muteUsers') {
+    return merge(mergeMuteUsers(legacySlice, fileSlice));
+  }
+  if (ITEMS_MERGE_SLICES.has(key)) {
+    return merge(mergeItemsSlice(legacySlice, fileSlice));
+  }
+  const hasBaseline =
+    baseline && Object.prototype.hasOwnProperty.call(baseline, key);
+  // Both sides are in persisted form (see `toPersistedForm`), so runtime
+  // fields the reducers reset on REHYDRATE never count as a user edit.
+  const untouched =
+    fileForm !== undefined &&
+    (hasBaseline
+      ? sameValue(fileForm, baseline[key])
+      : defaultForm !== undefined && sameValue(fileForm, defaultForm));
+  if (untouched) {
+    return merge(legacySlice);
+  }
+  return { value: fileSlice, written: false, confirmed: false };
+}
+
+// Legacy keys whose read failed are recorded here (in the new file storage)
+// before any new state is persisted, so a later launch retries them instead
+// of treating them as migrated. A bare prefix entry (e.g. `reduxPersist:`)
+// means every legacy key under that prefix is pending.
+export const LEGACY_PENDING_KEY = 'pxviewLegacyMigrationPending';
+export const LEGACY_CONFIRMED_KEY = 'pxviewLegacyMigrationConfirmed';
+export const LEGACY_BASELINE_KEY = 'pxviewLegacyMigrationBaseline';
+
+const uniqueSorted = (keys) =>
+  Array.from(new Set(keys.filter((k) => typeof k === 'string'))).sort();
+
+const sameKeys = (a, b) =>
+  JSON.stringify(uniqueSorted(a)) === JSON.stringify(uniqueSorted(b));
+
+export function isPendingLegacyKey(key, pendingKeys) {
+  return (pendingKeys || []).some(
+    (pending) =>
+      pending === key ||
+      (pending.endsWith(':') &&
+        typeof key === 'string' &&
+        key.indexOf(pending) === 0),
+  );
+}
+
+export function isConfirmedLegacyKey(key, confirmedKeys) {
+  return isPendingLegacyKey(key, confirmedKeys);
+}
+
+async function readKeyArray(storage, storageKey) {
+  const raw = await callStorageMethod(storage, 'getItem', storageKey);
+  if (raw == null || raw === '') {
+    return null;
+  }
+  const parsed = JSON.parse(raw);
+  return Array.isArray(parsed) ? uniqueSorted(parsed) : null;
+}
+
+async function writeVerifiedJson(
+  storage,
+  storageKey,
+  value,
+  removeWhenEmptyArray = true,
+) {
+  const shouldRemove =
+    value == null ||
+    (removeWhenEmptyArray && Array.isArray(value) && !value.length);
+  if (shouldRemove) {
+    if (storage && typeof storage.removeItem === 'function') {
+      await callStorageMethod(storage, 'removeItem', storageKey);
+    } else if (removeWhenEmptyArray) {
+      await callStorageMethod(storage, 'setItem', storageKey, '[]');
+    }
+    return;
+  }
+  const serialized = JSON.stringify(value);
+  await callStorageMethod(storage, 'setItem', storageKey, serialized);
+  // redux-persist-filesystem-storage can resolve a failed write silently, so
+  // only a read-back proves the record exists.
+  const readBack = await callStorageMethod(storage, 'getItem', storageKey);
+  if (readBack !== serialized) {
+    throw new Error(`legacy migration record ${storageKey} was not persisted`);
+  }
+}
+
+async function readPendingLegacyKeys(storage) {
+  return (await readKeyArray(storage, LEGACY_PENDING_KEY)) || [];
+}
+
+export async function writePendingLegacyKeys(storage, keys) {
+  return writeVerifiedJson(
+    storage,
+    LEGACY_PENDING_KEY,
+    uniqueSorted(keys),
+    true,
+  );
+}
+
+export async function readConfirmedLegacyKeys(storage) {
+  return readKeyArray(storage, LEGACY_CONFIRMED_KEY);
+}
+
+export async function writeConfirmedLegacyKeys(storage, keys) {
+  return writeVerifiedJson(
+    storage,
+    LEGACY_CONFIRMED_KEY,
+    uniqueSorted(keys),
+    true,
+  );
+}
+
+export async function readMigrationBaseline(storage) {
+  try {
+    const raw = await callStorageMethod(storage, 'getItem', LEGACY_BASELINE_KEY);
+    if (raw == null || raw === '') {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+export async function writeMigrationBaseline(storage, baseline) {
+  return writeVerifiedJson(storage, LEGACY_BASELINE_KEY, baseline, false);
 }
 
 function hasRestorableState(state) {
@@ -211,59 +552,504 @@ function hasRestorableState(state) {
   );
 }
 
+// Restores state for the new file storage, migrating from legacy AsyncStorage
+// (v5 `persist:root`, then v4 `reduxPersist:*`) when needed.
+//
+// `onResult` receives `{ source, state, pendingKeys, markerKeys, migratedKeys, cleanupBlocked }`:
+// - `pendingKeys`: legacy keys still not migrated after this launch (read
+//   failed, or recorded earlier and not retried); cleanup must keep them.
+// - `markerKeys`: what the pending record holds now (a superset of
+//   `pendingKeys`); cleanup shrinks it only after deleting legacy keys.
+// - `migratedKeys`: legacy keys/prefixes confirmed read and included in `state`
+//   on this launch; cleanup only deletes keys covered by a persisted receipt.
+// - `cleanupBlocked`: the pending record could not be read or written, so
+//   cleanup must not delete any legacy key this launch.
+// Fold the slices a retry wrote into the baseline. Called only after the
+// written state was read back from disk, so a crash before that leaves the
+// old baseline and the next launch simply redoes the same write.
+export async function applyMigrationBaselinePatch(storage, patch) {
+  if (!patch) {
+    return;
+  }
+  const current = (await readMigrationBaseline(storage)) || {};
+  const union = (field, keys) =>
+    uniqueSorted([
+      ...(Array.isArray(current[field]) ? current[field] : []),
+      ...(keys || []),
+    ]);
+  await writeMigrationBaseline(storage, {
+    ...current,
+    ...patch.slices,
+    [BASELINE_V5_KEYS]: union(BASELINE_V5_KEYS, patch.v5Keys),
+    [BASELINE_V5_WRITTEN]: union(BASELINE_V5_WRITTEN, patch.v5Written),
+  });
+}
+
 export default function getStoredStateMigrateToFileSystemStorage(
   v5Config,
   v4Config,
   options = {},
 ) {
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
+  // Maps a state to exactly what this app would write to file storage after
+  // rehydrating it: version migrations, REHYDRATE through the real reducers
+  // and reconciler, the persist whitelist, transforms and JSON. The baseline
+  // and every comparison use this one form (configureStore supplies it).
+  const toPersistedForm =
+    typeof options.toPersistedForm === 'function'
+      ? options.toPersistedForm
+      : async (state) => {
+          const { _persist, ...slices } = state || {};
+          return JSON.parse(JSON.stringify(slices));
+        };
   const onResult =
     typeof options.onResult === 'function' ? options.onResult : null;
+  const v5Key = `persist:${v5Config.key}`;
+  const v4Prefix =
+    v4Config.keyPrefix !== undefined ? v4Config.keyPrefix : KEY_PREFIX;
 
   return async (currentConfig) => {
-    const notify = (source, state) => {
+    const markerStorage = currentConfig && currentConfig.storage;
+    const failed = new Set();
+    const resolved = new Set();
+    const succeeded = new Set();
+    let previousPending = [];
+    let previousConfirmed = null;
+    let markerReadable = true;
+    let v5Migrated = false;
+    let v4Attempted = false;
+    let knownV4Keys = null;
+    // Slices this launch restored from a readable v5 root (first launch only).
+    let v5SliceKeys = [];
+    // Baseline changes from slices a retry wrote; applied by configureStore
+    // only after the written state is verified on disk.
+    let baselinePatch = null;
+
+    const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
+
+    const recordV4Read = (failedKeys, succeededKeys, attemptedKeys) => {
+      const failedList = failedKeys || [];
+      const succeededList = succeededKeys || [];
+      const attemptedList = attemptedKeys || [];
+      if (failedList.length || succeededList.length || attemptedList.length) {
+        v4Attempted = true;
+      }
+      failedList.forEach((key) => failed.add(key));
+      succeededList.forEach((key) => succeeded.add(key));
+      resolved.add(v4Prefix);
+      attemptedList.forEach((key) => {
+        if (!failed.has(key)) {
+          resolved.add(key);
+        }
+      });
+    };
+
+    const buildInitialBaseline = (state) => toPersistedForm(state);
+
+    const finish = async (source, state) => {
+      const pendingKeys = uniqueSorted([
+        ...failed,
+        ...previousPending.filter((key) => !resolved.has(key)),
+      ]);
+      const migratedSet = new Set();
+      if (v5Migrated) {
+        migratedSet.add(v5Key);
+      }
+      if (v4Attempted) {
+        succeeded.forEach((key) => migratedSet.add(key));
+      }
+      const migratedKeys = uniqueSorted(Array.from(migratedSet));
+      let markerKeys = previousPending;
+      let cleanupBlocked = !markerReadable;
+      // Grow the record before any new state is persisted; it only shrinks
+      // after the matching legacy keys are deleted (see configureStore).
+      const nextMarker = uniqueSorted([...previousPending, ...pendingKeys]);
+      if (markerReadable && !sameKeys(nextMarker, previousPending)) {
+        try {
+          await writePendingLegacyKeys(markerStorage, nextMarker);
+          markerKeys = nextMarker;
+        } catch (_err) {
+          cleanupBlocked = true;
+        }
+      }
+      // Capture scalar/auth baseline strictly from the pre-edit migrated or
+      // default state during initial migration—never from a later launch or
+      // post-dispatch Redux store state.
+      if (
+        source !== 'filesystem' &&
+        !cleanupBlocked &&
+        markerStorage &&
+        typeof markerStorage.setItem === 'function'
+      ) {
+        let shouldPersistBaseline = pendingKeys.length > 0;
+        if (!shouldPersistBaseline && v4Config && v4Config.storage) {
+          try {
+            const allV4Keys =
+              knownV4Keys ||
+              (await callStorageMethod(v4Config.storage, 'getAllKeys')) ||
+              [];
+            shouldPersistBaseline = allV4Keys.some(
+              (key) =>
+                typeof key === 'string' &&
+                isV4Key(key) &&
+                !isConfirmedLegacyKey(key, migratedKeys),
+            );
+          } catch (_err) {
+            shouldPersistBaseline = true;
+          }
+        }
+        if (shouldPersistBaseline) {
+          try {
+            const existingBaseline = await readMigrationBaseline(markerStorage);
+            if (!existingBaseline) {
+              const initialBaseline = await buildInitialBaseline(state);
+              if (v5SliceKeys.length) {
+                initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
+              }
+              await writeMigrationBaseline(markerStorage, initialBaseline);
+            }
+          } catch (_err) {
+            // Leave baseline absent if persistence fails; never fabricate later.
+          }
+        }
+      }
       if (onResult) {
-        onResult({ source, state });
+        onResult({
+          source,
+          state,
+          pendingKeys,
+          markerKeys,
+          migratedKeys,
+          cleanupBlocked,
+          baselinePatch,
+        });
       }
       return state;
     };
 
+    const combineLegacyGeneration = (key, v4Value, v5Value) => {
+      if (key === 'auth') {
+        if (v5Value !== undefined) {
+          return normalizeLegacyAuth(v5Value);
+        }
+        return v4Value;
+      }
+      if (v4Value === undefined) {
+        return v5Value;
+      }
+      if (v5Value === undefined) {
+        return v4Value;
+      }
+      if (key === 'entities') {
+        return mergeEntities(v4Value, v5Value);
+      }
+      if (key === 'muteUsers') {
+        return mergeMuteUsers(v4Value, v5Value);
+      }
+      if (ITEMS_MERGE_SLICES.has(key)) {
+        return mergeItemsSlice(v4Value, v5Value);
+      }
+      return v5Value;
+    };
+
+    // Re-read legacy keys that an earlier launch failed to read (or never
+    // confirmed), merging them onto the file state without clobbering writes
+    // added after the upgrade.
+    const retryPending = async (fileState) => {
+      let v5Slices = {};
+      let v4Slices = {};
+      const shouldRetryV5 =
+        previousPending.indexOf(v5Key) !== -1 ||
+        !(
+          Array.isArray(previousConfirmed) &&
+          isConfirmedLegacyKey(v5Key, previousConfirmed)
+        );
+      if (shouldRetryV5) {
+        try {
+          const restored = await getStoredState(v5Config);
+          resolved.add(v5Key);
+          if (hasRestorableState(restored)) {
+            const { _persist, ...slices } = restored;
+            v5Slices = Object.prototype.hasOwnProperty.call(slices, 'auth')
+              ? { ...slices, auth: normalizeLegacyAuth(slices.auth) }
+              : slices;
+            v5Migrated = true;
+          }
+        } catch (_err) {
+          failed.add(v5Key);
+        }
+      }
+      const v4Pending = previousPending.filter(isV4Key);
+      const shouldScanUnconfirmedV4 =
+        v4Pending.indexOf(v4Prefix) !== -1 ||
+        previousConfirmed === null ||
+        (Array.isArray(previousConfirmed) &&
+          !isConfirmedLegacyKey(v4Prefix, previousConfirmed));
+      if (v4Pending.length || shouldScanUnconfirmedV4) {
+        let onlyKeys = null;
+        let skipConfirmedKeys = null;
+        if (shouldScanUnconfirmedV4) {
+          skipConfirmedKeys = previousConfirmed || [];
+        } else if (v4Pending.indexOf(v4Prefix) === -1) {
+          onlyKeys = v4Pending.map((key) => key.slice(v4Prefix.length));
+          if (onlyKeys.some((key) => ENTITY_GROUP.indexOf(key) !== -1)) {
+            onlyKeys = uniqueSorted([...onlyKeys, ...ENTITY_GROUP]);
+          }
+        }
+        try {
+          const { state, failedKeys, succeededKeys } = await getStoredStateV4(
+            skipConfirmedKeys
+              ? { ...v4Config, skipConfirmedKeys }
+              : v4Config,
+            onlyKeys,
+          );
+          v4Slices = state || {};
+          recordV4Read(failedKeys, succeededKeys, v4Pending);
+        } catch (_err) {
+          failed.add(v4Prefix);
+        }
+      }
+      // Verify any non-whitelisted v4 key already covered by fileState (e.g.,
+      // `reduxPersist:theme` left behind after an interrupted v5 migration).
+      if (
+        Array.isArray(previousConfirmed) &&
+        isConfirmedLegacyKey(v5Key, previousConfirmed) &&
+        v4Config &&
+        v4Config.storage
+      ) {
+        try {
+          const allV4Keys =
+            (await callStorageMethod(v4Config.storage, 'getAllKeys')) || [];
+          const whitelist = v4Config.whitelist || [];
+          const coveredKeys = allV4Keys.filter((fullKey) => {
+            if (typeof fullKey !== 'string' || !isV4Key(fullKey)) {
+              return false;
+            }
+            if (
+              isConfirmedLegacyKey(fullKey, previousConfirmed) ||
+              succeeded.has(fullKey) ||
+              failed.has(fullKey)
+            ) {
+              return false;
+            }
+            const sliceKey = fullKey.slice(v4Prefix.length);
+            return (
+              whitelist.indexOf(sliceKey) === -1 &&
+              Object.prototype.hasOwnProperty.call(fileState, sliceKey) &&
+              fileState[sliceKey] !== undefined
+            );
+          });
+          await Promise.all(
+            coveredKeys.map(async (fullKey) => {
+              try {
+                await callStorageMethod(v4Config.storage, 'getItem', fullKey);
+                succeeded.add(fullKey);
+                v4Attempted = true;
+              } catch (_err) {
+                failed.add(fullKey);
+              }
+            }),
+          );
+        } catch (_err) {
+          // Leave unverified legacy keys untouched when key listing fails.
+        }
+      }
+      const combinedKeys = uniqueSorted([
+        ...Object.keys(v4Slices),
+        ...Object.keys(v5Slices),
+      ]);
+      if (!combinedKeys.length) {
+        return fileState;
+      }
+      const baseline = await readMigrationBaseline(markerStorage);
+      // Drop `_persist` so the version migrations run over the merged legacy
+      // slices, as on a direct v4/v5 migration (they are idempotent).
+      const { _persist, ...fileSlices } = fileState;
+      const merged = { ...fileSlices };
+      const v5Written =
+        baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
+          ? baseline[BASELINE_V5_WRITTEN]
+          : [];
+      const persistedForm = async (state) => {
+        try {
+          return await toPersistedForm(state);
+        } catch (_err) {
+          // Without a comparable form nothing counts as untouched: the
+          // user's value is kept and the legacy key stays for next launch.
+          return null;
+        }
+      };
+      const fileForms = (await persistedForm(fileSlices)) || {};
+      const defaultForms = baseline ? {} : (await persistedForm({})) || {};
+      const patch = { slices: {}, v5Keys: [], v5Written: [] };
+      combinedKeys.forEach((key) => {
+        // A collection already merged from this kept root is not merged again,
+        // so entries the user removed since then stay removed.
+        const v5Value =
+          COLLECTION_SLICES.has(key) && v5Written.indexOf(key) !== -1
+            ? undefined
+            : v5Slices[key];
+        const legacySlice = combineLegacyGeneration(
+          key,
+          v4Slices[key],
+          v5Value,
+        );
+        const result = mergeRetriedSlice(
+          key,
+          legacySlice,
+          fileSlices[key],
+          {
+            baseline,
+            fileForm: fileForms[key],
+            defaultForm: defaultForms[key],
+            fromV4Only: v5Value === undefined,
+          },
+        );
+        merged[key] = result.value;
+        if (result.written) {
+          if (COLLECTION_SLICES.has(key)) {
+            if (v5Value !== undefined) {
+              patch.v5Written.push(key);
+            }
+          } else {
+            // The written legacy value becomes the untouched reference, so a
+            // later generation can still replace it (v5 after a late v4).
+            patch.slices[key] = true;
+            if (v5Value !== undefined) {
+              patch.v5Keys.push(key);
+            }
+          }
+        }
+        if (!result.confirmed) {
+          const v4StorageKey = `${v4Prefix}${key}`;
+          if (succeeded.has(v4StorageKey)) {
+            succeeded.delete(v4StorageKey);
+          }
+          if (Object.prototype.hasOwnProperty.call(v5Slices, key)) {
+            v5Migrated = false;
+          }
+        }
+      });
+      const writtenScalars = Object.keys(patch.slices);
+      if (writtenScalars.length) {
+        // Store the written values in the same persisted form as the baseline.
+        const mergedForms = await persistedForm(merged);
+        writtenScalars.forEach((key) => {
+          if (mergedForms && mergedForms[key] !== undefined) {
+            patch.slices[key] = mergedForms[key];
+          } else {
+            delete patch.slices[key];
+          }
+        });
+      }
+      if (
+        Object.keys(patch.slices).length ||
+        patch.v5Keys.length ||
+        patch.v5Written.length
+      ) {
+        baselinePatch = patch;
+      }
+      return merged;
+    };
+
+    let fileStoreExists = false;
     try {
       const documentDir = fileSystem?.dirs?.DocumentDir;
       if (documentDir != null && typeof fileSystem.exists === 'function') {
-        const filePersistStorePath = `${documentDir}/persistStore`;
-        const isFilePersistStoreExists = await fileSystem.exists(
-          filePersistStorePath,
+        fileStoreExists = await fileSystem.exists(
+          `${documentDir}/persistStore`,
         );
-        if (isFilePersistStoreExists) {
-          const fileState = await getStoredState(currentConfig);
-          if (hasRestorableState(fileState)) {
-            return notify('filesystem', fileState);
-          }
-        }
       }
     } catch (_err) {
-      // Fall back to legacy AsyncStorage stores when file storage is unreadable.
+      fileStoreExists = false;
+    }
+
+    try {
+      previousPending = await readPendingLegacyKeys(markerStorage);
+    } catch (_err) {
+      markerReadable = false;
+    }
+
+    try {
+      previousConfirmed = await readConfirmedLegacyKeys(markerStorage);
+    } catch (_err) {
+      previousConfirmed = null;
+    }
+
+    if (fileStoreExists) {
+      try {
+        const fileState = await getStoredState(currentConfig);
+        if (hasRestorableState(fileState)) {
+          const state = await retryPending(fileState);
+          return finish('filesystem', state);
+        }
+      } catch (_err) {
+        // Fall back to legacy AsyncStorage stores when file storage is unreadable.
+      }
     }
 
     try {
       const v5State = await getStoredState(v5Config);
+      resolved.add(v5Key);
       if (hasRestorableState(v5State)) {
-        return notify('asyncstorage_v5', v5State);
+        v5Migrated = true;
+        v5SliceKeys = Object.keys(v5State).filter((key) => key !== '_persist');
+        const normalizedV5State = Object.prototype.hasOwnProperty.call(
+          v5State,
+          'auth',
+        )
+          ? { ...v5State, auth: normalizeLegacyAuth(v5State.auth) }
+          : v5State;
+        const v4Pending = previousPending.filter(isV4Key);
+        if (v4Pending.length) {
+          let onlyKeys = null;
+          if (v4Pending.indexOf(v4Prefix) === -1) {
+            onlyKeys = v4Pending.map((key) => key.slice(v4Prefix.length));
+            if (onlyKeys.some((key) => ENTITY_GROUP.indexOf(key) !== -1)) {
+              onlyKeys = uniqueSorted([...onlyKeys, ...ENTITY_GROUP]);
+            }
+          }
+          try {
+            const { state: v4State, failedKeys, succeededKeys, allKeys } =
+              await getStoredStateV4(v4Config, onlyKeys);
+            knownV4Keys = allKeys || null;
+            recordV4Read(failedKeys, succeededKeys, v4Pending);
+            if (hasRestorableState(v4State)) {
+              const { _persist, ...v5Slices } = normalizedV5State;
+              const combined = { ...v5Slices };
+              Object.keys(v4State).forEach((key) => {
+                combined[key] = combineLegacyGeneration(
+                  key,
+                  v4State[key],
+                  v5Slices[key],
+                );
+              });
+              return finish('asyncstorage_v5', combined);
+            }
+          } catch (_v4Err) {
+            failed.add(v4Prefix);
+          }
+        }
+        return finish('asyncstorage_v5', normalizedV5State);
       }
     } catch (_err) {
       // Fall back to v4 AsyncStorage migration when v5 key is unreadable.
+      failed.add(v5Key);
     }
 
     try {
-      const v4State = await getStoredStateV4(v4Config);
+      const { state: v4State, failedKeys, succeededKeys, allKeys } =
+        await getStoredStateV4(v4Config);
+      knownV4Keys = allKeys || null;
+      recordV4Read(failedKeys, succeededKeys, previousPending.filter(isV4Key));
       if (hasRestorableState(v4State)) {
-        return notify('asyncstorage_v4', v4State);
+        return finish('asyncstorage_v4', v4State);
       }
     } catch (_err) {
-      // Ignore unreadable legacy state.
+      // Listing legacy keys failed: every v4 key stays pending.
+      failed.add(v4Prefix);
     }
 
-    return notify('empty', undefined);
+    return finish('empty', undefined);
   };
 }

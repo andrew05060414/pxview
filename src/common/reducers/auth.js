@@ -14,6 +14,7 @@ export default function auth(
     user: null,
     rehydrated: false,
     needsTokenRefresh: false,
+    loggedOut: false,
   },
   action,
 ) {
@@ -24,6 +25,7 @@ export default function auth(
         user: null,
         loaded: false,
         needsTokenRefresh: false,
+        loggedOut: true,
       };
     case AUTH_LOGIN.REQUEST:
     case AUTH_SIGNUP.REQUEST:
@@ -41,6 +43,7 @@ export default function auth(
         user: action.payload.user,
         timestamp: action.payload.timestamp,
         needsTokenRefresh: false,
+        loggedOut: false,
       };
     case AUTH_LOGIN.FAILURE:
     case AUTH_SIGNUP.FAILURE:
