@@ -185,6 +185,7 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
       return !skipConfirmed || !isConfirmedLegacyKey(createStorageKey(key), skipConfirmed);
     });
   const failedKeys = [];
+  const transientFailedKeys = [];
 
   if (keysToRestore.length === 0) {
     return { state: undefined, failedKeys, succeededKeys: [], allKeys };
@@ -194,16 +195,13 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
   const succeededSet = new Set();
   await Promise.all(
     keysToRestore.map(async (key) => {
+      const storageKey = createStorageKey(key);
+      let serialized;
       try {
-        const serialized = await callStorageMethod(
-          storage,
-          'getItem',
-          createStorageKey(key),
-        );
-        restoredState[key] = rehydrate(key, serialized);
-        succeededSet.add(createStorageKey(key));
+        serialized = await callStorageMethod(storage, 'getItem', storageKey);
       } catch (err) {
-        failedKeys.push(createStorageKey(key));
+        failedKeys.push(storageKey);
+        transientFailedKeys.push(storageKey);
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             'redux-persist/getStoredState: Error restoring data for key:',
@@ -211,15 +209,27 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
             err,
           );
         }
+        return;
+      }
+      try {
+        restoredState[key] = rehydrate(key, serialized);
+        succeededSet.add(storageKey);
+      } catch (_err) {
+        // Permanent parse/deserialization failure (e.g. corrupt JSON): keep the
+        // raw legacy key in `failedKeys` so cleanup never deletes it, without
+        // holding back readable ENTITY_GROUP peers as if the read were transient.
+        failedKeys.push(storageKey);
       }
     }),
   );
   // These slices only make sense together: muteUsers ids and browsing
   // history are resolved/filtered through entities during migration and
-  // persistence. If any of them failed, hold back the whole group so none
-  // is migrated (and then deleted) in a broken form; it is retried together.
+  // persistence. If any of them hit a transient read failure, hold back the
+  // whole group so none is migrated (and then deleted) in a broken form; it is
+  // retried together. Permanent parse corruption does not self-heal on retry,
+  // so it only retains the corrupt key itself.
   const groupKeys = ENTITY_GROUP.map(createStorageKey);
-  if (failedKeys.some((key) => groupKeys.indexOf(key) !== -1)) {
+  if (transientFailedKeys.some((key) => groupKeys.indexOf(key) !== -1)) {
     ENTITY_GROUP.forEach((key) => {
       const storageKey = createStorageKey(key);
       succeededSet.delete(storageKey);
@@ -722,6 +732,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           migratedKeys,
           cleanupBlocked,
           baselinePatch,
+          v5SliceKeys,
         });
       }
       return state;
@@ -770,6 +781,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           resolved.add(v5Key);
           if (hasRestorableState(restored)) {
             const { _persist, ...slices } = restored;
+            v5SliceKeys = Object.keys(slices);
             v5Slices = Object.prototype.hasOwnProperty.call(slices, 'auth')
               ? { ...slices, auth: normalizeLegacyAuth(slices.auth) }
               : slices;
