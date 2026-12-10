@@ -158,9 +158,10 @@ const createIllustItemsSelector = createSelectorCreator(
       prev,
       next,
       (p, n) =>
+        Boolean(p && n) &&
         p.id === n.id &&
         p.is_bookmarked === n.is_bookmarked &&
-        p.user.is_followed === n.user.is_followed,
+        (p.user && p.user.is_followed) === (n.user && n.user.is_followed),
     );
   },
 );
@@ -190,9 +191,10 @@ const createNovelItemsSelector = createSelectorCreator(
       prev,
       next,
       (p, n) =>
+        Boolean(p && n) &&
         p.id === n.id &&
         p.is_bookmarked === n.is_bookmarked &&
-        p.user.is_followed === n.user.is_followed,
+        (p.user && p.user.is_followed) === (n.user && n.user.is_followed),
     );
   },
 );
@@ -1284,16 +1286,33 @@ export const getSearchUsersAutoCompleteItems = createUserPreviewItemsSelector(
   },
 );
 
+const isRenderableHistoryItem = (item) =>
+  Boolean(
+    item && item.id != null && item.user && typeof item.user === 'object',
+  );
+
 export const getBrowsingHistoryIllustsItems = createIllustItemsSelector(
   [selectBrowsingHistoryIllusts, selectEntities],
   (browsingHistoryIllusts, entities) =>
-    denormalize(browsingHistoryIllusts.items, Schemas.ILLUST_ARRAY, entities),
+    Array.isArray(browsingHistoryIllusts?.items)
+      ? denormalize(
+          browsingHistoryIllusts.items,
+          Schemas.ILLUST_ARRAY,
+          entities,
+        ).filter(isRenderableHistoryItem)
+      : defaultArray,
 );
 
 export const getBrowsingHistoryNovelsItems = createNovelItemsSelector(
   [selectBrowsingHistoryNovels, selectEntities],
   (browsingHistoryNovels, entities) =>
-    denormalize(browsingHistoryNovels.items, Schemas.NOVEL_ARRAY, entities),
+    Array.isArray(browsingHistoryNovels?.items)
+      ? denormalize(
+          browsingHistoryNovels.items,
+          Schemas.NOVEL_ARRAY,
+          entities,
+        ).filter(isRenderableHistoryItem)
+      : defaultArray,
 );
 
 export const getMuteUsersItems = createMuteUserItemsSelector(

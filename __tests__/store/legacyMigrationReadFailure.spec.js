@@ -9,7 +9,14 @@ import {
   addSearchHistory,
   clearSearchHistory,
 } from '../../src/common/actions/searchHistory';
-import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
+import {
+  addBrowsingHistoryIllusts,
+  clearBrowsingHistoryIllusts,
+} from '../../src/common/actions/browsingHistoryIllusts';
+import {
+  getBrowsingHistoryIllustsItems,
+  getBrowsingHistoryNovelsItems,
+} from '../../src/common/selectors';
 import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
 import { setInitialRoute } from '../../src/common/actions/initialScreenSettings';
 import { SCREENS } from '../../src/common/constants';
@@ -1483,5 +1490,457 @@ describe('PX2581-F12: untouched slices in their real persisted form', () => {
     expect(state.auth.user.id).toBe(5);
     expect(state.bookmarkLibrary.ownerUserId).toBe('5');
     expect(legacyStorage.map.size).toBe(0);
+  });
+});
+
+// PX-2949 (W49 weekly review M1): permanent JSON corruption on a key inside
+// ENTITY_GROUP must not hold back readable peers in the group, while transient
+// storage read failures must still hold back the whole group for retry.
+describe('PX-2949: ENTITY_GROUP parse corruption vs transient read failure', () => {
+  test('Repro A: corrupt reduxPersist:entities migrates muteUsers while keeping orphan browsingHistory out of Redux and retaining raw legacy keys across 3 launches + clear/logout', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', '{corrupt'],
+      [
+        'reduxPersist:muteUsers',
+        JSON.stringify({ items: [{ id: 7, name: 'muted' }] }),
+      ],
+      ['reduxPersist:browsingHistoryIllusts', JSON.stringify({ items: [101] })],
+      ['reduxPersist:browsingHistoryNovels', JSON.stringify({ items: [201] })],
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['tag'] })],
+    ]);
+
+    let lastBoot;
+    for (let launch = 1; launch <= 3; launch += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      lastBoot = await boot({ fileStorage, legacyStorage });
+      const state = lastBoot.store.getState();
+      expect(state.muteUsers.items).toEqual([{ id: 7, name: 'muted' }]);
+      expect(state.browsingHistoryIllusts.items).toEqual([]);
+      expect(state.browsingHistoryNovels.items).toEqual([]);
+      expect(state.highlightTags.items).toEqual(['tag']);
+      expect(getBrowsingHistoryIllustsItems(state)).toEqual([]);
+      expect(
+        getBrowsingHistoryIllustsItems({
+          ...state,
+          browsingHistoryIllusts: { ...state.browsingHistoryIllusts },
+        }),
+      ).toEqual([]);
+      expect(getBrowsingHistoryNovelsItems(state)).toEqual([]);
+      expect(
+        getBrowsingHistoryNovelsItems({
+          ...state,
+          browsingHistoryNovels: { ...state.browsingHistoryNovels },
+        }),
+      ).toEqual([]);
+      expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+      expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+        true,
+      );
+      expect(legacyStorage.map.has('reduxPersist:browsingHistoryNovels')).toBe(
+        true,
+      );
+      expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(false);
+      expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(false);
+    }
+
+    const persistedRoot = JSON.parse(fileStorage.map.get('persist:root'));
+    expect(JSON.parse(persistedRoot.muteUsers).items).toEqual([
+      { id: 7, name: 'muted' },
+    ]);
+    expect(JSON.parse(persistedRoot.highlightTags).items).toEqual(['tag']);
+    expect(JSON.parse(persistedRoot.browsingHistoryIllusts).items).toEqual([]);
+    expect(JSON.parse(persistedRoot.browsingHistoryNovels).items).toEqual([]);
+    expect(pendingRecord(fileStorage)).toEqual(['reduxPersist:entities']);
+
+    // Clearing history and logging out must not cause orphan ids to re-enter
+    // Redux memory on subsequent relaunch (Devin #2 / QA-001).
+    lastBoot.persistor.persist();
+    lastBoot.store.dispatch(clearBrowsingHistoryIllusts());
+    lastBoot.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    await lastBoot.persistor.flush();
+    lastBoot.persistor.pause();
+
+    const afterLogout = await boot({ fileStorage, legacyStorage });
+    const afterState = afterLogout.store.getState();
+    expect(afterState.browsingHistoryIllusts.items).toEqual([]);
+    expect(afterState.browsingHistoryNovels.items).toEqual([]);
+    expect(getBrowsingHistoryIllustsItems(afterState)).toEqual([]);
+    expect(
+      getBrowsingHistoryIllustsItems({
+        ...afterState,
+        browsingHistoryIllusts: { ...afterState.browsingHistoryIllusts },
+      }),
+    ).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+  });
+
+  test('corrupt entities with partially available file/v5 entities migrates only entity-backed browsing history ids, keeps raw legacy key, and stays cleared without logout', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          entities: JSON.stringify({
+            users: { 2: { id: 2, name: 'U2', is_followed: false } },
+            illusts: { 202: { id: 202, user: 2, title: 'I202', is_bookmarked: false } },
+            novels: {},
+          }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      ['reduxPersist:entities', '{corrupt'],
+      [
+        'reduxPersist:browsingHistoryIllusts',
+        JSON.stringify({ items: [101, 202] }),
+      ],
+    ]);
+
+    await boot({ fileStorage, legacyStorage });
+    const second = await boot({ fileStorage, legacyStorage });
+    const state = second.store.getState();
+    expect(state.browsingHistoryIllusts.items).toEqual([202]);
+    expect(getBrowsingHistoryIllustsItems(state).map((i) => i.id)).toEqual([
+      202,
+    ]);
+    expect(
+      getBrowsingHistoryIllustsItems({
+        ...state,
+        browsingHistoryIllusts: { ...state.browsingHistoryIllusts },
+      }).map((i) => i.id),
+    ).toEqual([202]);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+
+    // Clear browsing history WITHOUT logging out: state.entities reference does
+    // not change, yet the previously merged id 202 must not resurrect on launch 3.
+    second.persistor.persist();
+    second.store.dispatch(clearBrowsingHistoryIllusts());
+    await second.persistor.flush();
+    second.persistor.pause();
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(getBrowsingHistoryIllustsItems(third.store.getState())).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+  });
+
+  test('kept persist:root with entities already in _v5Written does not leak orphan v4 browsing history id back into memory after clear and logout', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          novelSettings: JSON.stringify({ fontSize: 18, lineHeight: 1.5 }),
+          entities: JSON.stringify({
+            users: { 2: { id: 2, name: 'U2', is_followed: false } },
+            illusts: { 202: { id: 202, user: 2, title: 'I202', is_bookmarked: false } },
+            novels: {},
+          }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      ['reduxPersist:entities', '{corrupt'],
+      [
+        'reduxPersist:browsingHistoryIllusts',
+        JSON.stringify({ items: [101, 202] }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root', 1);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch(setNovelSettings({ fontSize: 22, lineHeight: 1.4 }));
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([202]);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+
+    second.persistor.persist();
+    second.store.dispatch(clearBrowsingHistoryIllusts());
+    second.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    await second.persistor.flush();
+    second.persistor.pause();
+
+    const third = await boot({ fileStorage, legacyStorage });
+    const thirdState = third.store.getState();
+    expect(thirdState.browsingHistoryIllusts.items).toEqual([]);
+    expect(thirdState.entities.illusts).toEqual({});
+    expect(getBrowsingHistoryIllustsItems(thirdState)).toEqual([]);
+  });
+
+  test('transient entities read failure that recovers on launch 2 does not misclassify entities as still pending or leak reduxPersist:browsingHistoryIllusts', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['tag'] })],
+      [
+        'reduxPersist:entities',
+        JSON.stringify({
+          users: { 7: { id: 7, name: 'U7', profile_image_urls: {}, is_followed: false } },
+          illusts: { 101: { id: 101, user: 7, title: 'I101', is_bookmarked: false } },
+          novels: {},
+        }),
+      ],
+      ['reduxPersist:browsingHistoryIllusts', JSON.stringify({ items: [101] })],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:entities', 1);
+
+    await boot({ fileStorage, legacyStorage });
+    expect(legacyStorage.map.has('reduxPersist:entities')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([101]);
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('transient read failure inside ENTITY_GROUP still holds back the whole group until recovery', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['tag'] })],
+      [
+        'reduxPersist:entities',
+        JSON.stringify({
+          users: { 7: { id: 7, name: 'muted', profile_image_urls: {} } },
+          illusts: { 101: { id: 101, user: 7, title: 'I101' } },
+          novels: { 201: { id: 201, user: 7, title: 'N201' } },
+        }),
+      ],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [7] })],
+      ['reduxPersist:browsingHistoryIllusts', JSON.stringify({ items: [101] })],
+      ['reduxPersist:browsingHistoryNovels', JSON.stringify({ items: [201] })],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:entities', 1);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().highlightTags.items).toEqual(['tag']);
+    expect(first.store.getState().muteUsers.items).toEqual([]);
+    expect(first.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(first.store.getState().browsingHistoryNovels.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:entities')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryNovels')).toBe(
+      true,
+    );
+    expect(pendingRecord(fileStorage)).toEqual([
+      'reduxPersist:browsingHistoryIllusts',
+      'reduxPersist:browsingHistoryNovels',
+      'reduxPersist:entities',
+      'reduxPersist:muteUsers',
+    ]);
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().muteUsers.items).toEqual([
+      { id: 7, name: 'muted', profile_image_urls: {} },
+    ]);
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([101]);
+    expect(second.store.getState().browsingHistoryNovels.items).toEqual([201]);
+    expect(second.store.getState().entities.illusts[101].title).toBe('I101');
+    expect(second.store.getState().entities.novels[201].title).toBe('N201');
+    expect(legacyStorage.map.size).toBe(0);
+    expect(pendingRecord(fileStorage)).toBeNull();
+  });
+
+  test('corrupt browsingHistoryIllusts migrates intact entities and muteUsers while retaining corrupt legacy key', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'reduxPersist:entities',
+        JSON.stringify({
+          users: { 5: { id: 5, name: 'U5', profile_image_urls: {} } },
+          illusts: {},
+          novels: {},
+        }),
+      ],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [5] })],
+      ['reduxPersist:browsingHistoryIllusts', '{corrupt'],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().muteUsers.items).toEqual([
+      { id: 5, name: 'U5', profile_image_urls: {} },
+    ]);
+    expect(first.store.getState().entities.users[5]).toEqual({
+      id: 5,
+      name: 'U5',
+      profile_image_urls: {},
+    });
+    expect(first.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:entities')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(false);
+    expect(
+      legacyStorage.map.get('reduxPersist:browsingHistoryIllusts'),
+    ).toBe('{corrupt');
+    expect(pendingRecord(fileStorage)).toEqual([
+      'reduxPersist:browsingHistoryIllusts',
+    ]);
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().muteUsers.items).toEqual([
+      { id: 5, name: 'U5', profile_image_urls: {} },
+    ]);
+    expect(second.store.getState().entities.users[5]).toEqual({
+      id: 5,
+      name: 'U5',
+      profile_image_urls: {},
+    });
+    expect(
+      legacyStorage.map.get('reduxPersist:browsingHistoryIllusts'),
+    ).toBe('{corrupt');
+  });
+
+  test('corrupt browsingHistoryIllusts with extra unreferenced entities.illusts still migrates and cleans muteUsers without deleting trimmed entities', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'reduxPersist:entities',
+        JSON.stringify({
+          users: {
+            5: { id: 5, name: 'U5', profile_image_urls: {} },
+            9: { id: 9, name: 'U9', profile_image_urls: {} },
+          },
+          illusts: { 101: { id: 101, user: 9, title: 'I101' } },
+          novels: {},
+        }),
+      ],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [5] })],
+      ['reduxPersist:browsingHistoryIllusts', '{corrupt'],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().muteUsers.items).toEqual([
+      { id: 5, name: 'U5', profile_image_urls: {} },
+    ]);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:entities')).toBe(true);
+    expect(
+      legacyStorage.map.get('reduxPersist:browsingHistoryIllusts'),
+    ).toBe('{corrupt');
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().muteUsers.items).toEqual([
+      { id: 5, name: 'U5', profile_image_urls: {} },
+    ]);
+    expect(
+      legacyStorage.map.get('reduxPersist:browsingHistoryIllusts'),
+    ).toBe('{corrupt');
+  });
+
+  test('corrupt entities with raw v4 numeric muteUsers ids does not silently delete reduxPersist:muteUsers', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', '{corrupt'],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [7] })],
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['tag'] })],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().highlightTags.items).toEqual(['tag']);
+    expect(first.store.getState().muteUsers.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(true);
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+  });
+
+  test('corrupt entities + unverified v4 keys do not block retried v5 persist:root confirmation or baseline patch', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          theme: JSON.stringify({ name: 'dark' }),
+          searchHistory: JSON.stringify({ items: ['v5 search'] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      ['reduxPersist:entities', '{corrupt'],
+      ['reduxPersist:muteUsers', JSON.stringify({ items: [7] })],
+      ['reduxPersist:browsingHistoryIllusts', JSON.stringify({ items: [101] })],
+    ]);
+    failReads(legacyStorage, 'persist:root', 1);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().theme).toEqual({ name: 'dark' });
+    expect(second.store.getState().searchHistory.items).toEqual(['v5 search']);
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+
+    second.persistor.persist();
+    second.store.dispatch(clearSearchHistory());
+    await second.persistor.flush();
+    second.persistor.pause();
+
+    const third = await boot({ fileStorage, legacyStorage });
+    expect(third.store.getState().searchHistory.items).toEqual([]);
+    expect(third.store.getState().theme).toEqual({ name: 'dark' });
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+  });
+
+  test('corrupt entities combined with transient muteUsers failure holds back group until muteUsers recovers', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', '{corrupt'],
+      [
+        'reduxPersist:muteUsers',
+        JSON.stringify({ items: [{ id: 7, name: 'muted' }] }),
+      ],
+      ['reduxPersist:browsingHistoryIllusts', JSON.stringify({ items: [101] })],
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['tag'] })],
+    ]);
+    failReads(legacyStorage, 'reduxPersist:muteUsers', 1);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().highlightTags.items).toEqual(['tag']);
+    expect(first.store.getState().muteUsers.items).toEqual([]);
+    expect(first.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:highlightTags')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(true);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().muteUsers.items).toEqual([
+      { id: 7, name: 'muted' },
+    ]);
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.has('reduxPersist:muteUsers')).toBe(false);
+    expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
+      true,
+    );
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+    expect(pendingRecord(fileStorage)).toEqual([
+      'reduxPersist:browsingHistoryIllusts',
+      'reduxPersist:entities',
+    ]);
   });
 });
