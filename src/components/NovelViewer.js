@@ -8,6 +8,7 @@ import {
   Modal,
   Dimensions,
   Platform,
+  Animated,
 } from 'react-native';
 import HtmlView from 'react-native-htmlview';
 import { decodeHTML } from 'entities';
@@ -52,7 +53,66 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 11,
   },
+  scrollIndicatorTrack: {
+    position: 'absolute',
+    top: 8,
+    bottom: 8,
+    width: 4,
+    zIndex: 70,
+  },
+  scrollIndicatorThumb: {
+    position: 'absolute',
+    left: 0,
+    width: 4,
+    borderRadius: 2,
+    // Theme-agnostic mid grey: >=3:1 against both the light (#f6f6f6) and the
+    // dark (#121212) reader backgrounds.
+    backgroundColor: 'rgba(120,120,120,0.9)',
+  },
 });
+
+const SCROLL_INDICATOR_INSET = 8;
+const SCROLL_INDICATOR_MIN_THUMB_HEIGHT = 28;
+export const SCROLL_INDICATOR_HIDE_DELAY = 1200;
+export const SCROLL_INDICATOR_FADE_DURATION = 250;
+
+// Thumb geometry for the custom scroll indicator, based on the estimated total
+// content height (materialized + unrendered virtualized tail). Returns null
+// when nothing should be shown.
+export const computeScrollIndicatorThumb = ({
+  scrollable,
+  ratio,
+  containerHeight,
+  effectiveContentHeight,
+}) => {
+  const trackHeight = Math.max(
+    0,
+    (containerHeight || 0) - SCROLL_INDICATOR_INSET * 2,
+  );
+  if (
+    !(scrollable > 10) ||
+    !(trackHeight > 0) ||
+    !(effectiveContentHeight > 0)
+  ) {
+    return null;
+  }
+  const proportionalHeight =
+    (containerHeight / effectiveContentHeight) * trackHeight;
+  const thumbHeight = Math.min(
+    trackHeight,
+    Math.max(SCROLL_INDICATOR_MIN_THUMB_HEIGHT, proportionalHeight),
+  );
+  const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
+  const safeRatio = Number.isFinite(ratio)
+    ? Math.max(0, Math.min(1, ratio))
+    : 0;
+  return {
+    trackHeight,
+    thumbHeight,
+    maxThumbTop,
+    thumbTop: safeRatio * maxThumbTop,
+  };
+};
 
 const MAX_HTML_CHUNK_LENGTH = 3000;
 const VIRTUAL_TEXT_CHUNK_LENGTH = 1500;
@@ -429,11 +489,171 @@ class PercentPill extends PureComponent {
   }
 }
 
+class ScrollIndicator extends PureComponent {
+  constructor(props) {
+    super(props);
+    this.hideTimer = null;
+    this.fadeAnimation = null;
+    this.isDragging = false;
+    this.isUnmounted = false;
+    this.opacity = new Animated.Value(0);
+    this.state = {
+      visible: false,
+      thumbTop: 0,
+      thumbHeight: SCROLL_INDICATOR_MIN_THUMB_HEIGHT,
+    };
+  }
+
+  componentWillUnmount() {
+    this.isUnmounted = true;
+    this.clearHideTimer();
+    this.stopFade();
+  }
+
+  clearHideTimer() {
+    if (this.hideTimer) {
+      clearTimeout(this.hideTimer);
+      this.hideTimer = null;
+    }
+  }
+
+  stopFade() {
+    if (this.fadeAnimation) {
+      const animation = this.fadeAnimation;
+      this.fadeAnimation = null;
+      animation.stop();
+    }
+  }
+
+  // Each scroll event re-arms a single timer (debounce); while a finger is on
+  // the list the indicator is held and no timer is armed.
+  scheduleHide() {
+    this.clearHideTimer();
+    if (this.isDragging || this.isUnmounted) {
+      return;
+    }
+    this.hideTimer = setTimeout(this.fadeOut, SCROLL_INDICATOR_HIDE_DELAY);
+  }
+
+  fadeOut = () => {
+    this.hideTimer = null;
+    this.stopFade();
+    const animation = Animated.timing(this.opacity, {
+      toValue: 0,
+      duration: SCROLL_INDICATOR_FADE_DURATION,
+      useNativeDriver: true,
+    });
+    this.fadeAnimation = animation;
+    animation.start(({ finished }) => {
+      if (this.fadeAnimation === animation) {
+        this.fadeAnimation = null;
+      }
+      // An interrupted fade (new scroll / drag) reports finished=false and
+      // must not hide the indicator that was just re-shown.
+      if (finished && !this.isUnmounted && !this.isDragging) {
+        this.setState({ visible: false });
+      }
+    });
+  };
+
+  reveal() {
+    this.stopFade();
+    this.opacity.setValue(1);
+    this.scheduleHide();
+  }
+
+  hideNow() {
+    this.clearHideTimer();
+    this.stopFade();
+    this.opacity.setValue(0);
+    if (this.state.visible) {
+      this.setState({ visible: false });
+    }
+  }
+
+  setDragging = (dragging) => {
+    this.isDragging = dragging;
+    if (!this.state.visible) {
+      return;
+    }
+    if (dragging) {
+      this.clearHideTimer();
+      this.stopFade();
+      this.opacity.setValue(1);
+    } else {
+      this.scheduleHide();
+    }
+  };
+
+  update = (
+    scrollable,
+    ratio,
+    containerHeight,
+    effectiveContentHeight,
+    showNow = false,
+  ) => {
+    const thumb = computeScrollIndicatorThumb({
+      scrollable,
+      ratio,
+      containerHeight,
+      effectiveContentHeight,
+    });
+    if (!thumb) {
+      this.hideNow();
+      return;
+    }
+    const { thumbTop, thumbHeight } = thumb;
+
+    if (showNow) {
+      this.reveal();
+    }
+
+    const nextVisible = showNow ? true : this.state.visible;
+    if (
+      this.state.visible === nextVisible &&
+      Math.abs(this.state.thumbTop - thumbTop) < 0.5 &&
+      Math.abs(this.state.thumbHeight - thumbHeight) < 0.5
+    ) {
+      return;
+    }
+    this.setState({
+      visible: nextVisible,
+      thumbTop,
+      thumbHeight,
+    });
+  };
+
+  render() {
+    const { side } = this.props;
+    const { visible, thumbTop, thumbHeight } = this.state;
+    if (!visible) {
+      return null;
+    }
+    const pos = side === 'left' ? { left: 3 } : { right: 3 };
+    return (
+      <Animated.View
+        pointerEvents="none"
+        testID="novel-scroll-indicator"
+        style={[styles.scrollIndicatorTrack, pos, { opacity: this.opacity }]}
+      >
+        <View
+          testID="novel-scroll-indicator-thumb"
+          style={[
+            styles.scrollIndicatorThumb,
+            { top: thumbTop, height: thumbHeight },
+          ]}
+        />
+      </Animated.View>
+    );
+  }
+}
+
 class NovelPage extends PureComponent {
   constructor(props) {
     super(props);
     this.listRef = React.createRef();
     this.pillRef = React.createRef();
+    this.scrollIndicatorRef = React.createRef();
     this.scrollY = 0;
     this.contentHeight = 0;
     this.containerHeight = 0;
@@ -553,22 +773,44 @@ class NovelPage extends PureComponent {
     return Math.max(0, Math.min(1, this.scrollY / scrollable));
   }
 
-  syncPercentPill(overrideRatio = null) {
-    if (!this.pillRef.current) {
-      return;
-    }
+  syncPercentPill(overrideRatio = null, showIndicator = false) {
     const scrollable = this.getScrollable();
     const visible = scrollable > 10;
     const ratio = overrideRatio !== null ? overrideRatio : this.getRatio();
     const pct = visible ? (ratio * 100).toFixed(1) : '0.0';
-    this.pillRef.current.update(visible, pct);
+    if (this.pillRef.current) {
+      this.pillRef.current.update(visible, pct);
+    }
+    if (this.scrollIndicatorRef.current) {
+      this.scrollIndicatorRef.current.update(
+        scrollable,
+        ratio,
+        this.containerHeight,
+        this.getEffectiveContentHeight(),
+        showIndicator,
+      );
+    }
   }
 
   handleScroll = (e) => {
     this.scrollY = e.nativeEvent.contentOffset.y;
     if (!this.isModalDragging) {
-      this.syncPercentPill();
+      this.syncPercentPill(null, true);
     }
+  };
+
+  setScrollIndicatorDragging(dragging) {
+    if (this.scrollIndicatorRef.current) {
+      this.scrollIndicatorRef.current.setDragging(dragging);
+    }
+  }
+
+  handleScrollBeginDrag = () => {
+    this.setScrollIndicatorDragging(true);
+  };
+
+  handleScrollEndDrag = () => {
+    this.setScrollIndicatorDragging(false);
   };
 
   handleContentSizeChange = (_w, h) => {
@@ -902,6 +1144,9 @@ class NovelPage extends PureComponent {
           keyExtractor={this.keyExtractor}
           scrollEventThrottle={64}
           onScroll={this.handleScroll}
+          onScrollBeginDrag={this.handleScrollBeginDrag}
+          onScrollEndDrag={this.handleScrollEndDrag}
+          onMomentumScrollEnd={this.handleScrollEndDrag}
           onContentSizeChange={this.handleContentSizeChange}
           onLayout={this.handleLayout}
           onTouchStart={this.handleTouchStart}
@@ -912,6 +1157,12 @@ class NovelPage extends PureComponent {
           updateCellsBatchingPeriod={50}
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
+          showsVerticalScrollIndicator={false}
+        />
+
+        <ScrollIndicator
+          ref={this.scrollIndicatorRef}
+          side={this.getSliderSide()}
         />
 
         <PercentPill

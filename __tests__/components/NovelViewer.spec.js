@@ -52,6 +52,9 @@ const {
   chunkHtmlPreservingTags,
   splitHtmlIntoBlocks,
   estimateBlockHeight,
+  computeScrollIndicatorThumb,
+  SCROLL_INDICATOR_HIDE_DELAY,
+  SCROLL_INDICATOR_FADE_DURATION,
 } = require('../../src/components/NovelViewer');
 const {
   clearNovelInlineImageCache,
@@ -1020,6 +1023,9 @@ describe('NovelViewer inline images', () => {
     const pctValue = parseFloat(pctTextNode.props.children[0]);
     expect(pctValue).toBeGreaterThan(0);
     expect(pctValue).toBeLessThan(50);
+    // Scrolling arms the scroll-indicator hide timer; unmount clears it so it
+    // cannot fire after the Jest environment is torn down.
+    act(() => instance.unmount());
   });
 
   it('toggles header on short tap inside page body but ignores scroll drags', async () => {
@@ -1146,5 +1152,414 @@ describe('NovelViewer inline images', () => {
     );
     expect(chapterInline.props.inline).toBe(true);
     instance.unmount();
+  });
+});
+
+describe('NovelViewer custom scroll indicator (virtualized FlatList)', () => {
+  const { FlatList, StyleSheet } = require('react-native');
+  // >20 blocks, so only INITIAL_NUM_TO_RENDER (10) materialize while timers are
+  // frozen and the estimated unrendered tail is non-zero.
+  const longVirtualPage = Array.from(
+    { length: 20 },
+    (_, idx) =>
+      `${'文'.repeat(400)}<px-image data-illust-id='${
+        1000 + idx
+      }' data-image-kind='uploadedimage'></px-image>`,
+  ).join('');
+  const CONTAINER_HEIGHT = 600;
+  const MATERIALIZED_HEIGHT = 3000;
+  const TRACK_HEIGHT = CONTAINER_HEIGHT - 16;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockIllustDetail.mockReset();
+    mockIllustDetail.mockResolvedValue({ illust: {} });
+    clearNovelInlineImageCache();
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const mount = (props = {}) => {
+    let instance;
+    act(() => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={[longVirtualPage]}
+          embeddedImages={{}}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          windowWidth={360}
+          windowHeight={640}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          openModal={() => {}}
+          {...props}
+        />,
+      );
+    });
+    const flatList = instance.root.findByType(FlatList);
+    const page = instance.root.find(
+      (n) => n.instance && typeof n.instance.getScrollable === 'function',
+    ).instance;
+    return { instance, flatList, page };
+  };
+
+  const layout = (
+    flatList,
+    containerHeight = CONTAINER_HEIGHT,
+    contentHeight = MATERIALIZED_HEIGHT,
+  ) => {
+    act(() => {
+      flatList.props.onLayout({
+        nativeEvent: { layout: { height: containerHeight } },
+      });
+      flatList.props.onContentSizeChange(360, contentHeight);
+    });
+  };
+
+  const scrollTo = (flatList, y) => {
+    act(() => {
+      flatList.props.onScroll({ nativeEvent: { contentOffset: { y } } });
+    });
+  };
+
+  const advance = (ms) => {
+    act(() => {
+      jest.advanceTimersByTime(ms);
+    });
+  };
+
+  const findHosts = (instance, testID) =>
+    instance.root.findAll(
+      (n) => typeof n.type === 'string' && n.props.testID === testID,
+    );
+  const isIndicatorShown = (instance) =>
+    findHosts(instance, 'novel-scroll-indicator').length === 1;
+  const getThumbStyle = (instance) =>
+    StyleSheet.flatten(
+      findHosts(instance, 'novel-scroll-indicator-thumb')[0].props.style,
+    );
+
+  it('hides the native FlatList scrollbar and places the thumb at 30% of the estimated total height instead of pinning to the bottom', () => {
+    const { instance, flatList, page } = mount();
+    expect(flatList.props.showsVerticalScrollIndicator).toBe(false);
+    layout(flatList);
+
+    const effectiveHeight = page.getEffectiveContentHeight();
+    // Unrendered virtualized tail must be counted, otherwise 30% of the
+    // materialized content would already read as near-bottom.
+    expect(effectiveHeight).toBeGreaterThan(MATERIALIZED_HEIGHT);
+    const scrollable = page.getScrollable();
+    expect(scrollable).toBe(effectiveHeight - CONTAINER_HEIGHT);
+
+    // Initially hidden: no scroll yet.
+    expect(isIndicatorShown(instance)).toBe(false);
+
+    scrollTo(flatList, scrollable * 0.3);
+    expect(isIndicatorShown(instance)).toBe(true);
+
+    const thumb = getThumbStyle(instance);
+    const expectedHeight = Math.max(
+      28,
+      (CONTAINER_HEIGHT / effectiveHeight) * TRACK_HEIGHT,
+    );
+    expect(thumb.height).toBeCloseTo(expectedHeight, 3);
+    const maxThumbTop = TRACK_HEIGHT - thumb.height;
+    expect(thumb.top).toBeCloseTo(maxThumbTop * 0.3, 3);
+
+    // The same offset measured against materialized height only would put
+    // the thumb much further down; make sure we are not doing that.
+    const naiveRatio = Math.min(
+      1,
+      (scrollable * 0.3) / (MATERIALIZED_HEIGHT - CONTAINER_HEIGHT),
+    );
+    expect(thumb.top).toBeLessThan(maxThumbTop * naiveRatio - 1);
+    act(() => instance.unmount());
+  });
+
+  it('never intercepts touches and follows the slider side', () => {
+    const right = mount();
+    layout(right.flatList);
+    scrollTo(right.flatList, 100);
+    const [rightTrack] = findHosts(right.instance, 'novel-scroll-indicator');
+    expect(rightTrack.props.pointerEvents).toBe('none');
+    const rightStyle = StyleSheet.flatten(rightTrack.props.style);
+    expect(rightStyle.right).toBe(3);
+    expect(rightStyle.left).toBeUndefined();
+    act(() => right.instance.unmount());
+
+    const left = mount({ sliderSide: 'left' });
+    layout(left.flatList);
+    scrollTo(left.flatList, 100);
+    const leftStyle = StyleSheet.flatten(
+      findHosts(left.instance, 'novel-scroll-indicator')[0].props.style,
+    );
+    expect(leftStyle.left).toBe(3);
+    expect(leftStyle.right).toBeUndefined();
+    act(() => left.instance.unmount());
+  });
+
+  it('fades out after the idle delay once scrolling stops', () => {
+    const { instance, flatList } = mount();
+    layout(flatList);
+    scrollTo(flatList, 200);
+    expect(isIndicatorShown(instance)).toBe(true);
+
+    advance(SCROLL_INDICATOR_HIDE_DELAY - 1);
+    expect(isIndicatorShown(instance)).toBe(true);
+
+    advance(1 + SCROLL_INDICATOR_FADE_DURATION + 100);
+    expect(isIndicatorShown(instance)).toBe(false);
+    act(() => instance.unmount());
+  });
+
+  it('debounces rapid scrolling: every scroll re-arms one hide timer', () => {
+    const { instance, flatList } = mount();
+    layout(flatList);
+    for (let i = 1; i <= 5; i += 1) {
+      scrollTo(flatList, i * 100);
+      advance(SCROLL_INDICATOR_HIDE_DELAY - 200);
+    }
+    expect(isIndicatorShown(instance)).toBe(true);
+
+    advance(200 + SCROLL_INDICATOR_FADE_DURATION + 100);
+    expect(isIndicatorShown(instance)).toBe(false);
+    act(() => instance.unmount());
+  });
+
+  it('a scroll arriving mid-fade cancels the fade and keeps the indicator', () => {
+    const { instance, flatList } = mount();
+    layout(flatList);
+    scrollTo(flatList, 200);
+    advance(SCROLL_INDICATOR_HIDE_DELAY + SCROLL_INDICATOR_FADE_DURATION / 2);
+
+    // Same offset => no geometry change, so only the `finished` guard in the
+    // fade callback keeps the indicator from being hidden by the stopped fade.
+    scrollTo(flatList, 200);
+    // The interrupted fade would have finished here; it must not hide.
+    advance(SCROLL_INDICATOR_FADE_DURATION + 50);
+    expect(isIndicatorShown(instance)).toBe(true);
+
+    advance(SCROLL_INDICATOR_HIDE_DELAY + SCROLL_INDICATOR_FADE_DURATION + 100);
+    expect(isIndicatorShown(instance)).toBe(false);
+    act(() => instance.unmount());
+  });
+
+  it('stays visible while a finger is dragging even without scroll events, then fades after release', () => {
+    const { instance, flatList } = mount();
+    layout(flatList);
+    act(() => {
+      flatList.props.onScrollBeginDrag({ nativeEvent: {} });
+    });
+    scrollTo(flatList, 150);
+    advance(SCROLL_INDICATOR_HIDE_DELAY * 4);
+    expect(isIndicatorShown(instance)).toBe(true);
+
+    act(() => {
+      flatList.props.onScrollEndDrag({ nativeEvent: {} });
+    });
+    advance(SCROLL_INDICATOR_HIDE_DELAY + SCROLL_INDICATOR_FADE_DURATION + 100);
+    expect(isIndicatorShown(instance)).toBe(false);
+
+    // Momentum end also releases the hold (safety net if end-drag is lost).
+    act(() => {
+      flatList.props.onScrollBeginDrag({ nativeEvent: {} });
+    });
+    scrollTo(flatList, 300);
+    act(() => {
+      flatList.props.onMomentumScrollEnd({ nativeEvent: {} });
+    });
+    advance(SCROLL_INDICATOR_HIDE_DELAY + SCROLL_INDICATOR_FADE_DURATION + 100);
+    expect(isIndicatorShown(instance)).toBe(false);
+    act(() => instance.unmount());
+  });
+
+  it('clamps iOS bounce (negative offset) to the top and overscroll to the bottom', () => {
+    const { instance, flatList, page } = mount();
+    layout(flatList);
+
+    scrollTo(flatList, -80);
+    expect(getThumbStyle(instance).top).toBe(0);
+
+    scrollTo(flatList, page.getScrollable() + 500);
+    const thumb = getThumbStyle(instance);
+    expect(thumb.top).toBeCloseTo(TRACK_HEIGHT - thumb.height, 5);
+    expect(thumb.top + thumb.height).toBeLessThanOrEqual(TRACK_HEIGHT);
+    act(() => instance.unmount());
+  });
+
+  it('shows nothing when content fits in the viewport', () => {
+    const { instance, flatList, page } = mount({ items: ['hello novel'] });
+    layout(flatList, CONTAINER_HEIGHT, 300);
+    expect(page.getScrollable()).toBe(0);
+    scrollTo(flatList, 0);
+    expect(isIndicatorShown(instance)).toBe(false);
+    act(() => instance.unmount());
+  });
+
+  it('hides immediately when content shrinks below the viewport while visible', () => {
+    const { instance, flatList } = mount({ items: ['hello novel'] });
+    layout(flatList, CONTAINER_HEIGHT, 2000);
+    scrollTo(flatList, 300);
+    expect(isIndicatorShown(instance)).toBe(true);
+    layout(flatList, CONTAINER_HEIGHT, 300);
+    expect(isIndicatorShown(instance)).toBe(false);
+    act(() => instance.unmount());
+  });
+
+  it('clears the pending hide timer and running fade on unmount (no setState afterwards)', () => {
+    const getIndicator = (instance) =>
+      instance.root.find(
+        (n) => n.instance && typeof n.instance.setDragging === 'function',
+      ).instance;
+
+    const pending = mount();
+    layout(pending.flatList);
+    scrollTo(pending.flatList, 200);
+    const pendingIndicator = getIndicator(pending.instance);
+    expect(pendingIndicator.hideTimer).not.toBeNull();
+    const pendingSetState = jest.spyOn(pendingIndicator, 'setState');
+    act(() => pending.instance.unmount());
+    expect(pendingIndicator.hideTimer).toBeNull();
+
+    const fading = mount();
+    layout(fading.flatList);
+    scrollTo(fading.flatList, 200);
+    // Hide timer fired, fade animation now running.
+    advance(SCROLL_INDICATOR_HIDE_DELAY + 10);
+    const fadingIndicator = getIndicator(fading.instance);
+    expect(fadingIndicator.fadeAnimation).not.toBeNull();
+    const fadingSetState = jest.spyOn(fadingIndicator, 'setState');
+    act(() => fading.instance.unmount());
+    expect(fadingIndicator.fadeAnimation).toBeNull();
+
+    act(() => {
+      jest.runAllTimers();
+    });
+    expect(pendingSetState).not.toHaveBeenCalled();
+    expect(fadingSetState).not.toHaveBeenCalled();
+  });
+
+  it('thumb colour keeps >=3:1 contrast on light and dark reading backgrounds', () => {
+    const { instance, flatList } = mount();
+    layout(flatList);
+    scrollTo(flatList, 200);
+    const { backgroundColor } = getThumbStyle(instance);
+    const toRgba = (color) => {
+      const rgba = color.match(/rgba?\(([^)]+)\)/);
+      if (rgba) {
+        const [r, g, b, a = '1'] = rgba[1].split(',').map((v) => +v.trim());
+        return { r, g, b, a: +a };
+      }
+      const hex = color.replace('#', '');
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: 1,
+      };
+    };
+    const lum = ({ r, g, b }) => {
+      const lin = (c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const thumb = toRgba(backgroundColor);
+    // MD2 light / dark `colors.background` used by NovelReader.
+    ['#f6f6f6', '#121212'].forEach((bgColor) => {
+      const bg = toRgba(bgColor);
+      const blended = {
+        r: thumb.r * thumb.a + bg.r * (1 - thumb.a),
+        g: thumb.g * thumb.a + bg.g * (1 - thumb.a),
+        b: thumb.b * thumb.a + bg.b * (1 - thumb.a),
+      };
+      const [hi, lo] = [lum(blended), lum(bg)].sort((x, y) => y - x);
+      expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(3);
+    });
+    act(() => instance.unmount());
+  });
+
+  it('computeScrollIndicatorThumb handles degenerate geometry', () => {
+    // Not scrollable / empty / unmeasured.
+    expect(
+      computeScrollIndicatorThumb({
+        scrollable: 5,
+        ratio: 0.5,
+        containerHeight: 600,
+        effectiveContentHeight: 605,
+      }),
+    ).toBeNull();
+    expect(
+      computeScrollIndicatorThumb({
+        scrollable: 100,
+        ratio: 0.5,
+        containerHeight: 600,
+        effectiveContentHeight: 0,
+      }),
+    ).toBeNull();
+    expect(
+      computeScrollIndicatorThumb({
+        scrollable: 100,
+        ratio: 0.5,
+        containerHeight: 0,
+        effectiveContentHeight: 700,
+      }),
+    ).toBeNull();
+    expect(
+      computeScrollIndicatorThumb({
+        scrollable: NaN,
+        ratio: 0.5,
+        containerHeight: 600,
+        effectiveContentHeight: 700,
+      }),
+    ).toBeNull();
+
+    // Tiny viewport (split screen): thumb never exceeds the track.
+    const tiny = computeScrollIndicatorThumb({
+      scrollable: 1000,
+      ratio: 1,
+      containerHeight: 30,
+      effectiveContentHeight: 1030,
+    });
+    expect(tiny.trackHeight).toBe(14);
+    expect(tiny.thumbHeight).toBe(14);
+    expect(tiny.thumbTop).toBe(0);
+
+    // Very long content: minimum thumb height, ratio clamped and NaN-safe.
+    const long = {
+      scrollable: 100000,
+      containerHeight: 600,
+      effectiveContentHeight: 100600,
+    };
+    const atEnd = computeScrollIndicatorThumb({ ...long, ratio: 2 });
+    expect(atEnd.thumbHeight).toBe(28);
+    expect(atEnd.thumbTop).toBe(TRACK_HEIGHT - 28);
+    expect(computeScrollIndicatorThumb({ ...long, ratio: -1 }).thumbTop).toBe(
+      0,
+    );
+    expect(computeScrollIndicatorThumb({ ...long, ratio: NaN }).thumbTop).toBe(
+      0,
+    );
+
+    // Short-but-scrollable content: proportional, capped at the track.
+    const proportional = computeScrollIndicatorThumb({
+      scrollable: 600,
+      ratio: 0.5,
+      containerHeight: 600,
+      effectiveContentHeight: 1200,
+    });
+    expect(proportional.thumbHeight).toBeCloseTo(TRACK_HEIGHT / 2, 5);
+    expect(proportional.thumbTop).toBeCloseTo(
+      (TRACK_HEIGHT - TRACK_HEIGHT / 2) / 2,
+      5,
+    );
   });
 });

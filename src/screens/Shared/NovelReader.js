@@ -1,5 +1,6 @@
 import React, { Component } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, Pressable } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { connect } from 'react-redux';
 import { bindActionCreators } from 'redux';
 import { withTheme, Button } from 'react-native-paper';
@@ -19,6 +20,13 @@ import { MODAL_TYPES, READING_DIRECTION_TYPES } from '../../common/constants';
 import { READING_PROGRESS } from '../../common/constants/actionTypes';
 import { globalStyles } from '../../styles';
 
+const FLOATING_BOOKMARK_SIZE = 48;
+// NovelViewer's PercentPill sits at bottom 24 and is ~24px tall, so 64 leaves
+// a clear gap above it; safe-area insets (edge-to-edge nav bar, home
+// indicator, landscape notch) are added on top at render time.
+export const FLOATING_BOOKMARK_RIGHT = 16;
+export const FLOATING_BOOKMARK_BOTTOM = 64;
+
 const styles = StyleSheet.create({
   floatingHeader: {
     position: 'absolute',
@@ -32,9 +40,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  headerBookmarkContainer: {
-    marginRight: 8,
-    padding: 8,
+  floatingBookmarkContainer: {
+    position: 'absolute',
+    zIndex: 100,
+  },
+  floatingBookmarkButton: {
+    width: FLOATING_BOOKMARK_SIZE,
+    height: FLOATING_BOOKMARK_SIZE,
+    borderRadius: FLOATING_BOOKMARK_SIZE / 2,
+    // Dark disc (same family as the percent pill / dark header) so both the
+    // grey (rgb(210,212,216)) and red (rgb(255,102,102)) heart icons keep
+    // >=3:1 contrast on light and dark reading backgrounds; the hairline border
+    // keeps the disc edge readable on the dark background.
+    backgroundColor: 'rgba(30, 30, 30, 0.85)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+  },
+  floatingBookmarkButtonPressed: {
+    opacity: 0.7,
   },
 });
 
@@ -150,16 +180,50 @@ class NovelReader extends Component {
     );
   };
 
-  renderHeaderRight = () => {
-    const { novelItem } = this.props;
+  renderHeaderRight = () => (
+    <View style={styles.headerRightContainer}>
+      <HeaderSettingsButton onPress={this.handleOnPressOpenSettings} />
+    </View>
+  );
+
+  renderFloatingBookmark = (insets) => {
+    const { novelItem, i18n } = this.props;
+    const safeInsets = insets || {};
+    const bottom = FLOATING_BOOKMARK_BOTTOM + (safeInsets.bottom || 0);
+    const right = FLOATING_BOOKMARK_RIGHT + (safeInsets.right || 0);
+    const isBookmarked = Boolean(novelItem.is_bookmarked);
+    const label = isBookmarked
+      ? (i18n && i18n.likeRemove) || 'Remove like'
+      : (i18n && i18n.likeAdd) || 'Add like';
     return (
-      <View style={styles.headerRightContainer}>
-        {novelItem && (
-          <View style={styles.headerBookmarkContainer}>
-            <BookmarkNovelButton item={novelItem} size={24} />
-          </View>
-        )}
-        <HeaderSettingsButton onPress={this.handleOnPressOpenSettings} />
+      <View
+        testID="novel-reader-floating-bookmark"
+        pointerEvents="box-none"
+        style={[styles.floatingBookmarkContainer, { bottom, right }]}
+      >
+        <BookmarkNovelButton
+          item={novelItem}
+          size={24}
+          render={({ onPress, onLongPress, renderButton }) => (
+            <Pressable
+              testID="novel-reader-floating-bookmark-button"
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              accessibilityState={{ selected: isBookmarked }}
+              onPress={onPress}
+              onLongPress={onLongPress}
+              style={({ pressed }) => [
+                styles.floatingBookmarkButton,
+                pressed && styles.floatingBookmarkButtonPressed,
+              ]}
+            >
+              {/* The inner icon touchable (20px hitSlop, no feedback) would
+                  swallow every tap on the disc; make the Pressable the single
+                  target. Its onPress routes through the icon's own handler. */}
+              <View pointerEvents="none">{renderButton()}</View>
+            </Pressable>
+          )}
+        />
       </View>
     );
   };
@@ -169,6 +233,7 @@ class NovelReader extends Component {
       novelId,
       novelText,
       parsedNovelText,
+      novelItem,
       novelSettings: { fontSize, lineHeight },
       i18n,
       theme,
@@ -236,6 +301,11 @@ class NovelReader extends Component {
               headerRight={this.renderHeaderRight()}
             />
           </View>
+        )}
+        {isHeaderVisible && !isLoading && !isErrorOrEmpty && novelItem && (
+          <SafeAreaInsetsContext.Consumer>
+            {this.renderFloatingBookmark}
+          </SafeAreaInsetsContext.Consumer>
         )}
       </View>
     );
