@@ -254,6 +254,22 @@ const ENTITY_GROUP = [
   'browsingHistoryNovels',
 ];
 
+const BROWSING_HISTORY_ENTITY_TYPE = {
+  browsingHistoryIllusts: 'illusts',
+  browsingHistoryNovels: 'novels',
+};
+
+function hasBrowsingHistoryEntity(entities, sliceKey, id) {
+  const entityType = BROWSING_HISTORY_ENTITY_TYPE[sliceKey];
+  if (!entityType || !entities || typeof entities !== 'object') {
+    return false;
+  }
+  const collection = entities[entityType];
+  const users = entities.users;
+  const entry = collection && collection[id];
+  return Boolean(entry && entry.user && users && users[entry.user]);
+}
+
 function mergeEntities(legacyEntities, fileEntities) {
   const legacy =
     legacyEntities && typeof legacyEntities === 'object' ? legacyEntities : {};
@@ -354,6 +370,10 @@ const BASELINE_V5_KEYS = '_v5Keys';
 // Baseline field listing collection slices already merged from a retried
 // persist:root, so a root kept for another slice is not re-merged each launch.
 const BASELINE_V5_WRITTEN = '_v5Written';
+// Baseline field listing item ids already merged from a kept v4 browsing
+// history key (kept because corrupt/pending entities prevented migrating all
+// ids), so entries the user clears or removes later do not resurrect.
+const BASELINE_V4_HISTORY_WRITTEN = '_v4HistoryWritten';
 
 const COLLECTION_SLICES = new Set([
   'entities',
@@ -587,12 +607,36 @@ export async function applyMigrationBaselinePatch(storage, patch) {
       ...(Array.isArray(current[field]) ? current[field] : []),
       ...(keys || []),
     ]);
-  await writeMigrationBaseline(storage, {
+  const nextBaseline = {
     ...current,
     ...patch.slices,
     [BASELINE_V5_KEYS]: union(BASELINE_V5_KEYS, patch.v5Keys),
     [BASELINE_V5_WRITTEN]: union(BASELINE_V5_WRITTEN, patch.v5Written),
-  });
+  };
+  if (patch.v4HistoryWritten && typeof patch.v4HistoryWritten === 'object') {
+    const prevWritten =
+      current[BASELINE_V4_HISTORY_WRITTEN] &&
+      typeof current[BASELINE_V4_HISTORY_WRITTEN] === 'object'
+        ? current[BASELINE_V4_HISTORY_WRITTEN]
+        : {};
+    const mergedWritten = { ...prevWritten };
+    Object.keys(patch.v4HistoryWritten).forEach((sliceKey) => {
+      const prevIds = Array.isArray(prevWritten[sliceKey])
+        ? prevWritten[sliceKey].map(String)
+        : [];
+      const nextIds = Array.isArray(patch.v4HistoryWritten[sliceKey])
+        ? patch.v4HistoryWritten[sliceKey].map(String)
+        : [];
+      const combined = uniqueSorted([...prevIds, ...nextIds]);
+      if (combined.length) {
+        mergedWritten[sliceKey] = combined;
+      }
+    });
+    if (Object.keys(mergedWritten).length) {
+      nextBaseline[BASELINE_V4_HISTORY_WRITTEN] = mergedWritten;
+    }
+  }
+  await writeMigrationBaseline(storage, nextBaseline);
 }
 
 export default function getStoredStateMigrateToFileSystemStorage(
@@ -631,11 +675,75 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let knownV4Keys = null;
     // Slices this launch restored from a readable v5 root (first launch only).
     let v5SliceKeys = [];
+    // Browsing history ids migrated from a kept v4 key during initial migration.
+    let initialV4HistoryWritten = null;
     // Baseline changes from slices a retry wrote; applied by configureStore
     // only after the written state is verified on disk.
     let baselinePatch = null;
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
+    const entitiesV4Key = `${v4Prefix}entities`;
+    const isEntitiesPending = () =>
+      failed.has(entitiesV4Key) ||
+      failed.has(v4Prefix) ||
+      isPendingLegacyKey(
+        entitiesV4Key,
+        previousPending.filter((key) => !resolved.has(key)),
+      );
+
+    // When legacy entities are corrupt/pending, keep orphan browsing history
+    // ids (whose entity/user cannot be resolved) out of Redux memory so the
+    // history screen cannot crash or re-inject cleared items, while keeping
+    // the raw legacy key unconfirmed and undeleted. Any resolved ids already
+    // merged in an earlier launch (`previouslyWritten`) are skipped so user
+    // clears/deletes stay cleared.
+    const filterOrphanV4HistorySlices = (
+      v4State,
+      availableEntities,
+      previouslyWritten = null,
+    ) => {
+      const newlyWritten = {};
+      if (!v4State || !isEntitiesPending()) {
+        return { state: v4State, newlyWritten };
+      }
+      const nextState = { ...v4State };
+      Object.keys(BROWSING_HISTORY_ENTITY_TYPE).forEach((sliceKey) => {
+        const slice = nextState[sliceKey];
+        if (!slice || typeof slice !== 'object' || !Array.isArray(slice.items)) {
+          return;
+        }
+        const resolvedItems = slice.items.filter((id) =>
+          hasBrowsingHistoryEntity(availableEntities, sliceKey, id),
+        );
+        const droppedAny = resolvedItems.length < slice.items.length;
+        if (droppedAny) {
+          succeeded.delete(`${v4Prefix}${sliceKey}`);
+        }
+        const writtenList =
+          previouslyWritten && Array.isArray(previouslyWritten[sliceKey])
+            ? previouslyWritten[sliceKey].map(String)
+            : [];
+        const writtenSet = new Set(writtenList);
+        const freshItems = resolvedItems.filter(
+          (id) => !writtenSet.has(String(id)),
+        );
+        if (!droppedAny && freshItems.length === slice.items.length) {
+          return;
+        }
+        if (freshItems.length > 0) {
+          nextState[sliceKey] = {
+            ...slice,
+            items: freshItems,
+          };
+          if (droppedAny) {
+            newlyWritten[sliceKey] = uniqueSorted(freshItems.map(String));
+          }
+        } else {
+          delete nextState[sliceKey];
+        }
+      });
+      return { state: nextState, newlyWritten };
+    };
 
     const recordV4Read = (failedKeys, succeededKeys, attemptedKeys) => {
       const failedList = failedKeys || [];
@@ -715,6 +823,13 @@ export default function getStoredStateMigrateToFileSystemStorage(
               const initialBaseline = await buildInitialBaseline(state);
               if (v5SliceKeys.length) {
                 initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
+              }
+              if (
+                initialV4HistoryWritten &&
+                Object.keys(initialV4HistoryWritten).length
+              ) {
+                initialBaseline[BASELINE_V4_HISTORY_WRITTEN] =
+                  initialV4HistoryWritten;
               }
               await writeMigrationBaseline(markerStorage, initialBaseline);
             }
@@ -866,6 +981,33 @@ export default function getStoredStateMigrateToFileSystemStorage(
           // Leave unverified legacy keys untouched when key listing fails.
         }
       }
+      if (!Object.keys(v4Slices).length && !Object.keys(v5Slices).length) {
+        return fileState;
+      }
+      const baseline = await readMigrationBaseline(markerStorage);
+      const v5Written =
+        baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
+          ? baseline[BASELINE_V5_WRITTEN]
+          : [];
+      const v4HistoryWritten =
+        baseline &&
+        baseline[BASELINE_V4_HISTORY_WRITTEN] &&
+        typeof baseline[BASELINE_V4_HISTORY_WRITTEN] === 'object'
+          ? baseline[BASELINE_V4_HISTORY_WRITTEN]
+          : null;
+      const effectiveV5Entities =
+        v5Written.indexOf('entities') !== -1 ? undefined : v5Slices.entities;
+      const availableEntities = mergeEntities(
+        v4Slices.entities,
+        mergeEntities(effectiveV5Entities, fileState.entities),
+      );
+      const filteredV4 = filterOrphanV4HistorySlices(
+        v4Slices,
+        availableEntities,
+        v4HistoryWritten,
+      );
+      v4Slices = filteredV4.state || {};
+      const newlyWrittenV4History = filteredV4.newlyWritten || {};
       const combinedKeys = uniqueSorted([
         ...Object.keys(v4Slices),
         ...Object.keys(v5Slices),
@@ -873,15 +1015,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
       if (!combinedKeys.length) {
         return fileState;
       }
-      const baseline = await readMigrationBaseline(markerStorage);
       // Drop `_persist` so the version migrations run over the merged legacy
       // slices, as on a direct v4/v5 migration (they are idempotent).
       const { _persist, ...fileSlices } = fileState;
       const merged = { ...fileSlices };
-      const v5Written =
-        baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
-          ? baseline[BASELINE_V5_WRITTEN]
-          : [];
       const persistedForm = async (state) => {
         try {
           return await toPersistedForm(state);
@@ -893,7 +1030,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
       };
       const fileForms = (await persistedForm(fileSlices)) || {};
       const defaultForms = baseline ? {} : (await persistedForm({})) || {};
-      const patch = { slices: {}, v5Keys: [], v5Written: [] };
+      const patch = {
+        slices: {},
+        v5Keys: [],
+        v5Written: [],
+        v4HistoryWritten: {},
+      };
       combinedKeys.forEach((key) => {
         // A collection already merged from this kept root is not merged again,
         // so entries the user removed since then stay removed.
@@ -922,6 +1064,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
           if (COLLECTION_SLICES.has(key)) {
             if (v5Value !== undefined) {
               patch.v5Written.push(key);
+            }
+            if (
+              newlyWrittenV4History[key] &&
+              newlyWrittenV4History[key].length
+            ) {
+              patch.v4HistoryWritten[key] = newlyWrittenV4History[key];
             }
           } else {
             // The written legacy value becomes the untouched reference, so a
@@ -957,7 +1105,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
       if (
         Object.keys(patch.slices).length ||
         patch.v5Keys.length ||
-        patch.v5Written.length
+        patch.v5Written.length ||
+        Object.keys(patch.v4HistoryWritten).length
       ) {
         baselinePatch = patch;
       }
@@ -1022,10 +1171,21 @@ export default function getStoredStateMigrateToFileSystemStorage(
             }
           }
           try {
-            const { state: v4State, failedKeys, succeededKeys, allKeys } =
+            const { state: rawV4State, failedKeys, succeededKeys, allKeys } =
               await getStoredStateV4(v4Config, onlyKeys);
             knownV4Keys = allKeys || null;
             recordV4Read(failedKeys, succeededKeys, v4Pending);
+            const filteredV4 = filterOrphanV4HistorySlices(
+              rawV4State,
+              mergeEntities(
+                rawV4State && rawV4State.entities,
+                normalizedV5State.entities,
+              ),
+            );
+            const v4State = filteredV4.state;
+            if (Object.keys(filteredV4.newlyWritten).length) {
+              initialV4HistoryWritten = filteredV4.newlyWritten;
+            }
             if (hasRestorableState(v4State)) {
               const { _persist, ...v5Slices } = normalizedV5State;
               const combined = { ...v5Slices };
@@ -1050,10 +1210,18 @@ export default function getStoredStateMigrateToFileSystemStorage(
     }
 
     try {
-      const { state: v4State, failedKeys, succeededKeys, allKeys } =
+      const { state: rawV4State, failedKeys, succeededKeys, allKeys } =
         await getStoredStateV4(v4Config);
       knownV4Keys = allKeys || null;
       recordV4Read(failedKeys, succeededKeys, previousPending.filter(isV4Key));
+      const filteredV4 = filterOrphanV4HistorySlices(
+        rawV4State,
+        rawV4State && rawV4State.entities,
+      );
+      const v4State = filteredV4.state;
+      if (Object.keys(filteredV4.newlyWritten).length) {
+        initialV4HistoryWritten = filteredV4.newlyWritten;
+      }
       if (hasRestorableState(v4State)) {
         return finish('asyncstorage_v4', v4State);
       }

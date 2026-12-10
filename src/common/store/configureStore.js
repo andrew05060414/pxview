@@ -419,14 +419,21 @@ const filterVerifiedBaselinePatch = (patch, verification) => {
   const v5Written = (patch.v5Written || []).filter((key) =>
     verification.verifiedSliceKeys.has(key),
   );
+  const v4HistoryWritten = {};
+  Object.keys(patch.v4HistoryWritten || {}).forEach((key) => {
+    if (verification.verifiedSliceKeys.has(key)) {
+      v4HistoryWritten[key] = patch.v4HistoryWritten[key];
+    }
+  });
   if (
     !Object.keys(slices).length &&
     !v5Keys.length &&
-    !v5Written.length
+    !v5Written.length &&
+    !Object.keys(v4HistoryWritten).length
   ) {
     return null;
   }
-  return { slices, v5Keys, v5Written };
+  return { slices, v5Keys, v5Written, v4HistoryWritten };
 };
 
 export default function configureStore(options = {}) {
