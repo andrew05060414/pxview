@@ -249,6 +249,11 @@ const toPersistedForm = async (config, state) => {
   return persisted;
 };
 
+const EMPTY_VERIFICATION = {
+  allVerified: false,
+  verifiedSliceKeys: new Set(),
+};
+
 const verifyPersistedRoot = async (
   fileStorage,
   persistConfig,
@@ -261,16 +266,16 @@ const verifyPersistedRoot = async (
       migrationResult.source !== 'asyncstorage_v5' &&
       migrationResult.source !== 'asyncstorage_v4')
   ) {
-    return false;
+    return EMPTY_VERIFICATION;
   }
 
   const rawRoot = await fileStorage.getItem(`persist:${persistConfig.key}`);
   if (typeof rawRoot !== 'string' || !rawRoot) {
-    return false;
+    return EMPTY_VERIFICATION;
   }
   const parsedRaw = JSON.parse(rawRoot);
   if (!parsedRaw || typeof parsedRaw !== 'object' || !parsedRaw._persist) {
-    return false;
+    return EMPTY_VERIFICATION;
   }
 
   const readBackState = await getStoredState({
@@ -280,7 +285,7 @@ const verifyPersistedRoot = async (
     debug: persistConfig.debug,
   });
   if (!readBackState || typeof readBackState !== 'object' || !readBackState._persist) {
-    return false;
+    return EMPTY_VERIFICATION;
   }
 
   const whitelistSet = new Set(persistConfig.whitelist || []);
@@ -289,35 +294,146 @@ const verifyPersistedRoot = async (
     (k) => k !== '_persist' && whitelistSet.has(k) && sourceState[k] !== undefined,
   );
   if (keysToVerify.length === 0) {
-    return false;
+    return EMPTY_VERIFICATION;
   }
+
+  const verifiedSliceKeys = new Set();
+  let allVerified = true;
+  const entitiesPending = isPendingLegacyKey(
+    'reduxPersist:entities',
+    migrationResult.pendingKeys,
+  );
 
   for (let i = 0; i < keysToVerify.length; i += 1) {
     const key = keysToVerify[i];
     if (expectedState && expectedState[key] === undefined) {
+      verifiedSliceKeys.add(key);
       continue;
     }
     if (!Object.prototype.hasOwnProperty.call(parsedRaw, key)) {
-      return false;
+      allVerified = false;
+      continue;
     }
     if (readBackState[key] === undefined) {
-      return false;
+      allVerified = false;
+      continue;
     }
     if (key === 'auth') {
       const expectedUid = expectedState?.auth?.user?.id ?? null;
       const readUid = readBackState.auth?.user?.id ?? null;
       if (expectedUid !== readUid) {
-        return false;
+        allVerified = false;
+        continue;
       }
     } else if (
       expectedState &&
       JSON.stringify(readBackState[key]) !== JSON.stringify(expectedState[key])
     ) {
-      return false;
+      allVerified = false;
+      continue;
     }
+    if (key === 'muteUsers' && entitiesPending) {
+      const rawItems = Array.isArray(sourceState.muteUsers?.items)
+        ? sourceState.muteUsers.items
+        : [];
+      const persistedIds = new Set(
+        (Array.isArray(readBackState.muteUsers?.items)
+          ? readBackState.muteUsers.items
+          : []
+        )
+          .map((item) =>
+            item && typeof item === 'object' ? item.id : item,
+          )
+          .filter((id) => id != null)
+          .map((id) => String(id)),
+      );
+      const droppedUnresolvedId = rawItems.some((item) => {
+        if (item == null || typeof item === 'object') {
+          return false;
+        }
+        return !persistedIds.has(String(item));
+      });
+      if (droppedUnresolvedId) {
+        allVerified = false;
+        continue;
+      }
+    }
+    verifiedSliceKeys.add(key);
   }
 
-  return true;
+  return { allVerified, verifiedSliceKeys };
+};
+
+const isLegacyKeyVerified = (
+  key,
+  verification,
+  persistConfig,
+  migrationResult,
+  v4Prefix = 'reduxPersist:',
+) => {
+  if (!verification) {
+    return false;
+  }
+  if (verification.allVerified) {
+    return true;
+  }
+  if (typeof key === 'string' && key.indexOf(v4Prefix) === 0) {
+    return verification.verifiedSliceKeys.has(key.slice(v4Prefix.length));
+  }
+  if (key === `persist:${persistConfig.key}`) {
+    const whitelistSet = new Set(persistConfig.whitelist || []);
+    const sourceState = (migrationResult && migrationResult.state) || {};
+    const v5Keys = (
+      (migrationResult && migrationResult.v5SliceKeys) ||
+      []
+    ).filter(
+      (sliceKey) =>
+        sliceKey !== '_persist' &&
+        whitelistSet.has(sliceKey) &&
+        sourceState[sliceKey] !== undefined,
+    );
+    return (
+      v5Keys.length > 0 &&
+      v5Keys.every((sliceKey) => verification.verifiedSliceKeys.has(sliceKey))
+    );
+  }
+  return false;
+};
+
+const filterVerifiedBaselinePatch = (patch, verification) => {
+  if (!patch || !verification) {
+    return null;
+  }
+  if (verification.allVerified) {
+    return patch;
+  }
+  const slices = {};
+  Object.keys(patch.slices || {}).forEach((key) => {
+    if (verification.verifiedSliceKeys.has(key)) {
+      slices[key] = patch.slices[key];
+    }
+  });
+  const v5Keys = (patch.v5Keys || []).filter((key) =>
+    verification.verifiedSliceKeys.has(key),
+  );
+  const v5Written = (patch.v5Written || []).filter((key) =>
+    verification.verifiedSliceKeys.has(key),
+  );
+  const v4HistoryWritten = {};
+  Object.keys(patch.v4HistoryWritten || {}).forEach((key) => {
+    if (verification.verifiedSliceKeys.has(key)) {
+      v4HistoryWritten[key] = patch.v4HistoryWritten[key];
+    }
+  });
+  if (
+    !Object.keys(slices).length &&
+    !v5Keys.length &&
+    !v5Written.length &&
+    !Object.keys(v4HistoryWritten).length
+  ) {
+    return null;
+  }
+  return { slices, v5Keys, v5Written, v4HistoryWritten };
 };
 
 export default function configureStore(options = {}) {
@@ -541,25 +657,40 @@ export default function configureStore(options = {}) {
         hasCandidateDeletes ||
         baselinePatch;
       const expectedState = needsVerify ? store.getState() : null;
-      let verified = false;
+      let verification = EMPTY_VERIFICATION;
       if (canVerifyRoot && needsVerify) {
         await persistor.flush();
-        verified = await verifyPersistedRoot(
+        verification = await verifyPersistedRoot(
           fileStorage,
           persistConfig,
           migrationResult,
           expectedState,
         );
-        if (verified && baselinePatch) {
+        const verifiedBaselinePatch = filterVerifiedBaselinePatch(
+          baselinePatch,
+          verification,
+        );
+        if (verifiedBaselinePatch) {
           try {
-            await applyMigrationBaselinePatch(fileStorage, baselinePatch);
+            await applyMigrationBaselinePatch(
+              fileStorage,
+              verifiedBaselinePatch,
+            );
           } catch (_err) {
             // Old baseline stays; the next launch redoes the same write.
           }
         }
-        if (verified && migratedKeys.length) {
+        const verifiedMigratedKeys = migratedKeys.filter((key) =>
+          isLegacyKeyVerified(
+            key,
+            verification,
+            persistConfig,
+            migrationResult,
+          ),
+        );
+        if (verifiedMigratedKeys.length) {
           const nextConfirmed = Array.from(
-            new Set([...confirmedKeys, ...migratedKeys]),
+            new Set([...confirmedKeys, ...verifiedMigratedKeys]),
           ).sort();
           try {
             await writeConfirmedLegacyKeys(fileStorage, nextConfirmed);
@@ -584,29 +715,52 @@ export default function configureStore(options = {}) {
 
       // Only delete legacy keys that are not pending and are backed by a
       // persisted migration receipt confirming they entered file storage.
-      const legacyKeys = allLegacyKeys.filter(
+      const candidateLegacyKeys = allLegacyKeys.filter(
         (key) =>
           !isPendingLegacyKey(key, pendingKeys) &&
           isConfirmedLegacyKey(key, confirmedKeys),
       );
+      const legacyKeys = canVerifyRoot
+        ? candidateLegacyKeys.filter((key) =>
+            isLegacyKeyVerified(
+              key,
+              verification,
+              persistConfig,
+              migrationResult,
+            ),
+          )
+        : [];
       let removed = false;
+      if (candidateLegacyKeys.length && !legacyKeys.length) {
+        return false;
+      }
       if (legacyKeys.length) {
-        if (!canVerifyRoot || !verified) {
-          return false;
-        }
         await removeAsyncStorageKeys(legacyStorage, legacyKeys);
         removed = true;
       }
+      const remainingLegacyKeys = allLegacyKeys.filter(
+        (key) => legacyKeys.indexOf(key) === -1,
+      );
+      const remainingLegacySet = new Set(remainingLegacyKeys);
+      const keepMarkerKey = (markerKey) =>
+        markerKey.endsWith(':')
+          ? remainingLegacyKeys.some(
+              (lk) =>
+                lk.indexOf(markerKey) === 0 &&
+                !isPendingLegacyKey(lk, pendingKeys),
+            )
+          : remainingLegacySet.has(markerKey);
+      const nextPendingMarker = Array.from(
+        new Set([...pendingKeys, ...markerKeys.filter(keepMarkerKey)]),
+      ).sort();
       // Shrink the pending record only after the retried keys are deleted.
       if (
         markerKeys.length &&
-        JSON.stringify(markerKeys) !== JSON.stringify(pendingKeys)
+        JSON.stringify(markerKeys) !== JSON.stringify(nextPendingMarker)
       ) {
-        await writePendingLegacyKeys(fileStorage, pendingKeys);
+        await writePendingLegacyKeys(fileStorage, nextPendingMarker);
       }
-      const remainingLegacyCount = allLegacyKeys.filter(
-        (key) => legacyKeys.indexOf(key) === -1,
-      ).length;
+      const remainingLegacyCount = remainingLegacyKeys.length;
       if (pendingKeys.length === 0 && remainingLegacyCount === 0) {
         if (confirmedKeys.length) {
           await writeConfirmedLegacyKeys(fileStorage, []);
