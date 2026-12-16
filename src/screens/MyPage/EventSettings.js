@@ -1,0 +1,129 @@
+import React, { useState, useSyncExternalStore } from 'react';
+import {
+  Button,
+  Switch,
+  Text,
+  TextInput,
+  View,
+  StyleSheet,
+} from 'react-native';
+import { useTheme } from 'react-native-paper';
+import { reporter } from '../../common/helpers/pxviewEvents';
+
+const styles = StyleSheet.create({
+  section: { padding: 16, gap: 12 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  input: { padding: 10, borderRadius: 6, borderWidth: 1, minHeight: 46 },
+  title: { fontSize: 16, fontWeight: '600' },
+});
+
+export default function EventSettings() {
+  const { colors } = useTheme();
+  const saved = useSyncExternalStore(reporter.subscribe, reporter.snapshot);
+  const [url, setUrl] = useState();
+  const [secret, setSecret] = useState();
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const text = { color: colors.onSurface || colors.text };
+  const input = [
+    styles.input,
+    text,
+    { borderColor: colors.outline || colors.text },
+  ];
+  const save = async (enabled, toggle = false) => {
+    setBusy(true);
+    try {
+      const disable = toggle && !enabled;
+      await reporter.configure(
+        enabled,
+        disable ? saved.endpoint : url ?? saved.endpoint,
+        disable ? undefined : secret,
+      );
+      if (!disable) {
+        setSecret(undefined);
+        setUrl(undefined);
+      }
+      setMessage('已保存');
+    } catch (error) {
+      setMessage(
+        error.message === 'queue'
+          ? '请先重试完待发送事件，再更换地址。'
+          : '保存失败，请检查地址和系统凭据设置。',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={styles.section}>
+      <View style={styles.row}>
+        <Text style={[styles.title, text]}>自动上报到 PXRead</Text>
+        <Switch
+          accessibilityLabel="自动上报到 PXRead"
+          value={saved.enabled}
+          disabled={busy}
+          onValueChange={(value) => save(value, true)}
+        />
+      </View>
+      <Text style={text}>
+        只发送新收藏（含私密收藏）和新关注。建议用 HTTPS，HTTP
+        会明文传输事件和令牌。
+      </Text>
+      <TextInput
+        accessibilityLabel="后端地址"
+        style={input}
+        placeholder="https://pxread.example:18000"
+        keyboardType="url"
+        autoCapitalize="none"
+        autoCorrect={false}
+        value={url ?? saved.endpoint}
+        onChangeText={(value) => {
+          setUrl(value);
+          setMessage('');
+        }}
+      />
+      <TextInput
+        accessibilityLabel="Bearer Token"
+        style={input}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        placeholder={
+          saved.hasToken ? '已保存令牌，输入新值可替换' : 'Bearer Token（可选）'
+        }
+        value={secret ?? ''}
+        onChangeText={(value) => {
+          setSecret(value);
+          setMessage('');
+        }}
+      />
+      {saved.tokenUnavailable && (
+        <Text style={text}>无法读取令牌，请重新输入或移除。</Text>
+      )}
+      {saved.hasToken && (
+        <Button
+          title={secret === '' ? '保存后移除令牌' : '移除令牌'}
+          onPress={() => setSecret('')}
+        />
+      )}
+      <Button
+        title="保存配置"
+        disabled={busy}
+        onPress={() => save(saved.enabled)}
+      />
+      {!!message && <Text style={text}>{message}</Text>}
+      <View style={styles.row}>
+        <Text style={text}>待重试 · {saved.queue.length}</Text>
+        <Button
+          title="立即重试"
+          disabled={!saved.enabled || !saved.queue.length}
+          onPress={reporter.retry}
+        />
+      </View>
+    </View>
+  );
+}

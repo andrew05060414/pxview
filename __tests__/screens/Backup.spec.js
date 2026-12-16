@@ -352,3 +352,39 @@ describe('Backup screen (legacy migration, SAF file picker & Android 10+ permiss
     });
   });
 });
+
+it('enables PXRead from Backup and retries a pending event manually', async () => {
+  const { reporter } = require('../../src/common/helpers/pxviewEvents');
+  const { Switch, TextInput, Button } = require('react-native');
+  const events = { addEventListener: () => {} };
+  reporter.start(
+    { getItem: async () => null, setItem: async () => {} },
+    {},
+    events,
+    events,
+  );
+  const original = global.fetch;
+  global.fetch = jest.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+  let tree;
+  try {
+    await act(async () => { tree = renderer.create(<Backup />); });
+    const toggle = tree.root.findByType(Switch);
+    expect(toggle.props.value).toBe(false);
+    act(() => {
+      tree.root.findAllByType(TextInput)[0].props.onChangeText('https://reader.local');
+    });
+    await act(async () => { await toggle.props.onValueChange(true); });
+    expect(toggle.props.value).toBe(true);
+    await act(async () => {
+      reporter.enqueue({ type: 'follow_author', author_id: 7, item_id: 7, source: 'pxview', ts: new Date().toISOString() });
+    });
+    const retry = tree.root.findAllByType(Button).find(button => button.props.title === '立即重试');
+    expect(retry.props.disabled).toBe(false);
+    await act(async () => { retry.props.onPress(); });
+    expect(retry.props.disabled).toBe(true);
+    expect(fetch).toHaveBeenCalledWith('https://reader.local/api/events/pxview', expect.any(Object));
+  } finally {
+    global.fetch = original;
+    act(() => tree?.unmount());
+  }
+});
