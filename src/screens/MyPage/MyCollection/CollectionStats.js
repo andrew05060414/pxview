@@ -104,11 +104,15 @@ const CollectionStats = ({ navigation }) => {
   const aiSettings = useSelector((state) => state.aiSettings);
   const classifications = useSelector((state) => state.classifications);
 
-  const counts = useMemo(() => computeCounts(items), [items]);
-  const topTags = useMemo(() => computeTagTop(items, 15), [items]);
-  const topAuthors = useMemo(() => computeAuthorTop(items, 10), [items]);
-  const yearDist = useMemo(() => computeYearDist(items), [items]);
-  const lengthDist = useMemo(() => computeLengthDist(items), [items]);
+  const itemList = useMemo(
+    () => (Array.isArray(items) ? items : Object.values(items || {})),
+    [items],
+  );
+  const counts = useMemo(() => computeCounts(itemList), [itemList]);
+  const topTags = useMemo(() => computeTagTop(itemList, 15), [itemList]);
+  const topAuthors = useMemo(() => computeAuthorTop(itemList, 10), [itemList]);
+  const yearDist = useMemo(() => computeYearDist(itemList), [itemList]);
+  const lengthDist = useMemo(() => computeLengthDist(itemList), [itemList]);
 
   const hasAiConfig = Boolean(aiSettings.baseUrl && aiSettings.apiKey);
   const classifiedCount = Object.keys(classifications.items || {}).length;
