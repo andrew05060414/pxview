@@ -23,11 +23,34 @@ const initState = {
   items: {},
 };
 
+// Sync produces fresh slim objects (and fresh tag arrays) even for unchanged
+// pages. Compare the data we persist, not just ID or an incomplete field list.
+const sameBookmarkItem = (oldItem, item) => {
+  if (oldItem === item) return true;
+  if (!oldItem) return false;
+  const keys = Object.keys(item);
+  if (Object.keys(oldItem).length !== keys.length) return false;
+  return keys.every((key) => {
+    if (!Object.prototype.hasOwnProperty.call(oldItem, key)) return false;
+    const previous = oldItem[key];
+    const next = item[key];
+    if (Object.is(previous, next)) return true;
+    return (
+      key === 'tags' &&
+      Array.isArray(previous) &&
+      Array.isArray(next) &&
+      previous.length === next.length &&
+      next.every((tag, i) => Object.is(tag, previous[i]))
+    );
+  });
+};
+
 const mergeItems = (items, batch) => {
-  const nextItems = { ...items };
+  let nextItems = items;
   (batch || []).forEach((item) => {
     const key = getBookmarkItemKey(item);
-    if (key) {
+    if (key && !sameBookmarkItem(nextItems[key], item)) {
+      if (nextItems === items) nextItems = { ...items };
       nextItems[key] = item;
     }
   });
@@ -166,16 +189,16 @@ export default function bookmarkLibrary(state = initState, action) {
         },
       };
     }
-    case BOOKMARK_LIBRARY.SYNC_BATCH:
+    case BOOKMARK_LIBRARY.SYNC_BATCH: {
       if (isStaleUserAction(state, action)) {
         return state;
       }
-      return {
-        ...state,
-        ownerUserId:
-          state.ownerUserId || (action.meta?.userId ? String(action.meta.userId) : null),
-        items: mergeItems(state.items, action.payload.items),
-      };
+      const ownerUserId =
+        state.ownerUserId || (action.meta?.userId ? String(action.meta.userId) : null);
+      const items = mergeItems(state.items, action.payload.items);
+      if (items === state.items && ownerUserId === state.ownerUserId) return state;
+      return { ...state, ownerUserId, items };
+    }
     case BOOKMARK_LIBRARY.SYNC_SUCCESS:
       if (isStaleUserAction(state, action)) {
         return state;
