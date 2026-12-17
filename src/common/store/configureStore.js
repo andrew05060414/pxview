@@ -1,3 +1,4 @@
+import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import { createNetworkMiddleware } from 'react-native-offline';
@@ -451,13 +452,13 @@ export default function configureStore(options = {}) {
       window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ || compose;
     enhancer = composeEnhancers(
       applyAppStateListener(),
-      applyMiddleware(invariant(), networkMiddleware, sagaMiddleware),
+      applyMiddleware(invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
       // devTools(),
     );
   } else {
     enhancer = compose(
       applyAppStateListener(),
-      applyMiddleware(networkMiddleware, sagaMiddleware),
+      applyMiddleware(networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
     );
   }
 

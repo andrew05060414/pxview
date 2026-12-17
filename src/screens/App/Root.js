@@ -2,7 +2,11 @@
 import 'react-native-gesture-handler'; // https://github.com/kmagiera/react-native-gesture-handler/issues/320
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { Component } from 'react';
-import { AppRegistry } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
+import * as Keychain from 'react-native-keychain';
+import { reporter } from '../../common/helpers/pxviewEvents';
+import { AppRegistry, AppState } from 'react-native';
 import { enableScreens } from 'react-native-screens';
 import { Provider } from 'react-redux';
 import { PersistGate } from 'redux-persist/integration/react';
@@ -17,6 +21,26 @@ import {
   parseTestTarget,
   setupExpMockEnvironment,
 } from '../../common/helpers/expTestHarness';
+
+const service = { service: 'pxview.events.token' };
+reporter.start(
+  AsyncStorage,
+  {
+    async read(endpoint) {
+      const saved = await Keychain.getGenericPassword(service);
+      if (!saved || saved.username !== endpoint)
+        throw new Error('Missing PXRead token');
+      return saved.password;
+    },
+    async write(endpoint, token) {
+      if (!(await Keychain.setGenericPassword(endpoint, token, service)))
+        throw new Error('Cannot store PXRead token');
+    },
+    clear: () => Keychain.resetGenericPassword(service),
+  },
+  NetInfo,
+  AppState,
+);
 
 const { store, persistor } = configureStore();
 

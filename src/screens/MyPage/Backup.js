@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  View,
+  ScrollView,
   Alert,
   DeviceEventEmitter,
   Platform,
@@ -14,6 +14,7 @@ import DeviceInfo from 'react-native-device-info';
 import moment from 'moment';
 import RNFetchBlob from 'react-native-blob-util';
 import { useLocalization } from '../../components/Localization';
+import EventSettings from './EventSettings';
 import PXListItem from '../../components/PXListItem';
 import { globalStyles } from '../../styles';
 import {
@@ -393,7 +394,7 @@ const Backup = () => {
   };
 
   return (
-    <View
+    <ScrollView
       style={[
         globalStyles.container,
         { backgroundColor: theme.colors.background },
@@ -413,7 +414,8 @@ const Backup = () => {
         description={i18n.backupRestoreFromFileDescription}
         onPress={handleOnPressRestoreFromFile}
       />
-    </View>
+      <EventSettings />
+    </ScrollView>
   );
 };
 
