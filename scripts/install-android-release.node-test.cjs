@@ -16,7 +16,7 @@ function findShBinary() {
     const gitSh = "C:\\Program Files\\Git\\bin\\sh.exe";
     if (fs.existsSync(gitSh)) return gitSh;
   }
-  const probe = spawnSync("sh", ["--version"], { encoding: "utf8", windowsHide: true });
+  const probe = spawnSync("sh", ["-c", ":"], { encoding: "utf8", windowsHide: true });
   return probe.status === 0 ? "sh" : null;
 }
 
