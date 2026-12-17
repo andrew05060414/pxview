@@ -9,55 +9,14 @@ import { filterItemsByMinBookmarks } from '../helpers/searchOptions';
 import Schemas from '../constants/schemas';
 import { READING_DIRECTION_TYPES } from '../constants';
 
-const defaultArray = [];
+import {
+  EMPTY_ITEMS as defaultArray,
+  getNonMutedTagsAndUsersItems,
+  getNonMutedUsersItems,
+  getNonMutedTagsItems,
+} from './muteFilters';
+
 const defaultObject = {};
-
-function getNonMutedTagsAndUsersItems(isHideMute, items, muteTags, muteUsers) {
-  if (!items || !items.length) {
-    return defaultArray;
-  }
-  let filteredItems = items;
-  if (isHideMute) {
-    filteredItems = filteredItems.filter((item) => {
-      const hasMutedTag = item.tags.some((tag) => {
-        return (
-          muteTags.includes(tag.name) || muteTags.includes(tag.translated_name)
-        );
-      });
-      const isMutedUser = muteUsers.some((m) => m.id === item.user.id);
-      return !hasMutedTag && !isMutedUser;
-    });
-  }
-  return filteredItems;
-}
-
-function getNonMutedUsersItems(isHideMute, items, muteUsers) {
-  if (!items || !items.length) {
-    return defaultArray;
-  }
-  let filteredItems = items;
-
-  if (isHideMute) {
-    filteredItems = items.filter((item) => {
-      const isMutedUser = muteUsers.some((m) => m.id === item.user.id);
-      return !isMutedUser;
-    });
-    return filteredItems;
-  }
-  return filteredItems;
-}
-
-function getNonMutedTagsItems(items, muteTags) {
-  if (!items || !items.length) {
-    return defaultArray;
-  }
-  const filteredItems = items.filter((item) => {
-    const hasMutedTag =
-      muteTags.includes(item.tag) || muteTags.includes(item.translated_name);
-    return !hasMutedTag;
-  });
-  return filteredItems;
-}
 
 function defaultEqualityCheck(currentVal, previousVal) {
   return currentVal === previousVal;
