@@ -97,6 +97,9 @@ jobs:
       - name: Run full Jest suite and baseline gate
         run: node scripts/jest-gate.js
 
+      - name: Test APK selection and build-slot scripts
+        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs
+
   android-release:
     name: Android Release APK
     needs: changes
