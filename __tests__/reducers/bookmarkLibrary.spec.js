@@ -52,6 +52,51 @@ describe('bookmarkLibrary reducer', () => {
     expect(state.items).toEqual({ 'novel:1': slimItem('1') });
   });
 
+  test('replayed pages reuse the snapshot while progress still advances', () => {
+    let state = bookmarkLibrary(undefined, syncBookmarkLibraryStart('10'));
+    state = bookmarkLibrary(state, syncBookmarkLibraryBatch([slimItem('1')], '10'));
+    // A later network page produces new objects and new arrays with equal contents.
+    const replay = bookmarkLibrary(state, syncBookmarkLibraryBatch([slimItem('1')], '10'));
+    expect(replay).toBe(state);
+    const advanced = bookmarkLibrary(replay, syncBookmarkLibraryProgress(1, 1, '10'));
+    expect(advanced.progress).toEqual({ pagesDone: 1, itemsSynced: 1 });
+    expect(advanced.items).toBe(state.items);
+  });
+
+  test('changed, duplicated, and newly added items publish atomically without mutating old pages', () => {
+    const first = { ...slimItem('1'), tags: ['a', 'b'] };
+    const untouched = slimItem('2');
+    const before = bookmarkLibrary(undefined, syncBookmarkLibraryBatch([first, untouched]));
+    const last = { ...first, tags: ['b', 'a'], restrict: 'private', totalView: 21 };
+    const added = slimItem('3');
+    const after = bookmarkLibrary(before, syncBookmarkLibraryBatch([
+      { ...first, totalView: 30 }, last, { ...untouched, tags: ['tag'] }, added,
+    ]));
+    expect(after.items).not.toBe(before.items);
+    expect(after.items['novel:1']).toBe(last);
+    expect(after.items['novel:2']).toBe(untouched);
+    expect(after.items['novel:3']).toBe(added);
+    expect(before.items).toEqual({ 'novel:1': first, 'novel:2': untouched });
+  });
+
+  test('tag order, field removal, and new persisted fields each invalidate equality', () => {
+    const variants = [
+      [{ tags: ['a', 'b'] }, { tags: ['b', 'a'] }],
+      [{ extra: 'old' }, {}],
+      [{ extra: undefined }, { replacement: undefined }],
+      [{}, { extra: 'new' }],
+      [{}, { totalBookmarks: 11 }],
+    ];
+    variants.forEach(([oldFields, newFields]) => {
+      const before = bookmarkLibrary(undefined, syncBookmarkLibraryBatch([
+        { ...slimItem('1'), ...oldFields },
+      ]));
+      const next = { ...slimItem('1'), ...newFields };
+      const after = bookmarkLibrary(before, syncBookmarkLibraryBatch([next]));
+      expect(after.items['novel:1']).toBe(next);
+    });
+  });
+
   test('progress accumulates', () => {
     let state = bookmarkLibrary(undefined, syncBookmarkLibraryProgress(1, 30));
     state = bookmarkLibrary(state, syncBookmarkLibraryProgress(1, 20));
