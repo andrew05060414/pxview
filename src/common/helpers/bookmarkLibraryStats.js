@@ -3,13 +3,26 @@ const itemValues = (items) =>
 
 export const computeCounts = (items) => {
   const values = itemValues(items);
-  return {
+  const counts = {
     total: values.length,
-    illusts: values.filter((item) => item.type === 'illust').length,
-    novels: values.filter((item) => item.type === 'novel').length,
-    public: values.filter((item) => item.restrict === 'public').length,
-    private: values.filter((item) => item.restrict === 'private').length,
+    illusts: 0,
+    novels: 0,
+    public: 0,
+    private: 0,
   };
+  values.forEach((item) => {
+    if (item.type === 'illust') {
+      counts.illusts += 1;
+    } else if (item.type === 'novel') {
+      counts.novels += 1;
+    }
+    if (item.restrict === 'public') {
+      counts.public += 1;
+    } else if (item.restrict === 'private') {
+      counts.private += 1;
+    }
+  });
+  return counts;
 };
 
 export const computeTagTop = (items, limit = 20) => {
