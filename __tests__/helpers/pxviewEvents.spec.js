@@ -16,7 +16,7 @@ import {
   followUserSuccess,
 } from '../../src/common/actions/followUser';
 
-const endpoint = 'http://100.64.0.9:18000';
+const endpoint = 'https://pxread.example:18000';
 const original = global.fetch;
 let data, network, foreground;
 const settle = async () => {
