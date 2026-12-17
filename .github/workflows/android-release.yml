@@ -36,6 +36,9 @@ jobs:
       - name: Run Jest gate
         run: node scripts/jest-gate.js
 
+      - name: Test APK selection and build-slot scripts
+        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
