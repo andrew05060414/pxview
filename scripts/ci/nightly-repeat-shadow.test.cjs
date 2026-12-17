@@ -34,3 +34,10 @@ test('equal timestamps are ambiguous, invalid top-level shape fails', () => {
   assert.throws(() => summarize({}), /Expected/);
   assert.throws(() => summarize([null]), /Expected/);
 });
+test('supports unqualified and REST ref-qualified paths, never tags/other refs', () => {
+  const file = '.github/workflows/ci.yml';
+  const refs = ['', '@main', '@refs/heads/main', '@release', '@refs/tags/main', '@refs/pull/1/merge'];
+  const result = summarize(page(...refs.map((ref,i) => run(i+1,i*10,i*10+5,{path:file+ref}))));
+  assert.equal(result.qualifyingRuns, 3);
+  assert.deepEqual(result.repeats.map(r => r.runId),[2,3]);
+});
