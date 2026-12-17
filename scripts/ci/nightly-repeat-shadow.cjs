@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const REPO = 'andrew05060414/pxview';
 const FILE = '.github/workflows/ci.yml';
+const MAIN_PATHS = new Set([FILE, FILE + '@main', FILE + '@refs/heads/main']);
 
 function summarize(pages) {
   if (!Array.isArray(pages)) pages = [pages];
@@ -14,7 +15,7 @@ function summarize(pages) {
     if (!page || !Array.isArray(page.workflow_runs)) throw Error('Expected GitHub REST workflow_runs pages');
     for (const r of page.workflow_runs) {
       if (!r || r.event !== 'schedule' || r.status !== 'completed' || r.conclusion !== 'success' ||
-          r.head_branch !== 'main' || r.path !== FILE || r.repository?.full_name !== REPO ||
+          r.head_branch !== 'main' || !MAIN_PATHS.has(r.path) || r.repository?.full_name !== REPO ||
           r.head_repository?.full_name !== REPO || r.run_attempt !== 1 ||
           !Number.isSafeInteger(r.id) || r.id <= 0 || !/^[0-9a-f]{40}$/.test(r.head_sha) || seen.has(r.id)) continue;
       const start = Date.parse(r.run_started_at);
