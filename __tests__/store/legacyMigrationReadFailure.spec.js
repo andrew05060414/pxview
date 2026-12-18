@@ -1632,6 +1632,130 @@ describe('PX-2949: ENTITY_GROUP parse corruption vs transient read failure', () 
     );
   });
 
+  test('PX-2952: cleared history does not replay quarantined v4 IDs after cached entities appear', async () => {
+    const fileStorage = createInMemoryKv();
+    const illustKey = 'reduxPersist:browsingHistoryIllusts';
+    const novelKey = 'reduxPersist:browsingHistoryNovels';
+    const rawHistory = JSON.stringify({ items: [101] });
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', '{corrupt'],
+      [illustKey, rawHistory],
+      [novelKey, rawHistory],
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['seed'] })],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(first.store.getState().browsingHistoryNovels.items).toEqual([]);
+
+    first.persistor.persist();
+    first.store.dispatch(addBrowsingHistoryIllusts(101));
+    first.store.dispatch(clearBrowsingHistoryIllusts());
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    // Model the exact restart inputs: history is cleared on disk while a
+    // pre-existing entities cache can now resolve the otherwise orphan IDs.
+    const persisted = JSON.parse(fileStorage.map.get('persist:root'));
+    persisted.entities = JSON.stringify({
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: { 101: { id: 101, user: 1, title: 'I101' } },
+      novels: { 101: { id: 101, user: 1, title: 'N101' } },
+    });
+    fileStorage.map.set('persist:root', JSON.stringify(persisted));
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(second.store.getState().browsingHistoryNovels.items).toEqual([]);
+    expect(legacyStorage.map.get(illustKey)).toBe(rawHistory);
+    expect(legacyStorage.map.get(novelKey)).toBe(rawHistory);
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+
+    // An explicit new visit can still record the very same numeric ID.
+    second.store.dispatch(addBrowsingHistoryIllusts(101));
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([101]);
+    expect(second.store.getState().browsingHistoryNovels.items).toEqual([]);
+  });
+
+  test('PX-2952: a failed quarantine write does not replay retained IDs after entities recovery', async () => {
+    const fileStorage = createInMemoryKv();
+    const oldSetItem = fileStorage.setItem;
+    fileStorage.setItem = jest.fn(async (key, value) => {
+      if (key !== 'pxviewLegacyV4HistoryQuarantine') {
+        await oldSetItem(key, value);
+      }
+    });
+    const historyKey = 'reduxPersist:browsingHistoryIllusts';
+    const history = JSON.stringify({ items: [101] });
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', '{corrupt'],
+      [historyKey, history],
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['seed'] })],
+    ]);
+    await boot({ fileStorage, legacyStorage });
+    expect(pendingRecord(fileStorage)).toContain('reduxPersist:entities');
+
+    const stored = JSON.parse(fileStorage.map.get('persist:root'));
+    stored.entities = JSON.stringify({
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: { 101: { id: 101, user: 1, title: 'I101' } },
+      novels: {},
+    });
+    fileStorage.map.set('persist:root', JSON.stringify(stored));
+    // The raw entities key may become readable too; only the proven orphan
+    // is kept out. A genuine transient entities read is covered separately.
+    legacyStorage.map.set('reduxPersist:entities', stored.entities);
+
+    // A failed pending receipt read must not undo its fallback quarantine.
+    const readItem = fileStorage.getItem;
+    fileStorage.getItem = jest.fn(async (key) => {
+      if (key === LEGACY_PENDING_KEY) {
+        throw new Error('simulated pending receipt read failure');
+      }
+      return readItem(key);
+    });
+    const withoutReceipt = await boot({ fileStorage, legacyStorage });
+    expect(withoutReceipt.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.get(historyKey)).toBe(history);
+
+    fileStorage.getItem = readItem;
+    const after = await boot({ fileStorage, legacyStorage });
+    expect(after.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.get(historyKey)).toBe(history);
+  });
+
+  test('PX-2952: prior verified v4 history remains cleared after entities repair on upgrade', async () => {
+    const entities = {
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: { 202: { id: 202, user: 1, title: 'I202' } },
+      novels: {},
+    };
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', JSON.stringify(entities)],
+      [
+        'reduxPersist:browsingHistoryIllusts',
+        JSON.stringify({ items: [202] }),
+      ],
+    ]);
+    const fileStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          entities: JSON.stringify(entities),
+          browsingHistoryIllusts: JSON.stringify({ items: [] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      [LEGACY_PENDING_KEY, JSON.stringify(['reduxPersist:entities'])],
+      [
+        LEGACY_BASELINE_KEY,
+        JSON.stringify({ _v4HistoryWritten: { browsingHistoryIllusts: ['202'] } }),
+      ],
+    ]);
+    const after = await boot({ fileStorage, legacyStorage });
+    expect(after.store.getState().browsingHistoryIllusts.items).toEqual([]);
+  });
+
   test('kept persist:root with entities already in _v5Written does not leak orphan v4 browsing history id back into memory after clear and logout', async () => {
     const fileStorage = createInMemoryKv();
     const legacyStorage = createInMemoryKv([
