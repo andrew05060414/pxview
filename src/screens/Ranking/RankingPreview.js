@@ -60,7 +60,7 @@ const RankingPreview = () => {
     >
       <FlatList
         ref={ref}
-        ListHeaderComponent={renderHeader}
+        ListHeaderComponent={renderHeader()}
         ListFooterComponent={
           <NovelRankingPreview
             rankingMode={RANKING_FOR_UI.DAILY_NOVEL}
