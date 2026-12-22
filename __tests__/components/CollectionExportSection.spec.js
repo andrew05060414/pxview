@@ -10,6 +10,7 @@ import {
 const mockIsDir = jest.fn(() => Promise.resolve(true));
 const mockMkdir = jest.fn(() => Promise.resolve());
 const mockWriteFile = jest.fn(() => Promise.resolve());
+const mockUnlink = jest.fn(() => Promise.resolve());
 const mockShareOpen = jest.fn(() => Promise.resolve({ success: true }));
 
 const defaultMockItems = {
@@ -57,6 +58,7 @@ jest.mock('react-native-blob-util', () => ({
       isDir: (...args) => mockIsDir(...args),
       mkdir: (...args) => mockMkdir(...args),
       writeFile: (...args) => mockWriteFile(...args),
+      unlink: (...args) => mockUnlink(...args),
     },
   },
 }));
@@ -161,6 +163,14 @@ describe('CollectionExportSection (SAF save picker & share)', () => {
         url: expect.stringMatching(/^file:\/\/\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.json$/),
         type: 'application/json',
       }),
+    );
+    expect(mockUnlink).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.csv$/),
+    );
+    expect(mockUnlink).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.json$/),
     );
     expect(emitSpy).toHaveBeenCalledWith(
       'showToast',
