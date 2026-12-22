@@ -7,6 +7,11 @@ import {
   AUTH_REHYDRATE,
 } from '../constants/actionTypes';
 
+const nextSessionGeneration = (value) => {
+  const generation = Number(value);
+  return Number.isFinite(generation) && generation >= 0 ? generation + 1 : 1;
+};
+
 export default function auth(
   state = {
     loading: false,
@@ -15,6 +20,7 @@ export default function auth(
     rehydrated: false,
     needsTokenRefresh: false,
     loggedOut: false,
+    sessionGeneration: 0,
   },
   action,
 ) {
@@ -26,6 +32,7 @@ export default function auth(
         loaded: false,
         needsTokenRefresh: false,
         loggedOut: true,
+        sessionGeneration: nextSessionGeneration(state.sessionGeneration),
       };
     case AUTH_LOGIN.REQUEST:
     case AUTH_SIGNUP.REQUEST:
@@ -44,6 +51,9 @@ export default function auth(
         timestamp: action.payload.timestamp,
         needsTokenRefresh: false,
         loggedOut: false,
+        ...(action.type === AUTH_LOGIN.SUCCESS
+          ? { sessionGeneration: nextSessionGeneration(state.sessionGeneration) }
+          : {}),
       };
     case AUTH_LOGIN.FAILURE:
     case AUTH_SIGNUP.FAILURE:

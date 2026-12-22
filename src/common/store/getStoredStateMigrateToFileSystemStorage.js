@@ -364,6 +364,11 @@ function normalizeLegacyAuth(authSlice) {
   return authSlice;
 }
 
+const getSessionGeneration = (authSlice) => {
+  const generation = Number(authSlice?.sessionGeneration);
+  return Number.isFinite(generation) && generation >= 0 ? generation : 0;
+};
+
 // Baseline field listing the slices already written from v5 (first launch or
 // a later retry); a v4-only value read afterwards never replaces them.
 const BASELINE_V5_KEYS = '_v5Keys';
@@ -452,6 +457,18 @@ function mergeRetriedSlice(
   }
   const hasBaseline =
     baseline && Object.prototype.hasOwnProperty.call(baseline, key);
+
+  if (key === 'auth' && baseline && baseline.auth) {
+    const baselineGeneration = getSessionGeneration(baseline.auth);
+    const fileGeneration = getSessionGeneration(fileSlice);
+    if (fileGeneration > baselineGeneration) {
+      // A successful login or logout after the first migration is an explicit
+      // user decision. Keep it over a delayed v5 value, even when the account
+      // id is unchanged. The legacy key remains pending for a later cleanup.
+      return { value: fileSlice, written: false, confirmed: false };
+    }
+  }
+
   // Both sides are in persisted form (see `toPersistedForm`), so runtime
   // fields the reducers reset on REHYDRATE never count as a user edit.
   const untouched =

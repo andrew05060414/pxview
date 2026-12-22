@@ -1313,6 +1313,7 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
         expires_in: 3600,
       }),
     );
+    expect(first.store.getState().auth.sessionGeneration).toBe(0);
     await first.persistor.flush();
     first.persistor.pause();
 
@@ -1362,6 +1363,7 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
         expires_in: 3600,
       }),
     );
+    expect(first.store.getState().auth.sessionGeneration).toBe(0);
     await first.persistor.flush();
     first.persistor.pause();
 
@@ -1373,6 +1375,59 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
     expect(user.accessToken).toBe('new-access');
     expect(user.refreshToken).toBe('new-refresh');
     expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('PX-3396: same-account relogin wins over a delayed v5 logout', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v4User, timestamp: 1 },
+    });
+    expect(first.store.getState().auth.sessionGeneration).toBe(2);
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test('PX-3396: switching to B and back to A keeps the final explicit login', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v5User, timestamp: 1 },
+    });
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v4User, timestamp: 2 },
+    });
+    expect(first.store.getState().auth.sessionGeneration).toBe(4);
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
   });
 
   test('a login made after the upgrade is kept and persist:root is not deleted', async () => {
