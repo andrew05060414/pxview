@@ -164,17 +164,33 @@ describe('CollectionExportSection (SAF save picker & share)', () => {
         type: 'application/json',
       }),
     );
-    expect(mockUnlink).toHaveBeenNthCalledWith(
-      1,
-      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.csv$/),
-    );
-    expect(mockUnlink).toHaveBeenNthCalledWith(
-      2,
-      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.json$/),
-    );
+    expect(mockUnlink).not.toHaveBeenCalled();
     expect(emitSpy).toHaveBeenCalledWith(
       'showToast',
       expect.stringMatching(/^Exported:content:\/\/doc\/.*\.csv$/),
+    );
+  });
+
+  it('uses iOS CacheDir and removes the share copy after cancellation', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    mockShareOpen.mockRejectedValueOnce(new Error('cancelled'));
+    NativeModules.PXFilePicker = {
+      saveTextFile: jest.fn(() => Promise.resolve({ uri: 'file:///saved.json' })),
+    };
+
+    const buttons = renderButtons();
+    await act(async () => {
+      await buttons[1].props.onPress();
+    });
+
+    expect(mockWriteFile).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.json$/),
+      expect.any(String),
+      'utf8',
+    );
+    expect(mockShareOpen).toHaveBeenCalledTimes(1);
+    expect(mockUnlink).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.json$/),
     );
   });
 
