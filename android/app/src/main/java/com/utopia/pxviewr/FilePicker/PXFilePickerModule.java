@@ -153,13 +153,14 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
         }
         out.write(contentToWrite.getBytes(StandardCharsets.UTF_8));
         out.flush();
-        WritableMap result = Arguments.createMap();
-        result.putString("uri", uri.toString());
-        result.putString("fileName", fileName);
-        promise.resolve(result);
       } catch (IOException | SecurityException e) {
         promise.reject("E_WRITE_FAILED", e.getMessage(), e);
+        return;
       }
+      WritableMap result = Arguments.createMap();
+      result.putString("uri", uri.toString());
+      result.putString("fileName", fileName);
+      promise.resolve(result);
       return;
     }
 
