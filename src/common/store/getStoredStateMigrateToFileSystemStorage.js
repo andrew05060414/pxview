@@ -462,6 +462,37 @@ function mergeRetriedSlice(
   if (untouched) {
     return merge(legacySlice);
   }
+
+  if (key === 'auth' && baseline && baseline.auth) {
+    const baselineUserId = baseline.auth.user?.id;
+    const fileUserId = fileSlice.user?.id;
+    const legacyUserId = legacySlice.user?.id;
+    const fileStillUsesMigratedAccount =
+      baselineUserId != null &&
+      fileUserId != null &&
+      String(fileUserId) === String(baselineUserId);
+
+    if (fileStillUsesMigratedAccount) {
+      // A delayed v5 logout is an explicit session decision and must win over
+      // an access-token refresh that happened after the first launch.
+      if (legacySlice.user == null || legacySlice.loggedOut) {
+        return merge(legacySlice);
+      }
+      // Refreshing the same account changes only credentials and timestamps.
+      // Keep the newest valid token already persisted in the file store while
+      // confirming the legacy slice so it cannot block cleanup forever.
+      if (
+        legacyUserId != null &&
+        String(legacyUserId) === String(baselineUserId)
+      ) {
+        return merge(fileSlice);
+      }
+      // A different legacy account is a newer login state than the migrated
+      // account, so it should replace the file value.
+      return merge(legacySlice);
+    }
+  }
+
   return { value: fileSlice, written: false, confirmed: false };
 }
 

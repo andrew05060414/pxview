@@ -20,6 +20,7 @@ import {
 import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
 import { setInitialRoute } from '../../src/common/actions/initialScreenSettings';
 import { SCREENS } from '../../src/common/constants';
+import { refreshAccessTokenSuccess } from '../../src/common/actions/auth';
 import { AUTH_LOGIN, AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
 jest.mock('redux-persist-filesystem-storage', () => ({
@@ -1279,6 +1280,98 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
 
     expect(second.store.getState().auth.user).toEqual(v5User);
     expect(second.store.getState().searchHistory.items).toEqual(['v5 search']);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('PX-2650: delayed v5 logout wins after an automatic token refresh', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'reduxPersist:auth',
+        JSON.stringify({
+          user: { id: 42, account: 'old', refreshToken: 'old-refresh' },
+          loaded: true,
+        }),
+      ],
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({ user: null, loaded: true }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch(
+      refreshAccessTokenSuccess({
+        user: { id: 42, account: 'old' },
+        access_token: 'new-access',
+        refresh_token: 'new-refresh',
+        expires_in: 3600,
+      }),
+    );
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toBeNull();
+    expect(second.store.getState().auth.loggedOut).toBe(true);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('PX-2650: same-account refresh keeps the newest token and confirms legacy auth', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'reduxPersist:auth',
+        JSON.stringify({
+          user: { id: 42, account: 'old', refreshToken: 'old-refresh' },
+          loaded: true,
+        }),
+      ],
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({
+            user: {
+              id: 42,
+              account: 'old',
+              accessToken: 'legacy-access',
+              refreshToken: 'legacy-refresh',
+            },
+            loaded: true,
+          }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch(
+      refreshAccessTokenSuccess({
+        user: { id: 42, account: 'old' },
+        access_token: 'new-access',
+        refresh_token: 'new-refresh',
+        expires_in: 3600,
+      }),
+    );
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    const user = second.store.getState().auth.user;
+
+    expect(user.id).toBe(42);
+    expect(user.accessToken).toBe('new-access');
+    expect(user.refreshToken).toBe('new-refresh');
     expect(legacyStorage.map.has('persist:root')).toBe(false);
   });
 
