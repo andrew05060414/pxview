@@ -2,7 +2,6 @@ import React from 'react';
 import {
   View,
   DeviceEventEmitter,
-  Platform,
   NativeModules,
 } from 'react-native';
 import { useSelector } from 'react-redux';
@@ -33,8 +32,7 @@ const CollectionExportSection = ({ i18n }) => {
   const isEmpty = !items || !Object.keys(items).length;
 
   const shareExportedCopy = async (fileName, data, mimeType) => {
-    const cacheBaseDir =
-      Platform.OS === 'android' ? dirs.CacheDir : dirs.DocumentDir;
+    const cacheBaseDir = dirs.CacheDir;
     if (!cacheBaseDir) {
       return;
     }
