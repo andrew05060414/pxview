@@ -146,8 +146,12 @@ const Backup = () => {
       }
       showToast(i18n.formatString(i18n.backupSuccessfully, saved.uri));
       return null;
-    } catch (_err) {
-      showToast(i18n.backupError);
+    } catch (err) {
+      showToast(
+        err?.code === 'E_FILE_TOO_LARGE'
+          ? '备份文件超过 20 MiB，无法保存。'
+          : i18n.backupError,
+      );
       return null;
     }
   };
