@@ -2,7 +2,7 @@ param(
     [string]$DeviceId = "127.0.0.1:16384",
     [string]$PackageName = "com.utopia.pxviewr.exp",
     [string]$OutputDir = "smoke-out",
-    [string[]]$Pages = @("home", "search", "detail", "settings", "images_viewer")
+    [string[]]$Pages = @("home", "search", "detail", "settings", "images_viewer", "backup", "collection_export")
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,7 +42,7 @@ foreach ($page in $Pages) {
     
     # 2. Launch test entrance via intent extra
     Write-Host "Launching $PackageName for test_screen: $page"
-    $startOutput = adb -s $DeviceId shell am start -W -n "$PackageName/.MainActivity" --es test_screen $page
+    $startOutput = adb -s $DeviceId shell am start -W -n "$PackageName/com.utopia.pxviewr.MainActivity" --es test_screen $page
     
     # 3. Wait for render
     Start-Sleep -Seconds 4

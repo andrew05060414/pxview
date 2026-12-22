@@ -50,7 +50,7 @@ adb -s $Device logcat -c
 
 # 3. Start app
 Write-Host "[3/6] Starting application..."
-adb -s $Device shell am start -n "$Package/.MainActivity"
+adb -s $Device shell am start -n "$Package/com.utopia.pxviewr.MainActivity"
 
 # 4. Wait 30 seconds
 Write-Host "[4/6] Waiting 30 seconds..."
