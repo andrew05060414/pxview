@@ -272,6 +272,54 @@ describe('Backup screen (SAF document picker without SDCardDir or legacy storage
   });
 });
 
+it('blocks an oversized backup through the real save flow', async () => {
+  const originalSearchHistory = mockState.searchHistory;
+  const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+  mockState.searchHistory = { items: ['界'.repeat(7_000_000)] };
+  const mockSave = jest.fn();
+  NativeModules.PXFilePicker = { saveTextFile: mockSave };
+  jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+    buttons.find((b) => b.text === 'ok')?.onPress?.();
+  });
+
+  try {
+    const items = renderBackup();
+    await act(async () => {
+      items[0].props.onPress();
+      await flushMicrotasks();
+    });
+
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(emitSpy).toHaveBeenCalledWith(
+      'showToast',
+      '备份文件超过 20 MiB，无法保存。',
+    );
+  } finally {
+    mockState.searchHistory = originalSearchHistory;
+  }
+});
+
+it('shows the explicit size error when the native save rejects', async () => {
+  const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+  NativeModules.PXFilePicker = {
+    saveTextFile: jest.fn(() => Promise.reject({ code: 'E_FILE_TOO_LARGE' })),
+  };
+  jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+    buttons.find((b) => b.text === 'ok')?.onPress?.();
+  });
+
+  const items = renderBackup();
+  await act(async () => {
+    items[0].props.onPress();
+    await flushMicrotasks();
+  });
+
+  expect(emitSpy).toHaveBeenCalledWith(
+    'showToast',
+    '备份文件超过 20 MiB，无法保存。',
+  );
+});
+
 it('checks the 20 MiB UTF-8 boundary with multibyte content', () => {
   const before = `a`.repeat(MAX_BACKUP_BYTES - 4) + '界';
   const exact = `a`.repeat(MAX_BACKUP_BYTES - 3) + '界';
