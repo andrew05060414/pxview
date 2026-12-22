@@ -1250,6 +1250,118 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
       ],
     ]);
 
+  const rewriteAuthGeneration = (
+    fileStorage,
+    { fileGeneration, baselineGeneration },
+  ) => {
+    const root = JSON.parse(fileStorage.map.get('persist:root'));
+    const fileAuth = JSON.parse(root.auth);
+    if (fileGeneration === undefined) {
+      delete fileAuth.sessionGeneration;
+    } else {
+      fileAuth.sessionGeneration = fileGeneration;
+    }
+    root.auth = JSON.stringify(fileAuth);
+    fileStorage.map.set('persist:root', JSON.stringify(root));
+
+    const baseline = JSON.parse(fileStorage.map.get(LEGACY_BASELINE_KEY));
+    if (baselineGeneration === undefined) {
+      delete baseline.auth.sessionGeneration;
+    } else {
+      baseline.auth.sessionGeneration = baselineGeneration;
+    }
+    fileStorage.map.set(LEGACY_BASELINE_KEY, JSON.stringify(baseline));
+  };
+
+  const prepareExplicitRelogin = async (v5Auth) => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth(v5Auth);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v4User, timestamp: 1 },
+    });
+    await first.persistor.flush();
+    first.persistor.pause();
+    restoreReads(legacyStorage);
+    return { fileStorage, legacyStorage };
+  };
+
+  test('PX-3396: old auth without generation keeps an explicit relogin over delayed v5 logout', async () => {
+    const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+      user: null,
+      loaded: true,
+    });
+    rewriteAuthGeneration(fileStorage, {
+      fileGeneration: undefined,
+      baselineGeneration: undefined,
+    });
+
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test('PX-3396: old auth without generation keeps an explicit relogin over delayed v5 account B', async () => {
+    const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+      user: { id: 'legacy-b', account: 'new', accessToken: 'b-token' },
+      loaded: true,
+    });
+    rewriteAuthGeneration(fileStorage, {
+      fileGeneration: undefined,
+      baselineGeneration: undefined,
+    });
+
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test.each([null, -1, ''])(
+    'PX-3396: invalid file session generation %p keeps the current relogin',
+    async (fileGeneration) => {
+      const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+        user: null,
+        loaded: true,
+      });
+      rewriteAuthGeneration(fileStorage, {
+        fileGeneration,
+        baselineGeneration: 0,
+      });
+
+      const second = await boot({ fileStorage, legacyStorage });
+
+      expect(second.store.getState().auth.user).toEqual(v4User);
+      expect(second.store.getState().auth.loggedOut).toBe(false);
+      expect(legacyStorage.map.has('persist:root')).toBe(true);
+    },
+  );
+
+  test('PX-3396: one-sided missing generation keeps the current relogin', async () => {
+    const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+      user: null,
+      loaded: true,
+    });
+    rewriteAuthGeneration(fileStorage, {
+      fileGeneration: undefined,
+      baselineGeneration: 0,
+    });
+
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
   test('a delayed v5 logout replaces the untouched v4 login', async () => {
     const fileStorage = createInMemoryKv();
     const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });

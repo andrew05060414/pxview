@@ -365,8 +365,16 @@ function normalizeLegacyAuth(authSlice) {
 }
 
 const getSessionGeneration = (authSlice) => {
-  const generation = Number(authSlice?.sessionGeneration);
-  return Number.isFinite(generation) && generation >= 0 ? generation : 0;
+  if (
+    !authSlice ||
+    !Object.prototype.hasOwnProperty.call(authSlice, 'sessionGeneration') ||
+    typeof authSlice.sessionGeneration !== 'number' ||
+    !Number.isInteger(authSlice.sessionGeneration) ||
+    authSlice.sessionGeneration < 0
+  ) {
+    return null;
+  }
+  return authSlice.sessionGeneration;
 };
 
 // Baseline field listing the slices already written from v5 (first launch or
@@ -457,18 +465,6 @@ function mergeRetriedSlice(
   }
   const hasBaseline =
     baseline && Object.prototype.hasOwnProperty.call(baseline, key);
-
-  if (key === 'auth' && baseline && baseline.auth) {
-    const baselineGeneration = getSessionGeneration(baseline.auth);
-    const fileGeneration = getSessionGeneration(fileSlice);
-    if (fileGeneration > baselineGeneration) {
-      // A successful login or logout after the first migration is an explicit
-      // user decision. Keep it over a delayed v5 value, even when the account
-      // id is unchanged. The legacy key remains pending for a later cleanup.
-      return { value: fileSlice, written: false, confirmed: false };
-    }
-  }
-
   // Both sides are in persisted form (see `toPersistedForm`), so runtime
   // fields the reducers reset on REHYDRATE never count as a user edit.
   const untouched =
@@ -478,6 +474,22 @@ function mergeRetriedSlice(
       : defaultForm !== undefined && sameValue(fileForm, defaultForm));
   if (untouched) {
     return merge(legacySlice);
+  }
+
+  if (key === 'auth' && baseline && baseline.auth) {
+    const baselineGeneration = getSessionGeneration(baseline.auth);
+    const fileGeneration = getSessionGeneration(fileSlice);
+    if (baselineGeneration === null || fileGeneration === null) {
+      // Old or malformed auth records have no reliable ordering. Preserve the
+      // current file session and keep the legacy key for a future retry.
+      return { value: fileSlice, written: false, confirmed: false };
+    }
+    if (fileGeneration > baselineGeneration) {
+      // A successful login or logout after the first migration is an explicit
+      // user decision. Keep it over a delayed v5 value, even when the account
+      // id is unchanged. The legacy key remains pending for a later cleanup.
+      return { value: fileSlice, written: false, confirmed: false };
+    }
   }
 
   if (key === 'auth' && baseline && baseline.auth) {
