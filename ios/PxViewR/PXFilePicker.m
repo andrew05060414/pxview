@@ -87,7 +87,7 @@ RCT_EXPORT_METHOD(saveTextFile:(NSString *)fileName
     NSString *trimmedName = [fileName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *safeFileName = (trimmedName.length > 0) ? [trimmedName lastPathComponent] : @"export.txt";
     if ([safeFileName caseInsensitiveCompare:PXBackupFileName] == NSOrderedSame
-        && [[content dataUsingEncoding:NSUTF8StringEncoding] length] > PXMaxBackupBytes) {
+        && [content lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > PXMaxBackupBytes) {
       reject(@"E_FILE_TOO_LARGE", @"Backup file exceeds size limit", nil);
       return;
     }
