@@ -2,6 +2,7 @@ import React from 'react';
 import {
   View,
   DeviceEventEmitter,
+  Platform,
   NativeModules,
 } from 'react-native';
 import { useSelector } from 'react-redux';
@@ -53,10 +54,12 @@ const CollectionExportSection = ({ i18n }) => {
     } catch (_shareErr) {
       // user dismissed the share sheet
     } finally {
-      try {
-        await unlink(sharePath);
-      } catch (_cleanupErr) {
-        // The share copy is best-effort and must not hide a successful export.
+      if (Platform.OS === 'ios') {
+        try {
+          await unlink(sharePath);
+        } catch (_cleanupErr) {
+          // The share copy is best-effort and must not hide a successful export.
+        }
       }
     }
   };
