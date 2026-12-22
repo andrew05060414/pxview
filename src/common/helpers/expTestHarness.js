@@ -1,7 +1,12 @@
 import DeviceInfo from 'react-native-device-info';
 import { SCREENS, SEARCH_TYPES } from '../constants';
 import pixiv from './apiClient';
-import { AUTH_LOGIN, AUTH_REHYDRATE, ILLUST_DETAIL } from '../constants/actionTypes';
+import {
+  AUTH_LOGIN,
+  AUTH_REHYDRATE,
+  BOOKMARK_LIBRARY,
+  ILLUST_DETAIL,
+} from '../constants/actionTypes';
 
 export const isExpBuild = () => {
   try {
@@ -74,6 +79,41 @@ export const mockUser = {
   is_mail_authorized: true,
 };
 
+export const mockBookmarkItems = [
+  {
+    id: '10001',
+    type: 'illust',
+    restrict: 'public',
+    title: 'Exp Test Artwork',
+    tags: ['Original', 'Testing'],
+    userId: '99999',
+    userName: 'Exp Artist',
+    seriesTitle: null,
+    createDate: '2026-09-30T12:00:00+09:00',
+    totalBookmarks: 6789,
+    totalView: 12345,
+    textLength: null,
+    pageCount: 1,
+    xRestrict: 0,
+  },
+  {
+    id: '20001',
+    type: 'novel',
+    restrict: 'private',
+    title: 'Exp Test Novel',
+    tags: ['ExpBuild'],
+    userId: '99999',
+    userName: 'Exp Artist',
+    seriesTitle: 'Exp Series',
+    createDate: '2026-10-01T12:00:00+09:00',
+    totalBookmarks: 120,
+    totalView: 980,
+    textLength: 4200,
+    pageCount: 1,
+    xRestrict: 0,
+  },
+];
+
 let isMockSetup = false;
 
 export const setupExpMockEnvironment = (store, screenTarget) => {
@@ -109,6 +149,11 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
         item: mockIllust,
         timestamp: Date.now(),
       },
+    });
+    store.dispatch({
+      type: BOOKMARK_LIBRARY.SYNC_BATCH,
+      meta: { userId: mockUser.id },
+      payload: { items: mockBookmarkItems },
     });
   }
 
@@ -194,6 +239,13 @@ export const navigateToTestScreen = (navigation, target) => {
         images: [MOCK_PNG],
         viewerIndex: 0,
       });
+      break;
+    case 'backup':
+      navigation.navigate(SCREENS.Backup);
+      break;
+    case 'collection_export':
+    case 'collectionexport':
+      navigation.navigate(SCREENS.CollectionStats);
       break;
     default:
       console.warn('Unknown test screen target:', target);

@@ -1,14 +1,12 @@
 import React from 'react';
 import {
   View,
-  Alert,
   DeviceEventEmitter,
   Platform,
-  PermissionsAndroid,
-  Linking,
+  NativeModules,
 } from 'react-native';
 import { useSelector } from 'react-redux';
-import { Button, useTheme } from 'react-native-paper';
+import { Button } from 'react-native-paper';
 import RNFetchBlob from 'react-native-blob-util';
 import Share from 'react-native-share';
 import { connectLocalization } from './Localization';
@@ -32,45 +30,29 @@ const styles = {
 
 const CollectionExportSection = ({ i18n }) => {
   const items = useSelector((state) => state.bookmarkLibrary.items);
-  const theme = useTheme();
   const isEmpty = !items || !Object.keys(items).length;
 
-  const handleOnPressOpenAppSettings = () => {
-    Linking.openSettings();
-  };
-
-  const needsLegacyStoragePermission = () =>
-    Platform.OS === 'android' && Number(Platform.Version) < 29;
-
-  const checkPermission = async () => {
-    if (!needsLegacyStoragePermission()) {
-      return true;
+  const shareExportedCopy = async (fileName, data, mimeType) => {
+    const cacheBaseDir =
+      Platform.OS === 'android' ? dirs.CacheDir : dirs.DocumentDir;
+    if (!cacheBaseDir) {
+      return;
     }
-    const granted = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-    );
-    if (granted === PermissionsAndroid.RESULTS.DENIED) {
-      return false;
+    const shareDir = `${cacheBaseDir}/pxviewr_export`;
+    if (!(await isDir(shareDir))) {
+      await mkdir(shareDir);
     }
-    if (granted === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
-      Alert.alert(
-        i18n.formatString(
-          i18n.permissionPromptStorageToBackup,
-          i18n.permissionStorage,
-        ),
-        i18n.formatString(i18n.permissionPromptMessage, i18n.permissionStorage),
-        [
-          { text: i18n.permissionPromptLater },
-          {
-            text: i18n.permissionGrantAppSettings,
-            onPress: handleOnPressOpenAppSettings,
-          },
-        ],
-        { cancelable: false },
-      );
-      return false;
-    }
-    return granted === PermissionsAndroid.RESULTS.GRANTED;
+    const sharePath = `${shareDir}/${fileName}`;
+    await writeFile(sharePath, data, 'utf8');
+    // react-native-share's Android FileProvider exposes cache-path cleanly.
+    Share.open({
+      title: 'PXView',
+      url: `file://${sharePath}`,
+      filename: fileName,
+      type: mimeType,
+    }).catch(() => {
+      // user dismissed the share sheet
+    });
   };
 
   const handleOnPressExport = async (format) => {
@@ -78,44 +60,27 @@ const CollectionExportSection = ({ i18n }) => {
       return;
     }
     try {
-      const hasPermission = await checkPermission();
-      if (!hasPermission) {
+      const picker = NativeModules?.PXFilePicker;
+      if (!picker || typeof picker.saveTextFile !== 'function') {
+        DeviceEventEmitter.emit('showToast', i18n.collectionExportError);
         return;
       }
-      const baseDir =
-        Platform.OS === 'android' ? dirs.SDCardDir : dirs.DocumentDir;
-      const exportDir = `${baseDir}/pxviewr/export`;
-      if (!(await isDir(exportDir))) {
-        await mkdir(exportDir);
-      }
       const fileName = buildExportFileName(format);
-      const path = `${exportDir}/${fileName}`;
       const data = format === 'csv' ? toCsv(items) : toJson(items);
-      await writeFile(path, data, 'utf8');
-
-      // react-native-share's Android FileProvider exposes cache-path, not external-files-dir.
-      let sharePath = path;
-      if (Platform.OS === 'android' && dirs.CacheDir) {
-        const shareDir = `${dirs.CacheDir}/pxviewr_export`;
-        if (!(await isDir(shareDir))) {
-          await mkdir(shareDir);
-        }
-        sharePath = `${shareDir}/${fileName}`;
-        await writeFile(sharePath, data, 'utf8');
+      const mimeType = format === 'csv' ? 'text/csv' : 'application/json';
+      const saved = await picker.saveTextFile(fileName, data, mimeType);
+      if (!saved || !saved.uri) {
+        return;
       }
-
       DeviceEventEmitter.emit(
         'showToast',
-        i18n.formatString(i18n.collectionExportSuccess, path),
+        i18n.formatString(i18n.collectionExportSuccess, saved.uri),
       );
-      Share.open({
-        title: 'PXView',
-        url: `file://${sharePath}`,
-        filename: fileName,
-        type: format === 'csv' ? 'text/csv' : 'application/json',
-      }).catch(() => {
-        // user dismissed the share sheet
-      });
+      try {
+        await shareExportedCopy(fileName, data, mimeType);
+      } catch (_shareErr) {
+        // The document was already saved to the user-selected destination.
+      }
     } catch (_err) {
       DeviceEventEmitter.emit('showToast', i18n.collectionExportError);
     }

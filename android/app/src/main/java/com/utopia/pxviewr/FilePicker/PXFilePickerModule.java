@@ -13,15 +13,20 @@ import com.facebook.react.bridge.WritableMap;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 public class PXFilePickerModule extends ReactContextBaseJavaModule implements ActivityEventListener {
 
   public static final String NAME = "PXFilePicker";
   private static final int PICK_JSON_REQUEST_CODE = 51091;
+  private static final int SAVE_TEXT_REQUEST_CODE = 51092;
   private static final int MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 
   private Promise pendingPromise;
+  private int pendingRequestCode = -1;
+  private String pendingWriteContent;
+  private String pendingFileName;
 
   public PXFilePickerModule(ReactApplicationContext reactContext) {
     super(reactContext);
@@ -31,6 +36,13 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
   @Override
   public String getName() {
     return NAME;
+  }
+
+  private void clearPending() {
+    pendingPromise = null;
+    pendingRequestCode = -1;
+    pendingWriteContent = null;
+    pendingFileName = null;
   }
 
   @ReactMethod
@@ -46,6 +58,7 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
     }
 
     pendingPromise = promise;
+    pendingRequestCode = PICK_JSON_REQUEST_CODE;
     try {
       Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
       intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -56,7 +69,50 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
       activity.startActivityForResult(intent, PICK_JSON_REQUEST_CODE);
     } catch (Exception e) {
       Promise toReject = pendingPromise;
-      pendingPromise = null;
+      clearPending();
+      if (toReject != null) {
+        toReject.reject("E_PICKER_LAUNCH_FAILED", e.getMessage(), e);
+      }
+    }
+  }
+
+  @ReactMethod
+  public void saveTextFile(String fileName, String content, String mimeType, Promise promise) {
+    Activity activity = getCurrentActivity();
+    if (activity == null) {
+      promise.reject("E_NO_ACTIVITY", "Current activity is unavailable");
+      return;
+    }
+    if (pendingPromise != null) {
+      promise.reject("E_PICKER_BUSY", "File picker is already open");
+      return;
+    }
+    if (content == null) {
+      promise.reject("E_INVALID_CONTENT", "Content to save is required");
+      return;
+    }
+
+    String safeFileName =
+        (fileName == null || fileName.trim().isEmpty()) ? "export.txt" : fileName.trim();
+    String safeMimeType =
+        (mimeType == null || mimeType.trim().isEmpty())
+            ? "application/octet-stream"
+            : mimeType.trim();
+
+    pendingPromise = promise;
+    pendingRequestCode = SAVE_TEXT_REQUEST_CODE;
+    pendingWriteContent = content;
+    pendingFileName = safeFileName;
+
+    try {
+      Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+      intent.addCategory(Intent.CATEGORY_OPENABLE);
+      intent.setType(safeMimeType);
+      intent.putExtra(Intent.EXTRA_TITLE, safeFileName);
+      activity.startActivityForResult(intent, SAVE_TEXT_REQUEST_CODE);
+    } catch (Exception e) {
+      Promise toReject = pendingPromise;
+      clearPending();
       if (toReject != null) {
         toReject.reject("E_PICKER_LAUNCH_FAILED", e.getMessage(), e);
       }
@@ -65,11 +121,13 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
 
   @Override
   public void onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
-    if (requestCode != PICK_JSON_REQUEST_CODE) {
+    if (requestCode != pendingRequestCode) {
       return;
     }
     Promise promise = pendingPromise;
-    pendingPromise = null;
+    String contentToWrite = pendingWriteContent;
+    String fileName = pendingFileName;
+    clearPending();
     if (promise == null) {
       return;
     }
@@ -80,6 +138,25 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
     }
 
     Uri uri = data.getData();
+    if (requestCode == SAVE_TEXT_REQUEST_CODE) {
+      try (OutputStream out =
+          getReactApplicationContext().getContentResolver().openOutputStream(uri, "wt")) {
+        if (out == null) {
+          promise.reject("E_WRITE_FAILED", "Unable to open destination file");
+          return;
+        }
+        out.write(contentToWrite.getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        WritableMap result = Arguments.createMap();
+        result.putString("uri", uri.toString());
+        result.putString("fileName", fileName);
+        promise.resolve(result);
+      } catch (IOException | SecurityException e) {
+        promise.reject("E_WRITE_FAILED", e.getMessage(), e);
+      }
+      return;
+    }
+
     try (InputStream in = getReactApplicationContext().getContentResolver().openInputStream(uri)) {
       if (in == null) {
         promise.reject("E_READ_FAILED", "Unable to open selected file");
@@ -102,7 +179,7 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
       result.putString("uri", uri.toString());
       result.putString("content", content);
       promise.resolve(result);
-    } catch (IOException e) {
+    } catch (IOException | SecurityException e) {
       promise.reject("E_READ_FAILED", e.getMessage(), e);
     }
   }

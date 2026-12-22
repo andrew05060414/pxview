@@ -2,6 +2,7 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import {
   DeviceEventEmitter,
+  NativeModules,
   PermissionsAndroid,
   Platform,
 } from 'react-native';
@@ -11,7 +12,7 @@ const mockMkdir = jest.fn(() => Promise.resolve());
 const mockWriteFile = jest.fn(() => Promise.resolve());
 const mockShareOpen = jest.fn(() => Promise.resolve({ success: true }));
 
-const mockItems = {
+const defaultMockItems = {
   'illust:101': {
     id: '101',
     type: 'illust',
@@ -30,8 +31,11 @@ const mockItems = {
   },
 };
 
+let mockCurrentItems = defaultMockItems;
+
 jest.mock('react-redux', () => ({
-  useSelector: (selector) => selector({ bookmarkLibrary: { items: mockItems } }),
+  useSelector: (selector) =>
+    selector({ bookmarkLibrary: { items: mockCurrentItems } }),
 }));
 
 jest.mock('react-native-paper', () => {
@@ -47,7 +51,6 @@ jest.mock('react-native-blob-util', () => ({
   default: {
     fs: {
       dirs: {
-        SDCardDir: '/storage/emulated/0/Android/data/com.utopia.pxviewr/files',
         CacheDir: '/data/user/0/com.utopia.pxviewr/cache',
         DocumentDir: '/var/mobile/Documents',
       },
@@ -78,11 +81,6 @@ jest.mock('../../src/components/Localization', () => {
           collectionExportEmpty: 'Empty',
           collectionExportSuccess: 'Exported',
           collectionExportError: 'Export failed',
-          permissionPromptStorageToBackup: 'prompt',
-          permissionPromptMessage: 'msg',
-          permissionStorage: 'storage',
-          permissionPromptLater: 'later',
-          permissionGrantAppSettings: 'settings',
         },
       }),
   };
@@ -91,7 +89,7 @@ jest.mock('../../src/components/Localization', () => {
 const CollectionExportSection = require('../../src/components/CollectionExportSection')
   .default;
 
-describe('CollectionExportSection (Android 10+ permission-free export & share)', () => {
+describe('CollectionExportSection (SAF save picker & share)', () => {
   const originalOS = Platform.OS;
   const originalVersion = Platform.Version;
 
@@ -105,8 +103,10 @@ describe('CollectionExportSection (Android 10+ permission-free export & share)',
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockCurrentItems = defaultMockItems;
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
-    Object.defineProperty(Platform, 'Version', { value: 32, configurable: true });
+    Object.defineProperty(Platform, 'Version', { value: 36, configurable: true });
+    delete NativeModules.PXFilePicker;
   });
 
   afterEach(() => {
@@ -115,9 +115,16 @@ describe('CollectionExportSection (Android 10+ permission-free export & share)',
     jest.restoreAllMocks();
   });
 
-  it('exports CSV and JSON on Android API 32 without requesting WRITE_EXTERNAL_STORAGE and shares from CacheDir', async () => {
+  it('exports CSV and JSON via system save picker without requesting WRITE_EXTERNAL_STORAGE and shares from CacheDir', async () => {
     const permSpy = jest.spyOn(PermissionsAndroid, 'request');
     const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+    const mockSave = jest.fn((fileName) =>
+      Promise.resolve({
+        uri: `content://doc/${fileName}`,
+        fileName,
+      }),
+    );
+    NativeModules.PXFilePicker = { saveTextFile: mockSave };
     const buttons = renderButtons();
 
     await act(async () => {
@@ -128,7 +135,19 @@ describe('CollectionExportSection (Android 10+ permission-free export & share)',
     });
 
     expect(permSpy).not.toHaveBeenCalled();
-    expect(mockWriteFile).toHaveBeenCalledTimes(4);
+    expect(mockSave).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/^pxview-bookmarks-\d{8}-\d{6}\.csv$/),
+      expect.stringContaining('Sunset'),
+      'text/csv',
+    );
+    expect(mockSave).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/^pxview-bookmarks-\d{8}-\d{6}\.json$/),
+      expect.stringContaining('"title": "Sunset"'),
+      'application/json',
+    );
+    expect(mockWriteFile).toHaveBeenCalledTimes(2);
     expect(mockShareOpen).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -145,31 +164,31 @@ describe('CollectionExportSection (Android 10+ permission-free export & share)',
     );
     expect(emitSpy).toHaveBeenCalledWith(
       'showToast',
-      expect.stringMatching(/^Exported:/),
+      expect.stringMatching(/^Exported:content:\/\/doc\/.*\.csv$/),
     );
   });
 
-  it('requests WRITE_EXTERNAL_STORAGE on Android API 28 and aborts if denied', async () => {
-    Object.defineProperty(Platform, 'Version', { value: 28, configurable: true });
-    const permSpy = jest
-      .spyOn(PermissionsAndroid, 'request')
-      .mockResolvedValueOnce(PermissionsAndroid.RESULTS.DENIED);
+  it('returns silently without toast, cache write, or share when user cancels save picker', async () => {
+    const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+    const mockSave = jest.fn(() => Promise.resolve(null));
+    NativeModules.PXFilePicker = { saveTextFile: mockSave };
 
     const buttons = renderButtons();
     await act(async () => {
       await buttons[0].props.onPress();
     });
 
-    expect(permSpy).toHaveBeenCalledWith(
-      PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-    );
+    expect(mockSave).toHaveBeenCalledTimes(1);
     expect(mockWriteFile).not.toHaveBeenCalled();
     expect(mockShareOpen).not.toHaveBeenCalled();
+    expect(emitSpy).not.toHaveBeenCalled();
   });
 
-  it('emits visible error toast when writing export file fails', async () => {
+  it('emits visible error toast when save picker fails', async () => {
     const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
-    mockWriteFile.mockRejectedValueOnce(new Error('disk full'));
+    NativeModules.PXFilePicker = {
+      saveTextFile: jest.fn(() => Promise.reject(new Error('disk full'))),
+    };
 
     const buttons = renderButtons();
     await act(async () => {
@@ -177,6 +196,21 @@ describe('CollectionExportSection (Android 10+ permission-free export & share)',
     });
 
     expect(emitSpy).toHaveBeenCalledWith('showToast', 'Export failed');
+    expect(mockWriteFile).not.toHaveBeenCalled();
     expect(mockShareOpen).not.toHaveBeenCalled();
+  });
+
+  it('keeps export buttons disabled when bookmark library is empty', async () => {
+    mockCurrentItems = {};
+    const mockSave = jest.fn();
+    NativeModules.PXFilePicker = { saveTextFile: mockSave };
+
+    const buttons = renderButtons();
+    expect(buttons[0].props.disabled).toBe(true);
+    expect(buttons[1].props.disabled).toBe(true);
+    await act(async () => {
+      await buttons[0].props.onPress();
+    });
+    expect(mockSave).not.toHaveBeenCalled();
   });
 });

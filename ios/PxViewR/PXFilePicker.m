@@ -7,6 +7,9 @@
 @interface PXFilePicker : NSObject <RCTBridgeModule, UIDocumentPickerDelegate>
 @property (nonatomic, copy) RCTPromiseResolveBlock pendingResolve;
 @property (nonatomic, copy) RCTPromiseRejectBlock pendingReject;
+@property (nonatomic, assign) BOOL isExporting;
+@property (nonatomic, strong) NSURL *pendingTempDir;
+@property (nonatomic, copy) NSString *pendingFileName;
 @end
 
 @implementation PXFilePicker
@@ -16,6 +19,14 @@ RCT_EXPORT_MODULE();
 + (BOOL)requiresMainQueueSetup
 {
   return YES;
+}
+
+- (void)cleanupPendingTempDir
+{
+  if (self.pendingTempDir != nil) {
+    [[NSFileManager defaultManager] removeItemAtURL:self.pendingTempDir error:nil];
+    self.pendingTempDir = nil;
+  }
 }
 
 RCT_EXPORT_METHOD(pickJsonFile:(RCTPromiseResolveBlock)resolve
@@ -35,6 +46,8 @@ RCT_EXPORT_METHOD(pickJsonFile:(RCTPromiseResolveBlock)resolve
 
     self.pendingResolve = resolve;
     self.pendingReject = reject;
+    self.isExporting = NO;
+    self.pendingFileName = nil;
 
     UIDocumentPickerViewController *picker =
       [[UIDocumentPickerViewController alloc]
@@ -46,13 +59,70 @@ RCT_EXPORT_METHOD(pickJsonFile:(RCTPromiseResolveBlock)resolve
   });
 }
 
+RCT_EXPORT_METHOD(saveTextFile:(NSString *)fileName
+                  content:(NSString *)content
+                  mimeType:(NSString *)mimeType
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.pendingResolve != nil) {
+      reject(@"E_PICKER_BUSY", @"File picker is already open", nil);
+      return;
+    }
+    if (content == nil) {
+      reject(@"E_INVALID_CONTENT", @"Content to save is required", nil);
+      return;
+    }
+
+    UIViewController *presenter = RCTPresentedViewController();
+    if (!presenter) {
+      reject(@"E_NO_VIEW_CONTROLLER", @"Unable to find presenter view controller", nil);
+      return;
+    }
+
+    NSString *trimmedName = [fileName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *safeFileName = (trimmedName.length > 0) ? [trimmedName lastPathComponent] : @"export.txt";
+    NSURL *tempDir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]] isDirectory:YES];
+    NSError *dirError = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtURL:tempDir withIntermediateDirectories:YES attributes:nil error:&dirError]) {
+      reject(@"E_WRITE_FAILED", dirError.localizedDescription ?: @"Unable to create temp directory", dirError);
+      return;
+    }
+
+    NSURL *tempFileURL = [tempDir URLByAppendingPathComponent:safeFileName];
+    NSError *writeError = nil;
+    if (![content writeToURL:tempFileURL atomically:YES encoding:NSUTF8StringEncoding error:&writeError]) {
+      [[NSFileManager defaultManager] removeItemAtURL:tempDir error:nil];
+      reject(@"E_WRITE_FAILED", writeError.localizedDescription ?: @"Unable to prepare export file", writeError);
+      return;
+    }
+
+    self.pendingResolve = resolve;
+    self.pendingReject = reject;
+    self.isExporting = YES;
+    self.pendingTempDir = tempDir;
+    self.pendingFileName = safeFileName;
+
+    UIDocumentPickerViewController *picker =
+      [[UIDocumentPickerViewController alloc] initForExportingURLs:@[tempFileURL] asCopy:YES];
+    picker.delegate = self;
+    [presenter presentViewController:picker animated:YES completion:nil];
+  });
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
 didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 {
   RCTPromiseResolveBlock resolve = self.pendingResolve;
   RCTPromiseRejectBlock reject = self.pendingReject;
+  BOOL isExporting = self.isExporting;
+  NSString *fileName = self.pendingFileName;
   self.pendingResolve = nil;
   self.pendingReject = nil;
+  self.isExporting = NO;
+  self.pendingFileName = nil;
+  [self cleanupPendingTempDir];
 
   if (!resolve || urls.count == 0) {
     if (resolve) {
@@ -62,6 +132,14 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
   }
 
   NSURL *url = urls.firstObject;
+  if (isExporting) {
+    resolve(@{
+      @"uri": url.absoluteString ?: @"",
+      @"fileName": fileName ?: @"",
+    });
+    return;
+  }
+
   BOOL didStartAccessing = [url startAccessingSecurityScopedResource];
   NSError *error = nil;
   NSString *content = [NSString stringWithContentsOfURL:url
@@ -89,6 +167,9 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
   RCTPromiseResolveBlock resolve = self.pendingResolve;
   self.pendingResolve = nil;
   self.pendingReject = nil;
+  self.isExporting = NO;
+  self.pendingFileName = nil;
+  [self cleanupPendingTempDir];
   if (resolve) {
     resolve([NSNull null]);
   }
