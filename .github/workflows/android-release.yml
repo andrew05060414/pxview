@@ -12,6 +12,9 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  PUBLIC_DEBUG_CERT_SHA256: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -46,16 +49,59 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
+      - name: Check release signing configuration
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_LINEAGE_BASE64: ${{ secrets.ANDROID_KEYSTORE_LINEAGE_BASE64 }}
+        run: |
+          set -euo pipefail
+          required_vars=(
+            ANDROID_KEYSTORE_BASE64
+            ANDROID_KEYSTORE_PASSWORD
+            ANDROID_KEY_ALIAS
+            ANDROID_KEY_PASSWORD
+            ANDROID_KEYSTORE_LINEAGE_BASE64
+          )
+          missing=()
+          present=0
+          for var in "${required_vars[@]}"; do
+            if [ -n "${!var:-}" ]; then
+              present=$((present + 1))
+            else
+              missing+=("$var")
+            fi
+          done
+
+          if [ "$present" -eq 0 ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets are not configured; running internal build verification only and skipping public GitHub Release APK attachment."
+            {
+              echo "### Android Release Signing"
+              echo ""
+              echo "- Release signing secrets are not configured (\`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\`, \`ANDROID_KEYSTORE_LINEAGE_BASE64\`)."
+              echo "- Running release compilation and ABI checks only; public GitHub Release attachment is skipped."
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$present" -lt "${#required_vars[@]}" ]; then
+            echo "::error::Incomplete release signing secrets configuration. Missing: ${missing[*]}"
+            exit 1
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets detected (values redacted)."
+          fi
+
       - name: Build universal release APK (all 4 ABIs)
         working-directory: android
+        shell: bash
         run: |
+          set -euo pipefail
           chmod +x gradlew
           for attempt in 1 2; do
-            ./gradlew assembleRelease --no-daemon \
-              "-PPXVIEWR_RELEASE_STORE_FILE=$PWD/app/debug.keystore" \
-              "-PPXVIEWR_RELEASE_STORE_PASSWORD=android" \
-              "-PPXVIEWR_RELEASE_KEY_ALIAS=androiddebugkey" \
-              "-PPXVIEWR_RELEASE_KEY_PASSWORD=android" && break
+            ./gradlew assembleRelease --no-daemon && break
             if [ "$attempt" -eq 2 ]; then
               exit 1
             fi
@@ -94,17 +140,155 @@ jobs:
           rm -f "$RELEASE_DIR"/app-*-release.apk
           ls -lh "$RELEASE_DIR"/PxViewR-*.apk
 
+      - name: Decode release keystore and v3 lineage to temporary paths
+        if: steps.signing.outputs.configured == 'true'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_LINEAGE_BASE64: ${{ secrets.ANDROID_KEYSTORE_LINEAGE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/pxviewr-release.keystore"
+          LINEAGE_PATH="$RUNNER_TEMP/pxviewr-rotation.lineage"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          printf '%s' "$ANDROID_KEYSTORE_LINEAGE_BASE64" | tr -d '\r\n ' | base64 --decode > "$LINEAGE_PATH"
+          chmod 600 "$KEYSTORE_PATH" "$LINEAGE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded release keystore is empty."
+            rm -f "$KEYSTORE_PATH" "$LINEAGE_PATH"
+            exit 1
+          fi
+          if [ ! -s "$LINEAGE_PATH" ]; then
+            echo "::error::Decoded v3 rotation lineage is empty."
+            rm -f "$KEYSTORE_PATH" "$LINEAGE_PATH"
+            exit 1
+          fi
+          echo "Decoded release keystore and v3 rotation lineage to temporary runner paths."
+
+      - name: Sign release APKs with v3 key rotation lineage
+        if: steps.signing.outputs.configured == 'true'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          OLD_DEBUG_KEY_PASS: android
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ANDROID_HOME/build-tools; refusing to sign release APKs."
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/pxviewr-release.keystore"
+          LINEAGE_PATH="$RUNNER_TEMP/pxviewr-rotation.lineage"
+          OLD_KEYSTORE="android/app/debug.keystore"
+          for apk in android/app/build/outputs/apk/release/PxViewR-*.apk; do
+            echo "Re-signing $apk with APK Signature Scheme v3 key rotation lineage (rotation-min-sdk-version=28)"
+            signed_apk="${apk}.signed"
+            "$APKSIGNER" sign \
+              --min-sdk-version 24 \
+              --rotation-min-sdk-version 28 \
+              --v4-signing-enabled false \
+              --lineage "$LINEAGE_PATH" \
+              --ks "$OLD_KEYSTORE" \
+              --ks-key-alias androiddebugkey \
+              --ks-pass env:OLD_DEBUG_KEY_PASS \
+              --key-pass env:OLD_DEBUG_KEY_PASS \
+              --next-signer \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$signed_apk" \
+              "$apk"
+            mv "$signed_apk" "$apk"
+          done
+
+      - name: Clean up temporary signing files
+        if: always() && steps.signing.outputs.configured == 'true'
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/pxviewr-release.keystore" "$RUNNER_TEMP/pxviewr-rotation.lineage" \
+            android/app/build/outputs/apk/release/*.signed \
+            android/app/build/outputs/apk/release/*.idsig
+
+      - name: Verify release APKs use valid v3 key rotation lineage
+        id: verify_sig
+        if: steps.signing.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ANDROID_HOME/build-tools; refusing to publish unverified APKs."
+            exit 1
+          fi
+          debug_sha="$(printf '%s' "$PUBLIC_DEBUG_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          for apk in android/app/build/outputs/apk/release/PxViewR-*.apk; do
+            echo "Verifying rotated signature for $apk"
+            verify_output="$("$APKSIGNER" verify --min-sdk-version 24 --verbose --print-certs "$apk")"
+            echo "$verify_output"
+            if ! printf '%s\n' "$verify_output" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"; then
+              echo "::error::$apk is missing APK Signature Scheme v2 required for API 24-27 upgrades."
+              exit 1
+            fi
+            if ! printf '%s\n' "$verify_output" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"; then
+              echo "::error::$apk is missing APK Signature Scheme v3 required for key rotation."
+              exit 1
+            fi
+            v3_sha="$(printf '%s\n' "$verify_output" | awk '/^V3\.0 Signer: certificate SHA-256 digest:/ {print $NF; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ -z "$v3_sha" ] || [ "$v3_sha" = "$debug_sha" ]; then
+              echo "::error::$apk V3.0 signer certificate is missing or matches the public debug keystore; refusing to attach."
+              exit 1
+            fi
+            lineage_output="$("$APKSIGNER" lineage --in "$apk" --print-certs)"
+            echo "$lineage_output"
+            first_sha="$(printf '%s\n' "$lineage_output" | awk '/^Signer #1 in lineage certificate SHA-256 digest:/ {print $NF; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ "$first_sha" != "$debug_sha" ]; then
+              echo "::error::$apk rotation lineage Signer #1 does not match the v6.0.3 debug keystore certificate; existing users could not upgrade in place."
+              exit 1
+            fi
+            first_rollback="$(printf '%s\n' "$lineage_output" | awk '/^Signer #1 in lineage /{in_s1=1; next} /^Signer #2 in lineage /{in_s1=0} in_s1 && /^Has rollback capability/ {print $NF; exit}' | tr '[:upper:]' '[:lower:]')"
+            if [ "$first_rollback" != "false" ]; then
+              echo "::error::$apk rotation lineage must disable rollback capability for Signer #1."
+              exit 1
+            fi
+            last_sha="$(printf '%s\n' "$lineage_output" | awk '/^Signer #[0-9]+ in lineage certificate SHA-256 digest:/ {sha=$NF} END {print sha}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ "$last_sha" != "$v3_sha" ]; then
+              echo "::error::$apk rotation lineage leaf signer does not match V3.0 signer certificate."
+              exit 1
+            fi
+          done
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+
       - name: Attach APK to release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && steps.signing.outputs.configured == 'true' && steps.verify_sig.outputs.verified == 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
             android/app/build/outputs/apk/release/PxViewR-*.apk
 
-      - name: Upload APK artifact
-        if: github.event_name != 'release'
+      - name: Notice skipped public release attachment
+        if: github.event_name == 'release' && steps.signing.outputs.configured != 'true'
+        shell: bash
+        run: |
+          echo "::warning::Skipped attaching APKs to public Release because formal release signing secrets are not configured."
+
+      - name: Upload signed APK artifact
+        if: github.event_name != 'release' && steps.signing.outputs.configured == 'true' && steps.verify_sig.outputs.verified == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: pxviewr-apk
+          path: android/app/build/outputs/apk/release/PxViewR-*.apk
+          if-no-files-found: error
+
+      - name: Upload internal build-check APK artifact
+        if: github.event_name != 'release' && steps.signing.outputs.configured != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pxviewr-apk-internal-check
           path: android/app/build/outputs/apk/release/PxViewR-*.apk
           if-no-files-found: error
