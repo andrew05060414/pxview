@@ -1,7 +1,7 @@
 # Android 正式签名迁移与老用户升级方案（PX-2595）
 
-> 状态：止血 PR 已就绪（待审查合并）；正式 keystore 生成与 GitHub Actions Secrets 配置留给仓库维护者 Andrew 本人执行。  
-> 适用仓库：`andrew05060414/pxview`（公开仓库，`visibility: PUBLIC`）  
+> 状态：止血与 v3 轮换发布门控 PR 已就绪（待审查合并）；正式 keystore 与轮换链生成及 GitHub Actions Secrets 配置留给仓库维护者 Andrew 本人执行。
+> 适用仓库：`andrew05060414/pxview`（公开仓库，`visibility: PUBLIC`）
 > 核实基线：`main` HEAD `6b6cfde`（`versionName "6.0.3"` / `versionCode 603`）
 
 ## 1. 现状核实证据
@@ -15,6 +15,7 @@
 | GitHub Actions Secrets | 当前未配置任何仓库 Secrets | `gh secret list -R andrew05060414/pxview`（空） |
 | 分支保护 / Rulesets | `main` 分支无 branch protection，无 rulesets | `gh api .../branches/main/protection`（404）、`rulesets`（`[]`） |
 | CI 内部构建 | `ci.yml` 的 `android-release` job 不传 `PXVIEWR_RELEASE_*`，依赖 `build.gradle` 回退完成内部编译检查，不向公开 Release 附加 APK | `.github/workflows/ci.yml:108-151` |
+| 本地发布脚本 | `scripts/build-android-release.{sh,ps1}` 未传环境变量时仍默认使用 `android/app/debug.keystore`，仅用于本地调试/内部编译，**严禁将其产物手工上传到公开 GitHub Release** | `scripts/build-android-release.sh`、`scripts/build-android-release.ps1` |
 | 系统 Auto Backup | `android:allowBackup="false"`（已关闭系统云备份） | `android/app/src/main/AndroidManifest.xml:20` |
 | 应用内备份 / 恢复能力 | `Settings -> Backup` 仅备份/恢复 **13** 个切片（阅读、存图、启动页、点赞、热搜、高亮标签、屏蔽设置/标签/用户、小说设置/排行、主题、搜索历史），写入 `<SDCardDir>/pxviewr/backup/backup.json`，支持通过 `PXFilePicker` 选择 JSON 恢复 | `src/screens/MyPage/Backup.js`、`src/common/actions/dataBackup.js` |
 | 未被备份的用户数据 | `configureStore.js` 共持久化 **24** 个切片；以下 **11** 个切片不在 `Backup.js` 中：`auth`、`bookmarkLibrary`、`readingProgress`、`browsingHistoryIllusts`、`browsingHistoryNovels`、`followingInsights`、`aiSettings`、`classifications`、`bookmarkRules`、`entities`、`i18n`。其中 `bookmarkLibrary` 仅有 CSV/JSON 导出（`CollectionExportSection.js`），**无导入恢复能力**；另有 `pxview.events.token` 存于 `react-native-keychain`（系统 Keystore，卸载即丢） | `src/common/store/configureStore.js:560-593`、`src/components/CollectionExportSection.js`、`src/screens/App/Root.js:25-42` |
@@ -103,7 +104,7 @@ apksigner rotate \
 unset OLD_PASS NEW_STORE_PASS NEW_KEY_PASS
 ```
 
-> 说明：本 PR 先完成“无 Secrets 停止附加公开 Release 包 + 预留 4 个正式签名 Secrets 入口 + 发布前拒绝 `debug.keystore` 证书校验”。当 `pxviewr-release.p12` 和 `pxviewr-rotation.lineage` 就绪后，再提交一个小后续 PR，在 `android-release.yml` 中接入 `ANDROID_KEYSTORE_LINEAGE_BASE64` 的 `apksigner sign --rotation-min-sdk-version 28 --lineage ...` 轮换重签步骤并完成真机 `v6.0.3 -> v6.0.4` 覆盖升级实测。
+> 说明：本 PR 已在 `.github/workflows/android-release.yml` 中完整接入 5 个必需 Secrets、`apksigner sign --min-sdk-version 24 --rotation-min-sdk-version 28 --lineage ... --next-signer ...` 轮换重签，以及发布前的 v2 + v3 + lineage 校验门控（校验 Signer #1 锚定 `debug.keystore` 且禁用 rollback、叶节点签名者匹配 V3.0 Signer 且非公开调试证书）。5 个 Secrets 未配齐时不会向公开 Release 附加 APK；只有全部 5 个配齐并通过校验后才会附加。首个正式轮换包生成后仍需完成真机 `v6.0.3 -> 新版` 覆盖升级实测。
 
 ### 4.3 离线备份（至少 2 份独立介质）
 
@@ -128,9 +129,10 @@ unset OLD_PASS NEW_STORE_PASS NEW_KEY_PASS
 | `ANDROID_KEYSTORE_PASSWORD` | 必需（本 PR 已接入） | 正式 keystore 的 Store Password |
 | `ANDROID_KEY_ALIAS` | 必需（本 PR 已接入） | 正式签名别名（上例为 `pxviewr-release`） |
 | `ANDROID_KEY_PASSWORD` | 必需（本 PR 已接入） | 正式签名私钥的 Key Password |
-| `ANDROID_KEYSTORE_LINEAGE_BASE64` | 轮换过渡必需（后续 PR 接入） | `pxviewr-rotation.lineage` 的单行 Base64 字符串 |
+| `ANDROID_KEYSTORE_LINEAGE_BASE64` | 必需（本 PR 已接入） | `pxviewr-rotation.lineage` 的单行 Base64 字符串 |
 
-> 若仅配置了 1–3 个必需 Secret，`android-release.yml` 会主动报错失败（只打印缺失的 Secret 名称），防止误以默认 `debug.keystore` 继续构建发布。
+> **必须一次性配齐全部 5 个 Secret**。若仅配置了 1–4 个 Secret，`android-release.yml` 会主动报错失败（只打印缺失的 Secret 名称），防止误以默认 `debug.keystore` 或缺失 v3 轮换链的方式发布不兼容安装包。
+> 另注意：本地脚本 `scripts/build-android-release.{sh,ps1}` 仍默认回退到 `android/app/debug.keystore`，仅用于本地内部构建与调试，**不得用其产物手工上传公开 Release**。
 
 ## 5. 验证与回滚步骤
 
