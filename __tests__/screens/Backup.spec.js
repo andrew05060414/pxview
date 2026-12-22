@@ -67,7 +67,11 @@ jest.mock('../../src/components/PXListItem', () => {
   return (props) => ReactLib.createElement('PXListItem', props);
 });
 
-const Backup = require('../../src/screens/MyPage/Backup').default;
+const {
+  default: Backup,
+  MAX_BACKUP_BYTES,
+  utf8ByteLength,
+} = require('../../src/screens/MyPage/Backup');
 
 const flushMicrotasks = async () => {
   await Promise.resolve();
@@ -266,6 +270,16 @@ describe('Backup screen (SAF document picker without SDCardDir or legacy storage
       expect(mockDispatch).not.toHaveBeenCalled();
     }
   });
+});
+
+it('checks the 20 MiB UTF-8 boundary with multibyte content', () => {
+  const before = `a`.repeat(MAX_BACKUP_BYTES - 4) + '界';
+  const exact = `a`.repeat(MAX_BACKUP_BYTES - 3) + '界';
+  const over = `a`.repeat(MAX_BACKUP_BYTES - 2) + '界';
+
+  expect(utf8ByteLength(before)).toBe(MAX_BACKUP_BYTES - 1);
+  expect(utf8ByteLength(exact)).toBe(MAX_BACKUP_BYTES);
+  expect(utf8ByteLength(over)).toBe(MAX_BACKUP_BYTES + 1);
 });
 
 it('enables PXRead from Backup and retries a pending event manually', async () => {
