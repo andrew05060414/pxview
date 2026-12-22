@@ -22,6 +22,7 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
   private static final int PICK_JSON_REQUEST_CODE = 51091;
   private static final int SAVE_TEXT_REQUEST_CODE = 51092;
   private static final int MAX_BACKUP_BYTES = 20 * 1024 * 1024;
+  private static final String BACKUP_FILE_NAME = "backup.json";
 
   private Promise pendingPromise;
   private int pendingRequestCode = -1;
@@ -98,6 +99,11 @@ public class PXFilePickerModule extends ReactContextBaseJavaModule implements Ac
         (mimeType == null || mimeType.trim().isEmpty())
             ? "application/octet-stream"
             : mimeType.trim();
+    if (BACKUP_FILE_NAME.equalsIgnoreCase(safeFileName)
+        && content.getBytes(StandardCharsets.UTF_8).length > MAX_BACKUP_BYTES) {
+      promise.reject("E_FILE_TOO_LARGE", "Backup file exceeds size limit");
+      return;
+    }
 
     pendingPromise = promise;
     pendingRequestCode = SAVE_TEXT_REQUEST_CODE;
