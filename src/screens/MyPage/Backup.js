@@ -3,20 +3,17 @@ import {
   ScrollView,
   Alert,
   DeviceEventEmitter,
-  Platform,
-  PermissionsAndroid,
-  Linking,
   NativeModules,
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTheme } from 'react-native-paper';
 import DeviceInfo from 'react-native-device-info';
 import moment from 'moment';
-import RNFetchBlob from 'react-native-blob-util';
 import { useLocalization } from '../../components/Localization';
 import EventSettings from './EventSettings';
 import PXListItem from '../../components/PXListItem';
 import { globalStyles } from '../../styles';
+import { parseAndValidateBackup } from '../../common/helpers/backupParser';
 import {
   restoreReadingSettings,
   restoreSaveImageSettings,
@@ -33,7 +30,21 @@ import {
   restoreTheme,
 } from '../../common/actions/dataBackup';
 
-const { dirs, isDir, mkdir, writeFile, readFile, exists } = RNFetchBlob.fs;
+const RESTORE_ACTION_MAP = {
+  readingSettings: restoreReadingSettings,
+  saveImageSettings: restoreSaveImageSettings,
+  initialScreenSettings: restoreInitialScreenSettings,
+  likeButtonSettings: restoreLikeButtonSettings,
+  trendingSearchSettings: restoreTrendingSearchSettings,
+  highlightTags: restoreHighlightTags,
+  muteSettings: restoreMuteSettings,
+  muteTags: restoreMuteTags,
+  muteUsers: restoreMuteUsers,
+  novelSettings: restoreNovelSettings,
+  novelRankingSettings: restoreNovelRankingSettings,
+  searchHistory: restoreSearchHistory,
+  theme: restoreTheme,
+};
 
 const Backup = () => {
   const dispatch = useDispatch();
@@ -59,198 +70,23 @@ const Backup = () => {
 
   const theme = useTheme();
   const { i18n } = useLocalization();
-  const baseDir = Platform.OS === 'android' ? dirs.SDCardDir : dirs.DocumentDir;
-  const backupFileDir = `${baseDir}/pxviewr/backup`;
-  const backupFilePath = `${backupFileDir}/backup.json`;
-  const legacyBackupFilePath =
-    Platform.OS === 'android' &&
-    dirs.LegacySDCardDir &&
-    dirs.LegacySDCardDir !== dirs.SDCardDir
-      ? `${dirs.LegacySDCardDir}/pxviewr/backup/backup.json`
-      : null;
 
   const showToast = (message) => {
     DeviceEventEmitter.emit('showToast', message);
   };
 
-  const handleOnPressOpenAppSettings = () => {
-    Linking.openSettings();
-  };
-
-  const needsLegacyStoragePermission = () =>
-    Platform.OS === 'android' && Number(Platform.Version) < 29;
-
-  const requestWriteExternalStoragePermission = async () => {
-    try {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-      );
-      return granted;
-    } catch (err) {
-      return null;
-    }
-  };
-
-  const checkPermission = async () => {
-    if (!needsLegacyStoragePermission()) {
-      return true;
-    }
-    const granted = await requestWriteExternalStoragePermission();
-    if (granted === PermissionsAndroid.RESULTS.GRANTED) {
-      return true;
-    }
-    if (granted === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
-      Alert.alert(
-        i18n.formatString(
-          i18n.permissionPromptStorageToBackup,
-          i18n.permissionStorage,
-        ),
-        i18n.formatString(
-          i18n.permissionPromptMessage,
-          i18n.permissionStorage,
-        ),
-        [
-          { text: i18n.permissionPromptLater },
-          {
-            text: i18n.permissionGrantAppSettings,
-            onPress: handleOnPressOpenAppSettings,
-          },
-        ],
-        { cancelable: false },
-      );
-    }
-    return false;
-  };
-
-  const isPlainObject = (value) =>
-    Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-  const isValidStringItem = (item) => typeof item === 'string';
-
-  const isValidMuteUserItem = (item) =>
-    isPlainObject(item) &&
-    (typeof item.id === 'string' ||
-      (typeof item.id === 'number' && Number.isFinite(item.id))) &&
-    String(item.id).trim().length > 0;
-
-  const normalizeItemsSlice = (value, itemValidator = isValidStringItem) => {
-    if (value === undefined || value === null) {
-      return { valid: true, normalized: null };
-    }
-    const items = Array.isArray(value)
-      ? value
-      : isPlainObject(value) && Array.isArray(value.items)
-        ? value.items
-        : null;
-    if (!items || !items.every((item) => itemValidator(item))) {
-      return { valid: false, normalized: null };
-    }
-    return { valid: true, normalized: { items: [...items] } };
-  };
-
-  const isValidBackupPayloadData = (data) => {
-    if (!isPlainObject(data)) {
-      return false;
-    }
-    const plainObjectSlices = [
-      'readingSettings',
-      'saveImageSettings',
-      'initialScreenSettings',
-      'likeButtonSettings',
-      'trendingSearchSettings',
-      'muteSettings',
-      'novelSettings',
-      'novelRankingSettings',
-      'theme',
-    ];
-    for (let i = 0; i < plainObjectSlices.length; i += 1) {
-      const val = data[plainObjectSlices[i]];
-      if (val !== undefined && val !== null && !isPlainObject(val)) {
-        return false;
-      }
-    }
-    if (
-      data.searchHistory !== undefined &&
-      data.searchHistory !== null &&
-      (!isPlainObject(data.searchHistory) ||
-        !Array.isArray(data.searchHistory.items) ||
-        !data.searchHistory.items.every((item) => isValidStringItem(item)))
-    ) {
-      return false;
-    }
-    if (!normalizeItemsSlice(data.highlightTags, isValidStringItem).valid) {
-      return false;
-    }
-    if (!normalizeItemsSlice(data.muteTags, isValidStringItem).valid) {
-      return false;
-    }
-    if (!normalizeItemsSlice(data.muteUsers, isValidMuteUserItem).valid) {
-      return false;
-    }
-    return true;
-  };
-
   const applyBackupContent = (rawContent) => {
-    let parsedData;
-    try {
-      parsedData = JSON.parse(rawContent);
-    } catch (_err) {
+    const parsed = parseAndValidateBackup(rawContent);
+    if (!parsed.valid) {
       showToast(i18n.backupInvalidFile);
       return false;
     }
-    if (!isValidBackupPayloadData(parsedData?.data)) {
-      showToast(i18n.backupInvalidFile);
-      return false;
-    }
-    const { data } = parsedData;
-    if (data.readingSettings) {
-      dispatch(restoreReadingSettings(data.readingSettings));
-    }
-    if (data.saveImageSettings) {
-      dispatch(restoreSaveImageSettings(data.saveImageSettings));
-    }
-    if (data.initialScreenSettings) {
-      dispatch(restoreInitialScreenSettings(data.initialScreenSettings));
-    }
-    if (data.likeButtonSettings) {
-      dispatch(restoreLikeButtonSettings(data.likeButtonSettings));
-    }
-    if (data.trendingSearchSettings) {
-      dispatch(restoreTrendingSearchSettings(data.trendingSearchSettings));
-    }
-    const highlightTagsNorm = normalizeItemsSlice(
-      data.highlightTags,
-      isValidStringItem,
-    );
-    if (highlightTagsNorm.normalized) {
-      dispatch(restoreHighlightTags(highlightTagsNorm.normalized));
-    }
-    if (data.muteSettings) {
-      dispatch(restoreMuteSettings(data.muteSettings));
-    }
-    const muteTagsNorm = normalizeItemsSlice(data.muteTags, isValidStringItem);
-    if (muteTagsNorm.normalized) {
-      dispatch(restoreMuteTags(muteTagsNorm.normalized));
-    }
-    const muteUsersNorm = normalizeItemsSlice(
-      data.muteUsers,
-      isValidMuteUserItem,
-    );
-    if (muteUsersNorm.normalized) {
-      dispatch(restoreMuteUsers(muteUsersNorm.normalized));
-    }
-    if (data.novelSettings) {
-      dispatch(restoreNovelSettings(data.novelSettings));
-    }
-    if (data.novelRankingSettings) {
-      dispatch(restoreNovelRankingSettings(data.novelRankingSettings));
-    }
-    if (data.searchHistory) {
-      dispatch(restoreSearchHistory({ items: [...data.searchHistory.items] }));
-    }
-    if (data.theme) {
-      dispatch(restoreTheme(data.theme));
-    }
+    const { data } = parsed;
+    Object.keys(RESTORE_ACTION_MAP).forEach((key) => {
+      if (Object.prototype.hasOwnProperty.call(data, key)) {
+        dispatch(RESTORE_ACTION_MAP[key](data[key]));
+      }
+    });
     showToast(i18n.backupRestoreSuccessfully);
     return true;
   };
@@ -263,10 +99,10 @@ const Backup = () => {
         return null;
       }
       const picked = await picker.pickJsonFile();
-      if (!picked || !picked.content) {
+      if (!picked) {
         return null;
       }
-      applyBackupContent(picked.content);
+      applyBackupContent(typeof picked.content === 'string' ? picked.content : '');
       return null;
     } catch (_err) {
       showToast(i18n.backupInvalidFile);
@@ -276,8 +112,9 @@ const Backup = () => {
 
   const handleOnPressConfirmBackup = async () => {
     try {
-      const hasPermission = await checkPermission();
-      if (!hasPermission) {
+      const picker = NativeModules?.PXFilePicker;
+      if (!picker || typeof picker.saveTextFile !== 'function') {
+        showToast(i18n.backupError);
         return null;
       }
       const backupSettings = JSON.stringify({
@@ -299,12 +136,15 @@ const Backup = () => {
           searchHistory,
         },
       });
-      const backupFileDirExists = await isDir(backupFileDir);
-      if (!backupFileDirExists) {
-        await mkdir(backupFileDir);
+      const saved = await picker.saveTextFile(
+        'backup.json',
+        backupSettings,
+        'application/json',
+      );
+      if (!saved || !saved.uri) {
+        return null;
       }
-      await writeFile(backupFilePath, backupSettings, 'utf8');
-      showToast(i18n.formatString(i18n.backupSuccessfully, backupFilePath));
+      showToast(i18n.formatString(i18n.backupSuccessfully, saved.uri));
       return null;
     } catch (_err) {
       showToast(i18n.backupError);
@@ -312,62 +152,8 @@ const Backup = () => {
     }
   };
 
-  const handleOnPressConfirmRestore = async () => {
-    try {
-      const hasPermission = await checkPermission();
-      if (!hasPermission) {
-        return null;
-      }
-      const candidatePaths = [
-        backupFilePath,
-        ...(legacyBackupFilePath ? [legacyBackupFilePath] : []),
-      ];
-      let sawCorruptFile = false;
-      for (let i = 0; i < candidatePaths.length; i += 1) {
-        const candidatePath = candidatePaths[i];
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          const isBackupExists = await exists(candidatePath);
-          if (isBackupExists) {
-            // eslint-disable-next-line no-await-in-loop
-            const response = await readFile(candidatePath, 'utf8');
-            if (response) {
-              const applied = applyBackupContent(response);
-              if (applied) {
-                return null;
-              }
-              sawCorruptFile = true;
-            }
-          }
-        } catch (_err) {
-          // Scoped storage on modern Android can deny direct reads of legacy shared storage.
-        }
-      }
-      if (sawCorruptFile) {
-        return null;
-      }
-      if (typeof NativeModules?.PXFilePicker?.pickJsonFile === 'function') {
-        Alert.alert(
-          i18n.backupFileNotFound,
-          i18n.backupRestoreFromFileDescription,
-          [
-            { text: i18n.cancel, style: 'cancel' },
-            {
-              text: i18n.backupChooseFile,
-              onPress: handleOnPressRestoreFromFile,
-            },
-          ],
-          { cancelable: true },
-        );
-      } else {
-        showToast(i18n.backupFileNotFound);
-      }
-      return null;
-    } catch (_err) {
-      showToast(i18n.backupError);
-      return null;
-    }
-  };
+  const handleOnPressConfirmRestore = async () =>
+    handleOnPressRestoreFromFile();
 
   const handleOnPressBackup = () => {
     Alert.alert(

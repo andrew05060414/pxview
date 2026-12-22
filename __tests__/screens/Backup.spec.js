@@ -9,11 +9,6 @@ import {
 } from 'react-native';
 
 const mockDispatch = jest.fn();
-const mockIsDir = jest.fn(() => Promise.resolve(true));
-const mockMkdir = jest.fn(() => Promise.resolve());
-const mockWriteFile = jest.fn(() => Promise.resolve());
-const mockReadFile = jest.fn();
-const mockExists = jest.fn();
 
 const mockState = {
   readingSettings: { mode: 'scroll' },
@@ -21,10 +16,10 @@ const mockState = {
   initialScreenSettings: { routeName: 'Recommended' },
   likeButtonSettings: { actionType: 'public' },
   trendingSearchSettings: { isShowTrendingSearch: true },
-  highlightTags: [],
-  muteSettings: {},
-  muteTags: [],
-  muteUsers: [],
+  highlightTags: { items: ['miku'] },
+  muteSettings: { isHideMuteOnSearchResult: true },
+  muteTags: { items: ['spam'] },
+  muteUsers: { items: [{ id: '7', name: 'muted' }] },
   novelSettings: { fontSize: 16 },
   novelRankingSettings: { language: 'zh-CN' },
   theme: { name: 'dark' },
@@ -41,25 +36,7 @@ jest.mock('react-native-paper', () => ({
 }));
 
 jest.mock('react-native-device-info', () => ({
-  getVersion: () => '6.0.0',
-}));
-
-jest.mock('react-native-blob-util', () => ({
-  __esModule: true,
-  default: {
-    fs: {
-      dirs: {
-        SDCardDir: '/storage/emulated/0/Android/data/com.utopia.pxviewr/files',
-        LegacySDCardDir: '/storage/emulated/0',
-        DocumentDir: '/var/mobile/Documents',
-      },
-      isDir: (...args) => mockIsDir(...args),
-      mkdir: (...args) => mockMkdir(...args),
-      writeFile: (...args) => mockWriteFile(...args),
-      readFile: (...args) => mockReadFile(...args),
-      exists: (...args) => mockExists(...args),
-    },
-  },
+  getVersion: () => '6.0.3',
 }));
 
 jest.mock('../../src/components/Localization', () => ({
@@ -81,11 +58,6 @@ jest.mock('../../src/components/Localization', () => ({
       backupInvalidFile: 'backupInvalidFile',
       cancel: 'cancel',
       ok: 'ok',
-      permissionPromptStorageToBackup: 'permPrompt',
-      permissionStorage: 'storage',
-      permissionPromptMessage: 'permMsg',
-      permissionPromptLater: 'later',
-      permissionGrantAppSettings: 'settings',
     },
   }),
 }));
@@ -103,7 +75,7 @@ const flushMicrotasks = async () => {
   await Promise.resolve();
 };
 
-describe('Backup screen (legacy migration, SAF file picker & Android 10+ permissions)', () => {
+describe('Backup screen (SAF document picker without SDCardDir or legacy storage permissions)', () => {
   const originalOS = Platform.OS;
   const originalVersion = Platform.Version;
 
@@ -128,17 +100,19 @@ describe('Backup screen (legacy migration, SAF file picker & Android 10+ permiss
     jest.restoreAllMocks();
   });
 
-  it('writes backup and restores on Android API 36 without requesting WRITE_EXTERNAL_STORAGE', async () => {
+  it('saves backup JSON via system save picker without requesting WRITE_EXTERNAL_STORAGE', async () => {
     const permSpy = jest.spyOn(PermissionsAndroid, 'request');
     const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
-    const alertSpy = jest
-      .spyOn(Alert, 'alert')
-      .mockImplementation((_t, _m, buttons) => {
-        const confirmBtn = buttons.find((b) => b.text === 'ok');
-        if (confirmBtn && confirmBtn.onPress) {
-          confirmBtn.onPress();
-        }
-      });
+    const mockSave = jest.fn(() =>
+      Promise.resolve({
+        uri: 'content://com.android.externalstorage.documents/document/backup.json',
+        fileName: 'backup.json',
+      }),
+    );
+    NativeModules.PXFilePicker = { saveTextFile: mockSave };
+    jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+      buttons.find((b) => b.text === 'ok')?.onPress?.();
+    });
 
     const items = renderBackup();
     await act(async () => {
@@ -147,103 +121,119 @@ describe('Backup screen (legacy migration, SAF file picker & Android 10+ permiss
     });
 
     expect(permSpy).not.toHaveBeenCalled();
-    expect(mockWriteFile).toHaveBeenCalledWith(
-      '/storage/emulated/0/Android/data/com.utopia.pxviewr/files/pxviewr/backup/backup.json',
-      expect.stringContaining('"theme":{"name":"dark"}'),
-      'utf8',
+    expect(mockSave).toHaveBeenCalledWith(
+      'backup.json',
+      expect.any(String),
+      'application/json',
+    );
+    const savedPayload = JSON.parse(mockSave.mock.calls[0][1]);
+    expect(savedPayload).toMatchObject({
+      appVersion: '6.0.3',
+      data: mockState,
+    });
+    expect(savedPayload.createdAt).toBeDefined();
+    expect(emitSpy).toHaveBeenCalledWith(
+      'showToast',
+      'backupSuccessfully:content://com.android.externalstorage.documents/document/backup.json',
+    );
+  });
+
+  it('returns silently when user cancels save or restore picker', async () => {
+    const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+    const mockSave = jest.fn(() => Promise.resolve(null));
+    const mockPick = jest.fn(() => Promise.resolve(null));
+    NativeModules.PXFilePicker = {
+      saveTextFile: mockSave,
+      pickJsonFile: mockPick,
+    };
+    jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+      buttons.find((b) => b.text === 'ok')?.onPress?.();
+    });
+
+    const items = renderBackup();
+    await act(async () => {
+      items[0].props.onPress();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      items[1].props.onPress();
+      await flushMicrotasks();
+    });
+
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(mockPick).toHaveBeenCalledTimes(1);
+    expect(emitSpy).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('restores all 13 slices from a legacy backup picked via system picker', async () => {
+    const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+    const legacyBackup = JSON.stringify({
+      appVersion: '5.3.5',
+      createdAt: '2026-09-01T00:00:00.000Z',
+      data: mockState,
+    });
+    NativeModules.PXFilePicker = {
+      pickJsonFile: jest.fn(() =>
+        Promise.resolve({
+          uri: 'content://doc/backup.json',
+          content: legacyBackup,
+        }),
+      ),
+    };
+    jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+      buttons.find((b) => b.text === 'ok')?.onPress?.();
+    });
+
+    const items = renderBackup();
+    await act(async () => {
+      items[1].props.onPress();
+      await flushMicrotasks();
+    });
+
+    expect(mockDispatch).toHaveBeenCalledTimes(13);
+    expect(emitSpy).toHaveBeenCalledWith(
+      'showToast',
+      'backupRestoreSuccessfully',
+    );
+  });
+
+  it('restores only present keys for a partial backup', async () => {
+    const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+    NativeModules.PXFilePicker = {
+      pickJsonFile: jest.fn(() =>
+        Promise.resolve({
+          uri: 'content://doc/partial.json',
+          content: JSON.stringify({
+            appVersion: '5.3.5',
+            data: { theme: { name: 'light' } },
+          }),
+        }),
+      ),
+    };
+
+    const items = renderBackup();
+    await act(async () => {
+      items[2].props.onPress();
+      await flushMicrotasks();
+    });
+
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: { state: { name: 'light' } },
+      }),
     );
     expect(emitSpy).toHaveBeenCalledWith(
       'showToast',
-      'backupSuccessfully:/storage/emulated/0/Android/data/com.utopia.pxviewr/files/pxviewr/backup/backup.json',
+      'backupRestoreSuccessfully',
     );
-
-    const writtenJson = mockWriteFile.mock.calls[0][1];
-    mockExists.mockResolvedValueOnce(true);
-    mockReadFile.mockResolvedValueOnce(writtenJson);
-
-    await act(async () => {
-      items[1].props.onPress();
-      await flushMicrotasks();
-    });
-
-    expect(alertSpy).toHaveBeenCalled();
-    expect(mockDispatch).toHaveBeenCalledWith({
-      type: 'PIXIV/THEME_RESTORE',
-      payload: { state: { name: 'dark' } },
-    });
-    expect(emitSpy).toHaveBeenCalledWith('showToast', 'backupRestoreSuccessfully');
   });
 
-  it('falls back to LegacySDCardDir 5.3.5 backup when app-scoped path is absent', async () => {
-    const legacyBackup = JSON.stringify({
-      appVersion: '5.3.5',
-      data: {
-        theme: { name: 'dark' },
-        novelRankingSettings: { language: 'ja' },
-      },
-    });
-    mockExists.mockImplementation(async (p) => p === '/storage/emulated/0/pxviewr/backup/backup.json');
-    mockReadFile.mockResolvedValueOnce(legacyBackup);
-    jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
-      const okBtn = buttons.find((b) => b.text === 'ok');
-      okBtn?.onPress?.();
-    });
-
-    const items = renderBackup();
-    await act(async () => {
-      items[1].props.onPress();
-      await flushMicrotasks();
-    });
-
-    expect(mockExists).toHaveBeenCalledWith(
-      '/storage/emulated/0/Android/data/com.utopia.pxviewr/files/pxviewr/backup/backup.json',
-    );
-    expect(mockExists).toHaveBeenCalledWith(
-      '/storage/emulated/0/pxviewr/backup/backup.json',
-    );
-    expect(mockDispatch).toHaveBeenCalledWith({
-      type: 'PIXIV/THEME_RESTORE',
-      payload: { state: { name: 'dark' } },
-    });
-  });
-
-  it('offers and invokes system file picker when legacy backup cannot be read directly', async () => {
-    const pickedBackup = JSON.stringify({
-      appVersion: '5.3.5',
-      data: { theme: { name: 'dark' } },
-    });
-    const mockPick = jest.fn(() =>
-      Promise.resolve({ uri: 'content://doc/backup.json', content: pickedBackup }),
-    );
-    NativeModules.PXFilePicker = { pickJsonFile: mockPick };
-
-    mockExists.mockResolvedValue(false);
-    const alertSpy = jest
-      .spyOn(Alert, 'alert')
-      .mockImplementationOnce((_t, _m, buttons) => {
-        buttons.find((b) => b.text === 'ok')?.onPress?.();
-      })
-      .mockImplementationOnce((_t, _m, buttons) => {
-        buttons.find((b) => b.text === 'backupChooseFile')?.onPress?.();
-      });
-
-    const items = renderBackup();
-    await act(async () => {
-      items[1].props.onPress();
-      await flushMicrotasks();
-    });
-
-    expect(alertSpy).toHaveBeenCalledTimes(2);
-    expect(mockPick).toHaveBeenCalledTimes(1);
-    expect(mockDispatch).toHaveBeenCalledWith({
-      type: 'PIXIV/THEME_RESTORE',
-      payload: { state: { name: 'dark' } },
-    });
-  });
-
-  it('shows visible error toast when write fails or picked file is invalid JSON', async () => {
+  it('shows backupError when save fails and backupInvalidFile without dispatching on bad JSON or malformed slices', async () => {
     const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
-    mockWriteFile.mockRejectedValueOnce(new Error('EACCES'));
+    const mockSave = jest.fn(() => Promise.reject(new Error('EIO')));
+    NativeModules.PXFilePicker = { saveTextFile: mockSave };
     jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
       buttons.find((b) => b.text === 'ok')?.onPress?.();
     });
@@ -255,101 +245,26 @@ describe('Backup screen (legacy migration, SAF file picker & Android 10+ permiss
     });
     expect(emitSpy).toHaveBeenCalledWith('showToast', 'backupError');
 
-    NativeModules.PXFilePicker = {
-      pickJsonFile: jest.fn(() => Promise.resolve({ uri: 'content://bad', content: '{not-json' })),
-    };
-    await act(async () => {
-      items[2].props.onPress();
-      await flushMicrotasks();
-    });
-    expect(emitSpy).toHaveBeenCalledWith('showToast', 'backupInvalidFile');
-  });
-
-  it('rejects malformed searchHistory in external backup without dispatching any restore actions', async () => {
-    const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
-    NativeModules.PXFilePicker = {
-      pickJsonFile: jest.fn(() =>
-        Promise.resolve({
-          uri: 'content://malformed',
-          content: JSON.stringify({
-            appVersion: '6.0.0',
-            data: {
-              theme: { name: 'dark' },
-              searchHistory: { items: [{ bad: true }] },
-            },
-          }),
-        }),
-      ),
-    };
-
-    const items = renderBackup();
-    await act(async () => {
-      items[2].props.onPress();
-      await flushMicrotasks();
-    });
-
-    expect(emitSpy).toHaveBeenCalledWith('showToast', 'backupInvalidFile');
-    expect(mockDispatch).not.toHaveBeenCalled();
-  });
-
-  it('rejects muteUsers with null or id-less items without dispatching, while restoring valid muteUsers entries', async () => {
-    const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
-
-    for (const invalidMuteUsers of [
-      [null],
-      { items: [null, {}] },
-      { items: [{ id: '' }] },
+    for (const content of [
+      '{not-json',
+      '',
+      JSON.stringify({ appVersion: '6.0.0', data: { searchHistory: { items: [{ bad: true }] } } }),
+      JSON.stringify({ appVersion: '6.0.0', data: { muteUsers: [null] } }),
     ]) {
       jest.clearAllMocks();
       NativeModules.PXFilePicker = {
         pickJsonFile: jest.fn(() =>
-          Promise.resolve({
-            uri: 'content://bad-mute-users',
-            content: JSON.stringify({
-              appVersion: '6.0.0',
-              data: {
-                theme: { name: 'dark' },
-                muteUsers: invalidMuteUsers,
-              },
-            }),
-          }),
+          Promise.resolve({ uri: 'content://bad', content }),
         ),
       };
-
-      const items = renderBackup();
       // eslint-disable-next-line no-await-in-loop
       await act(async () => {
         items[2].props.onPress();
         await flushMicrotasks();
       });
-
       expect(emitSpy).toHaveBeenCalledWith('showToast', 'backupInvalidFile');
       expect(mockDispatch).not.toHaveBeenCalled();
     }
-
-    jest.clearAllMocks();
-    NativeModules.PXFilePicker = {
-      pickJsonFile: jest.fn(() =>
-        Promise.resolve({
-          uri: 'content://valid-mute-users',
-          content: JSON.stringify({
-            appVersion: '6.0.0',
-            data: {
-              muteUsers: { items: [{ id: 42, name: 'u' }] },
-            },
-          }),
-        }),
-      ),
-    };
-    const items = renderBackup();
-    await act(async () => {
-      items[2].props.onPress();
-      await flushMicrotasks();
-    });
-    expect(mockDispatch).toHaveBeenCalledWith({
-      type: 'PIXIV/MUTE_USERS_RESTORE',
-      payload: { state: { items: [{ id: 42, name: 'u' }] } },
-    });
   });
 });
 
