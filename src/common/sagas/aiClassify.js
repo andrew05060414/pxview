@@ -10,6 +10,7 @@ import {
   sendChatRequest,
   extractJsonContent,
   buildClassificationMessages,
+  DEFAULT_MAX_BATCH,
 } from '../helpers/llmClient';
 import {
   getBookmarkItemKey,
@@ -102,7 +103,11 @@ export function* handleClassifyBookmarks() {
       return;
     }
 
-    const batchSize = Math.max(1, Math.min(aiSettings.maxBatchSize || 40, 50));
+    // One prompt never holds more than DEFAULT_MAX_BATCH items.
+    const batchSize = Math.max(
+      1,
+      Math.min(aiSettings.maxBatchSize || DEFAULT_MAX_BATCH, DEFAULT_MAX_BATCH),
+    );
     const total = unclassified.length;
     let done = 0;
 

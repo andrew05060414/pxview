@@ -1,12 +1,18 @@
+import RNFetchBlob from 'react-native-blob-util';
+import { applyMiddleware, combineReducers, createStore } from 'redux';
+import createSagaMiddleware from 'redux-saga';
 import { call, put, select, delay } from 'redux-saga/effects';
 import {
   handleClassifyBookmarks,
+  watchAiClassify,
   normalizeClassificationResults,
   getAiSettings,
   getBookmarkItems,
   getClassificationsState,
 } from '../../src/common/sagas/aiClassify';
+import classifications from '../../src/common/reducers/classifications';
 import {
+  classifyStart,
   classifyBatch,
   classifyProgress,
   classifyFailure,
@@ -167,5 +173,70 @@ describe('aiClassify saga', () => {
       { id: 'novel:123', category: '恋爱' },
       { id: 'novel:456', category: '日常' },
     ]);
+  });
+});
+
+describe('aiClassify watcher', () => {
+  const bookmarks = (count) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, i) => [
+        `illust:${i + 1}`,
+        { id: String(i + 1), type: 'illust', title: `Work ${i + 1}` },
+      ]),
+    );
+
+  // Answers with a category for every item listed in the prompt.
+  const classifyAll = (_method, _url, _headers, body) => {
+    const [, { content }] = JSON.parse(body).messages;
+    const results = content
+      .split('\n')
+      .map((line) => ({ id: line.split(' | ')[0], category: '其他' }));
+    return Promise.resolve({
+      info: () => ({ status: 200 }),
+      text: () =>
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(results) } }],
+        }),
+    });
+  };
+
+  let task;
+  const setup = ({ count, maxBatchSize }) => {
+    const sagaMiddleware = createSagaMiddleware();
+    const store = createStore(
+      combineReducers({
+        classifications,
+        aiSettings: (state = {}) => state,
+        bookmarkLibrary: (state = {}) => state,
+      }),
+      {
+        aiSettings: { baseUrl: 'https://llm.test', apiKey: 'k', maxBatchSize },
+        bookmarkLibrary: { items: bookmarks(count) },
+      },
+      applyMiddleware(sagaMiddleware),
+    );
+    task = sagaMiddleware.run(watchAiClassify);
+    return store;
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    RNFetchBlob.fetch.mockReset().mockImplementation(classifyAll);
+  });
+
+  afterEach(() => {
+    task.cancel();
+    jest.useRealTimers();
+  });
+
+  test('classifies every item when the batch size exceeds one prompt', async () => {
+    const store = setup({ count: 200, maxBatchSize: 50 });
+    store.dispatch(classifyStart());
+    await jest.advanceTimersByTimeAsync(10000);
+
+    const { items, progress, classifying } = store.getState().classifications;
+    expect(Object.keys(items)).toHaveLength(200);
+    expect(progress).toEqual({ done: 200, total: 200 });
+    expect(classifying).toBe(false);
   });
 });

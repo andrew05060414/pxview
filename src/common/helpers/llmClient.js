@@ -2,7 +2,7 @@ import RNFetchBlob from 'react-native-blob-util';
 import { getBookmarkItemKey } from './bookmarkItemKey';
 
 const DEFAULT_TIMEOUT_MS = 60000;
-const DEFAULT_MAX_BATCH = 40;
+export const DEFAULT_MAX_BATCH = 40;
 
 // RN 0.63 has no streaming fetch; everything is a plain request/response.
 export const buildChatRequest = (config, messages, options = {}) => {
