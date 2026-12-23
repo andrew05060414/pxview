@@ -1,4 +1,5 @@
 import { BOOKMARK_LIBRARY } from '../constants/actionTypes';
+import getErrorText from '../helpers/errorText';
 
 export function syncBookmarkLibraryStart(userId) {
   return {
@@ -54,7 +55,7 @@ export function syncBookmarkLibraryFailure(error, userId) {
   return {
     type: BOOKMARK_LIBRARY.SYNC_FAILURE,
     payload: {
-      error: String(error),
+      error: getErrorText(error),
     },
     ...(userId != null ? { meta: { userId: String(userId) } } : {}),
   };

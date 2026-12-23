@@ -103,6 +103,29 @@ describe('follow button of a user only known from the profile', () => {
     expect(getButton().isFollow).toBe(true);
   });
 
+  test('a second tap waits for the answer to the first one', async () => {
+    setup(false);
+    act(() => getButton().onPress());
+    act(() => getButton().onPress());
+    expect(pixiv.unfollowUser).not.toHaveBeenCalled();
+    await act(async () => answer.resolve({}));
+    expect(getButton().isFollow).toBe(true);
+    act(() => getButton().onPress());
+    expect(pixiv.unfollowUser).toHaveBeenCalledTimes(1);
+  });
+
+  test('a comment of the user does not make them look unfollowed', () => {
+    setup(true);
+    act(() => {
+      store.dispatch({
+        type: 'COMMENTS',
+        payload: { entities: { users: { 7: { id: 7, name: 'Artist' } } } },
+      });
+    });
+    expect(getButton().isFollow).toBe(true);
+    expect(store.getState().entities.users[7]?.is_followed ?? true).toBe(true);
+  });
+
   test('a follow also reaches a user entity loaded meanwhile', async () => {
     setup(false);
     act(() => getButton().onPress());

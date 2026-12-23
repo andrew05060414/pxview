@@ -44,6 +44,36 @@ const setFlag = (state, type, id, value) => {
   };
 };
 
+// Users of comments come without the follow state, and a profile tells it apart
+// from the user.
+const mergeUsers = (state, { users = {}, userProfiles = {} }) => {
+  const merged = { ...state.users };
+  Object.keys({ ...users, ...userProfiles }).forEach((id) => {
+    const user = { ...merged[id], ...users[id] };
+    const isFollowed =
+      userProfiles[id]?.user?.is_followed ??
+      user.is_followed ??
+      state.userProfiles[id]?.user?.is_followed;
+    if (users[id] || merged[id]) {
+      merged[id] =
+        isFollowed === undefined ? user : { ...user, is_followed: isFollowed };
+    }
+  });
+  return merged;
+};
+
+const getPendingKey = (type, id) => `${type}:${id}`;
+
+export const isFlagPending = ({ pendingFlags }, type, id) =>
+  Boolean(pendingFlags?.[getPendingKey(type, id)]);
+
+// The values that Pixiv is known to hold.
+export const withSavedFlags = (state) =>
+  Object.values(state.pendingFlags || {}).reduce(
+    (prev, { type, id, saved }) => setFlag(prev, type, id, saved),
+    { ...state, pendingFlags: {} },
+  );
+
 // Shows the change at once. Until Pixiv answers, pendingFlags keeps the value
 // it is known to hold (saved) and the open requests in the order of the taps.
 const requestFlag = (state, type, id, value, request) => {
@@ -51,7 +81,7 @@ const requestFlag = (state, type, id, value, request) => {
   if (!item) {
     return state;
   }
-  const key = `${type}:${id}`;
+  const key = getPendingKey(type, id);
   const pending = state.pendingFlags[key] || {
     type,
     id,
@@ -71,7 +101,7 @@ const requestFlag = (state, type, id, value, request) => {
 };
 
 const answerFlag = (state, type, id, { meta }, isAccepted) => {
-  const key = `${type}:${id}`;
+  const key = getPendingKey(type, id);
   const { [key]: pending, ...pendingFlags } = state.pendingFlags;
   const index = pending
     ? pending.requests.findIndex(({ request }) => request === meta?.request)
@@ -153,7 +183,7 @@ export default function entities(
     // return merge({}, state, action.payload.entities);
     // https://github.com/reactjs/redux/issues/1262
     // const t0 = performance.now();
-    const newState = { ...state };
+    let newState = { ...state };
     // The login screen loads works without an account, so Pixiv does not tell
     // what the last user, who may log in again, likes and follows.
     const isWithoutAccount = action.type === WALKTHROUGH_ILLUSTS.SUCCESS;
@@ -169,6 +199,9 @@ export default function entities(
         ...(isWithoutAccount && state[type]),
       };
     });
+    if (!isWithoutAccount) {
+      newState.users = mergeUsers(state, action.payload.entities);
+    }
     Object.keys(state.pendingFlags).forEach((key) => {
       const pending = state.pendingFlags[key];
       const { type, id } = pending;
@@ -178,6 +211,9 @@ export default function entities(
           ...newState.pendingFlags,
           [key]: { ...pending, saved },
         };
+        // The answer may not know yet of the last tap.
+        const { value } = pending.requests[pending.requests.length - 1];
+        newState = setFlag(newState, type, id, value);
       }
     });
     // const t1 = performance.now();
@@ -218,10 +254,7 @@ export default function entities(
       return answerFlag(state, 'users', userId, action, false);
     case AUTH_LOGOUT.SUCCESS:
       // The open requests are cut off, so their answers never arrive.
-      return Object.values(state.pendingFlags).reduce(
-        (prev, { type, id, saved }) => setFlag(prev, type, id, saved),
-        { ...state, pendingFlags: {} },
-      );
+      return withSavedFlags(state);
     default:
       return state;
   }

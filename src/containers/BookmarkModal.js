@@ -218,30 +218,30 @@ class BookmarkModal extends Component {
     if (!newTag) {
       return;
     }
-    const isExistingTag = tags.some((tag) => tag.name === newTag);
     const newTagEntry = {
       name: newTag,
       is_registered: true,
       editable: true,
     };
-    let updatedTags;
-    if (isExistingTag) {
-      const excludeExistingTagTags = tags.filter((tag) => tag.name !== newTag);
-      updatedTags = [newTagEntry, ...excludeExistingTagTags];
-    } else {
-      updatedTags = [newTagEntry, ...tags];
-      if (this.countSelectedTags(updatedTags) > MAX_TAGS_COUNT) {
-        this.showToast(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
-        this.setState({
-          newTag: null,
-        });
-        return;
-      }
+    const updatedTags = [
+      newTagEntry,
+      ...tags.filter((tag) => tag.name !== newTag),
+    ];
+    const selectedTagsCount = this.countSelectedTags(updatedTags);
+    if (selectedTagsCount > MAX_TAGS_COUNT) {
+      this.showToast(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
+      this.setState({
+        newTag: null,
+      });
+      return;
     }
 
     this.setState({
-      tags: updatedTags,
-      selectedTagsCount: this.countSelectedTags(updatedTags),
+      tags: updatedTags.map((tag) => ({
+        ...tag,
+        editable: selectedTagsCount < MAX_TAGS_COUNT || tag.is_registered,
+      })),
+      selectedTagsCount,
       newTag: null,
     });
   };

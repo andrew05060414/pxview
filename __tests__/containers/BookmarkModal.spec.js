@@ -73,6 +73,15 @@ describe('BookmarkModal', () => {
     ]);
   });
 
+  test('an unselected tag cannot be added as the 11th either', () => {
+    render([...createTags(10), { name: 'cat', is_registered: false }]);
+    addTag('cat');
+    const save = tree.root.findAllByType(PXTouchable).pop();
+    act(() => save.props.onPress());
+    expect(onPressBookmark.mock.calls[0][2]).toHaveLength(10);
+    expect(onPressBookmark.mock.calls[0][2]).not.toContain('cat');
+  });
+
   test('empties the tag field when no more tags are allowed', () => {
     render(createTags(10));
     addTag('cat');

@@ -128,6 +128,8 @@ class Settings extends Component {
       case 'zh':
         return '中文(简体)';
       case 'zh-TW':
+      case 'zh-HK':
+      case 'zh-MO':
         return '中文(繁體)';
       default:
         return 'English';

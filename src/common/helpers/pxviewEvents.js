@@ -39,7 +39,7 @@ export const eventMiddleware =
         const author = follow ? id : item?.user?.id ?? item?.user;
         if (author && !(follow ? item?.is_followed : item?.is_bookmarked)) {
           const tags = payload.tags?.length ? payload.tags : item?.tags;
-          pending.set(key, {
+          const event = {
             type,
             item_id: id,
             author_id: author,
@@ -57,14 +57,18 @@ export const eventMiddleware =
                   ? 'private'
                   : 'public',
             }),
-          });
+          };
+          pending.set(key, { event, request: action });
         }
       } else {
-        const event = pending.get(key);
+        const held = pending.get(key);
+        const request = action.meta?.request;
+        // After quick taps, a late answer to an earlier one changes nothing.
+        if (!held || (request && request !== held.request)) return next(action);
         pending.delete(key);
-        if (event && action.type === types.SUCCESS)
+        if (action.type === types.SUCCESS)
           reporter.enqueue({
-            ...event,
+            ...held.event,
             ts: new Date(payload.timestamp).toISOString(),
           });
       }
