@@ -156,6 +156,13 @@ describe('UgoiraViewTouchable', () => {
   });
 
   test('deletes the oldest frames beyond the limit, never its own', async () => {
+    // A second screen briefly opens the same item. Closing it must not
+    // release the cache directory that the first screen still uses.
+    let duplicate;
+    await settle(() => {
+      duplicate = renderer.create(element());
+    });
+    await settle(() => duplicate.unmount());
     const path = (id) => `/cache/ugoira/${id}`;
     // oldest first; Android reports the time as a string
     const ids = [item.id, ...Array.from({ length: 32 }, (_, i) => 100 + i)];

@@ -815,6 +815,7 @@ class NovelPage extends PureComponent {
     if (openPosition && openPosition !== prevProps.openPosition) {
       this.anchor = limitPosition(openPosition, this.getBlockCount());
       this.reportedPosition = this.anchor;
+      this.beginRestore();
       this.queueAnchorUpdate();
     }
   }
@@ -929,7 +930,7 @@ class NovelPage extends PureComponent {
     // while the reader moves the text.
     this.anchor = limitPosition(position, this.getBlockCount());
     this.reportedPosition = this.anchor;
-    this.isAnchorReached = isTopOfPage(this.anchor);
+    this.beginRestore();
     this.isDragging = false;
     this.hasMomentum = false;
     // The offset that the list was told to scroll to, until a scroll event
@@ -937,6 +938,21 @@ class NovelPage extends PureComponent {
     this.requestedScrollY = null;
     // The offset in the last scroll event, which is all that the list knows.
     this.listScrollY = 0;
+  }
+
+  beginRestore() {
+    this.isAnchorReached = isTopOfPage(this.anchor);
+    this.unconfirmedPlace = this.isAnchorReached ? null : this.anchor;
+    this.restoreAttemptsLeft = ANCHOR_MAX_RETRIES;
+    this.restoreTimedOut = false;
+    this.recoveryMotion = {
+      requests: new Set(),
+      takenOver: false,
+      travel: 0,
+      lastY: null,
+      dragY: null,
+      momentumEligible: false,
+    };
   }
 
   getStartState() {
@@ -1086,24 +1102,40 @@ class NovelPage extends PureComponent {
     clearTimeout(this.anchorTimer);
     this.anchorTimer = null;
     const list = this.listRef.current;
-    if (!list || !this.anchor || !this.isAnchorMeasured()) {
-      return;
-    }
+    if (!list || !this.anchor) return;
+    const fullLayout = this.isAnchorMeasured();
+    const useMeasuredTarget =
+      this.restoreTimedOut &&
+      this.anchor === this.unconfirmedPlace &&
+      this.blockLayouts[this.anchor.block]?.height > 0;
+    if (!fullLayout && !useMeasuredTarget) return;
     const scrollY = this.getAnchorScrollY();
     if (scrollY === null) {
       return;
     }
-    if (this.isAtAnchor() || !retries) {
+    if (this.isAtAnchor()) {
       this.scrollY = scrollY;
       this.requestedScrollY = null;
       this.handleAnchorReached();
       return;
+    }
+    const restoring = this.anchor === this.unconfirmedPlace;
+    if (!retries || (restoring && !this.restoreAttemptsLeft)) {
+      // Revealing text is not a native acknowledgement of a saved place.
+      this.showText();
+      return;
+    }
+    if (restoring) {
+      this.restoreAttemptsLeft -= 1;
     }
     // Android can run this before it has the layout that asked for it, and then
     // limits it to the old height of the content. It also leaves out a scroll
     // event that follows another one closely, and there is none for the same
     // offset again, so every other try is a pixel off.
     this.requestedScrollY = retries % 2 ? scrollY : Math.max(0, scrollY - 1);
+    if (restoring) {
+      this.recoveryMotion.requests.add(this.requestedScrollY);
+    }
     list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
     this.anchorTimer = setTimeout(
       this.keepAnchor,
@@ -1113,6 +1145,10 @@ class NovelPage extends PureComponent {
   };
 
   handleAnchorReached() {
+    if (this.anchor === this.unconfirmedPlace) {
+      this.unconfirmedPlace = null;
+      this.recoveryMotion.requests.clear();
+    }
     this.isAnchorReached = true;
     this.showText();
     if (!this.listCheckTimer) {
@@ -1157,11 +1193,12 @@ class NovelPage extends PureComponent {
   };
 
   handleRestoreTimeout = () => {
+    this.restoreTimedOut = true;
     this.showText();
-    // Otherwise it goes on, unless the reader starts to scroll.
-    if (this.blockLayouts[this.anchor.block]?.height > 0) {
-      this.isAnchorReached = true;
-      this.keepAnchor();
+    // A missing downstream layout need not hide a measured, reachable target.
+    // Use the remaining budget, and still wait for a real scroll observation.
+    if (this.unconfirmedPlace && this.anchor === this.unconfirmedPlace) {
+      this.queueAnchorUpdate();
     }
   };
 
@@ -1219,6 +1256,9 @@ class NovelPage extends PureComponent {
   }
 
   reportPosition() {
+    if (this.unconfirmedPlace) {
+      return;
+    }
     const { onPositionChange, sceneIndex } = this.props;
     const position = this.getCurrentPosition();
     if (position && position !== this.reportedPosition) {
@@ -1245,10 +1285,52 @@ class NovelPage extends PureComponent {
 
   handleScrollSettled = () => {
     clearTimeout(this.settleTimer);
+    this.recoveryMotion.momentumEligible = false;
+    this.recoveryMotion.lastY = null;
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
     this.queueAnchorUpdate();
   };
+
+  // Once a gesture takes over, an old native command must not move the
+  // bookmark. A discontinuous jump to an issued restore offset is ambiguous:
+  // reopen at the last trusted place rather than saving that jump as reading.
+  discardRetiredRestore(e) {
+    const motion = this.recoveryMotion;
+    const y = e?.nativeEvent?.contentOffset?.y;
+    if (
+      !motion.takenOver || !Number.isFinite(y) ||
+      this.isModalDragging ||
+      Math.abs(y - this.scrollY) <= ANCHOR_TOLERANCE ||
+      (this.requestedScrollY !== null &&
+        Math.abs(y - this.requestedScrollY) <= ANCHOR_TOLERANCE)
+    ) {
+      return false;
+    }
+    const userMoving = this.isDragging || (this.hasMomentum && motion.momentumEligible);
+    if (userMoving && Math.abs(y - this.scrollY) < this.containerHeight / 2) {
+      return false; // Ordinary reading can cross the old bookmark again.
+    }
+    if (!Array.from(motion.requests).some(
+      (offset) => Math.abs(y - offset) <= ANCHOR_TOLERANCE,
+    )) {
+      return false;
+    }
+    this.restartList();
+    return true;
+  }
+
+  recordRecoveryMotion(e) {
+    const motion = this.recoveryMotion;
+    const y = e?.nativeEvent?.contentOffset?.y;
+    if (!this.unconfirmedPlace || motion.lastY === null ||
+        !Number.isFinite(y) || !(this.containerHeight > 0)) return;
+    motion.travel += y - motion.lastY;
+    motion.lastY = y;
+    if (Math.abs(motion.travel) >= this.containerHeight) {
+      this.unconfirmedPlace = null;
+    }
+  }
 
   readScrollY(e) {
     const { contentOffset } = (e && e.nativeEvent) || {};
@@ -1286,6 +1368,10 @@ class NovelPage extends PureComponent {
   }
 
   handleScroll = (e) => {
+    if (this.discardRetiredRestore(e)) return;
+    if (this.isDragging || (this.hasMomentum && this.recoveryMotion.momentumEligible)) {
+      this.recordRecoveryMotion(e);
+    }
     const prevScrollY = this.scrollY;
     this.readScrollY(e);
     this.listScrollY = this.scrollY;
@@ -1308,7 +1394,13 @@ class NovelPage extends PureComponent {
     }
   }
 
-  handleScrollBeginDrag = () => {
+  handleScrollBeginDrag = (e) => {
+    if (this.discardRetiredRestore(e)) return;
+    const motion = this.recoveryMotion;
+    if (this.unconfirmedPlace) motion.takenOver = true;
+    motion.dragY = e?.nativeEvent?.contentOffset?.y ?? this.scrollY;
+    motion.lastY = motion.dragY;
+    motion.momentumEligible = false;
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;
     this.hasMomentum = false;
@@ -1318,6 +1410,13 @@ class NovelPage extends PureComponent {
 
   handleScrollEndDrag = (e) => {
     this.setScrollIndicatorDragging(false);
+    if (this.discardRetiredRestore(e)) return;
+    if (this.isDragging) this.recordRecoveryMotion(e);
+    const motion = this.recoveryMotion;
+    const y = e?.nativeEvent?.contentOffset?.y;
+    motion.momentumEligible = this.isDragging && Number.isFinite(y) &&
+      motion.dragY !== null && Math.abs(y - motion.dragY) > ANCHOR_TOLERANCE;
+    motion.dragY = null;
     this.isDragging = false;
     this.readScrollY(e);
     this.scheduleScrollSettled();
@@ -1330,6 +1429,12 @@ class NovelPage extends PureComponent {
 
   // iOS also sends this after a scroll without a finger.
   handleMomentumScrollEnd = (e) => {
+    if (this.discardRetiredRestore(e)) return;
+    if (this.hasMomentum && this.recoveryMotion.momentumEligible) {
+      this.recordRecoveryMotion(e);
+    }
+    this.recoveryMotion.momentumEligible = false;
+    this.recoveryMotion.lastY = null;
     this.setScrollIndicatorDragging(false);
     this.isDragging = false;
     this.hasMomentum = false;
@@ -1441,6 +1546,7 @@ class NovelPage extends PureComponent {
 
   handleModalGrant = (e) => {
     this.isModalDragging = true;
+    if (this.unconfirmedPlace) this.recoveryMotion.takenOver = true;
     this.hasMomentum = false;
     this.modalTarget = null;
     this.releaseAnchor();
@@ -1478,6 +1584,12 @@ class NovelPage extends PureComponent {
     );
 
     if (this.listRef.current) {
+      if (
+        Math.abs(nextThumbTop - this.modalDragStartThumbTop) > ANCHOR_TOLERANCE
+      ) {
+        // Moving the navigation thumb deliberately selects a replacement place.
+        this.unconfirmedPlace = null;
+      }
       if (
         targetOffset <= materializedScrollable ||
         this.highestRenderedIndex >= this.estimatedHeights.length - 1
