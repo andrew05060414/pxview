@@ -5,6 +5,9 @@ import ProgressBar from 'react-native-progress/Bar';
 import { withTheme } from 'react-native-paper';
 import { globalStyles } from '../styles';
 
+// The web view handles any other scheme itself, without asking this component.
+const ORIGIN_WHITELIST = ['http://*', 'https://*', 'intent:*'];
+
 class PXWebView extends Component {
   constructor(props) {
     super(props);
@@ -52,7 +55,10 @@ class PXWebView extends Component {
       const fallbackUrl = this.getIntentFallbackUrl(url);
       if (fallbackUrl && fallbackUrl !== url) {
         try {
-          await Linking.openURL(fallbackUrl);
+          // the check the web view makes for a direct link to this address
+          if (await Linking.canOpenURL(fallbackUrl)) {
+            await Linking.openURL(fallbackUrl);
+          }
         } catch (fallbackError) {
           // noop: swallow to avoid breaking WebView render cycle
         }
@@ -120,6 +126,7 @@ class PXWebView extends Component {
           onShouldStartLoadWithRequest={
             this.handleOnShouldStartLoadWithRequest
           }
+          originWhitelist={ORIGIN_WHITELIST}
           setSupportMultipleWindows={false}
           startInLoadingState
           {...otherProps}
