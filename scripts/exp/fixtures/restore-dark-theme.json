@@ -1,0 +1,10 @@
+{
+  "appVersion": "6.0.0",
+  "createdAt": "2026-12-23T00:00:00.000Z",
+  "data": {
+    "theme": { "name": "DARK" },
+    "highlightTags": { "items": ["PX1695TAG"] },
+    "muteTags": { "items": ["PX1695MUTE"] },
+    "searchHistory": { "items": ["px1695-query"] }
+  }
+}
