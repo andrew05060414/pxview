@@ -17,7 +17,7 @@ export const isExpBuild = () => {
 };
 
 export const MOCK_PNG =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADICAYAAACtWK6eAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAGeSURBVHhe7cExAQAAAMKg9U9tCy8gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwJcBSvoAAV46WpUAAAAASUVORK5CYII=';
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADIAQMAAACXljzdAAAABlBMVEUhe7LysTQ6xPRhAAAAR0lEQVR42u3WsQ3AMAgEQCQP4JGyukfKAJZs5ZMyG/hoeHH0UJW61lN3ckteRQgh58nbRmY9eX7bhBBynrgLhBDiTySEkB/Zh1+6xIhIhJUAAAAASUVORK5CYII=';
 
 export const mockIllust = {
   id: 10001,
@@ -40,9 +40,9 @@ export const mockIllust = {
     is_followed: false,
   },
   tags: [
-    { name: 'Original', translated_name: 'S�R' },
-    { name: 'Testing', translated_name: 'mK��' },
-    { name: 'ExpBuild', translated_name: '[���g�^�' },
+    { name: 'Original', translated_name: '原创' },
+    { name: 'Testing', translated_name: '测试' },
+    { name: 'ExpBuild', translated_name: '实验构建' },
   ],
   tools: ['Clip Studio Paint'],
   create_date: '2026-09-30T12:00:00+09:00',
@@ -159,7 +159,7 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
 
   if (pixiv) {
     pixiv.illustDetail = async () => ({ illust: mockIllust });
-    pixiv.recommendedIllusts = async () => ({
+    pixiv.illustRecommended = async () => ({
       illusts: [mockIllust, { ...mockIllust, id: 10002, title: 'Exp Artwork 2' }],
       next_url: null,
     });
@@ -170,11 +170,11 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
     pixiv.trendingTagsIllust = async () => ({
       trend_tags: [{ tag: 'ExpTest', illust: mockIllust }],
     });
-    pixiv.rankingIllust = async () => ({
+    pixiv.illustRanking = async () => ({
       illusts: [mockIllust],
       next_url: null,
     });
-    pixiv.userBookmarkIllusts = async () => ({
+    pixiv.userBookmarksIllust = async () => ({
       illusts: [mockIllust],
       next_url: null,
     });
