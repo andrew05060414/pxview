@@ -8,6 +8,13 @@ import {
   Platform,
 } from 'react-native';
 
+jest.mock('moment', () => {
+  const actual = jest.requireActual('moment');
+  const mocked = jest.fn(() => actual('2026-01-01T00:00:00.000Z'));
+  Object.assign(mocked, actual);
+  return mocked;
+});
+
 const mockDispatch = jest.fn();
 
 const mockState = {
@@ -270,26 +277,51 @@ describe('Backup screen (SAF document picker without SDCardDir or legacy storage
       expect(mockDispatch).not.toHaveBeenCalled();
     }
   });
-});
 
-it('blocks an oversized backup through the real save flow', async () => {
+it('enforces backup size on the real save flow with UTF-8 boundaries', async () => {
   const originalSearchHistory = mockState.searchHistory;
   const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
-  mockState.searchHistory = { items: ['界'.repeat(7_000_000)] };
-  const mockSave = jest.fn();
+  const mockSave = jest.fn(() => Promise.resolve({ uri: 'content://backup' }));
   NativeModules.PXFilePicker = { saveTextFile: mockSave };
   jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
     buttons.find((b) => b.text === 'ok')?.onPress?.();
   });
 
   try {
-    const items = renderBackup();
+    const initialItems = renderBackup();
     await act(async () => {
-      items[0].props.onPress();
+      initialItems[0].props.onPress();
       await flushMicrotasks();
     });
+    const basePayload = mockSave.mock.calls[0][1];
+    const token = '"searchHistory":{"items":[""]}';
+    expect(basePayload).toContain(token);
+    const baseBytes = utf8ByteLength(basePayload);
 
-    expect(mockSave).not.toHaveBeenCalled();
+    const runAt = async (targetBytes) => {
+      const delta = targetBytes - baseBytes;
+      const value =
+        '界'.repeat(Math.floor(delta / 3)) + 'a'.repeat(delta % 3);
+      mockState.searchHistory = { items: [value] };
+      mockSave.mockClear();
+      const items = renderBackup();
+      await act(async () => {
+        items[0].props.onPress();
+        await flushMicrotasks();
+      });
+      return { payload: mockSave.mock.calls[0]?.[1], value };
+    };
+
+    const before = await runAt(MAX_BACKUP_BYTES - 1);
+    expect(before.payload).toBeDefined();
+    expect(utf8ByteLength(before.payload)).toBe(MAX_BACKUP_BYTES - 1);
+
+    const exact = await runAt(MAX_BACKUP_BYTES);
+    expect(exact.payload).toBeDefined();
+    expect(utf8ByteLength(exact.payload)).toBe(MAX_BACKUP_BYTES);
+
+    const over = await runAt(MAX_BACKUP_BYTES + 1);
+    expect(over.payload).toBeUndefined();
     expect(emitSpy).toHaveBeenCalledWith(
       'showToast',
       '备份文件超过 20 MiB，无法保存。',
@@ -328,6 +360,7 @@ it('checks the 20 MiB UTF-8 boundary with multibyte content', () => {
   expect(utf8ByteLength(before)).toBe(MAX_BACKUP_BYTES - 1);
   expect(utf8ByteLength(exact)).toBe(MAX_BACKUP_BYTES);
   expect(utf8ByteLength(over)).toBe(MAX_BACKUP_BYTES + 1);
+});
 });
 
 it('enables PXRead from Backup and retries a pending event manually', async () => {
