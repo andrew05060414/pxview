@@ -1,7 +1,8 @@
 /* eslint-disable camelcase */
 
 import React, { Component } from 'react';
-import { StyleSheet, View, SafeAreaView } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { connect } from 'react-redux';
 import qs from 'qs';
 import { withTheme, Button } from 'react-native-paper';
@@ -505,6 +506,7 @@ class SearchFilterModal extends Component {
     } = this.state;
     return (
       <SafeAreaView
+        edges={['left', 'right', 'bottom']}
         style={[
           globalStyles.container,
           { backgroundColor: theme.colors.background },
