@@ -13,6 +13,8 @@ import { fetchFollowingUserNovels } from '../actions/followingUserNovels';
 import { fetchNewIllusts } from '../actions/newIllusts';
 import { fetchNewMangas } from '../actions/newMangas';
 import { fetchNewNovels } from '../actions/newNovels';
+import { fetchTrendingIllustTags } from '../actions/trendingIllustTags';
+import { fetchTrendingNovelTags } from '../actions/trendingNovelTags';
 import { fetchRanking } from '../actions/ranking';
 
 const CONNECTION_CHANGE = '@@network-connectivity/CONNECTION_CHANGE';
@@ -107,6 +109,12 @@ function* handleNetworkRestore() {
   }
   if (state.newNovels && state.newNovels.error) {
     yield put(fetchNewNovels(...getRetryArgs(state.newNovels)));
+  }
+  if (state.trendingIllustTags && state.trendingIllustTags.error) {
+    yield put(fetchTrendingIllustTags(undefined, true));
+  }
+  if (state.trendingNovelTags && state.trendingNovelTags.error) {
+    yield put(fetchTrendingNovelTags(undefined, true));
   }
 
   // ranking is keyed by rankingMode — only refresh modes that have error: true

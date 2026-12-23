@@ -37,6 +37,7 @@ const SimpleTagList = forwardRef(
         searchType,
       });
     };
+    const isInitialLoading = !loaded && loading;
     return (
       <View
         style={[
@@ -44,15 +45,15 @@ const SimpleTagList = forwardRef(
           { backgroundColor: theme.colors.background },
         ]}
       >
-        {(!items || (!loaded && loading)) && <Loader />}
-        {items && items.length ? (
+        {isInitialLoading && <Loader />}
+        {!isInitialLoading ? (
           <ScrollView
             ref={ref}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }
           >
-            {items.map((item, index) => {
+            {(items || []).map((item, index) => {
               return (
                 <Fragment key={item.tag}>
                   <PXTouchable

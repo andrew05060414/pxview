@@ -139,6 +139,7 @@ const TagList = forwardRef(
       );
     };
 
+    const isInitialLoading = !loaded && loading;
     return (
       <View
         style={[
@@ -146,8 +147,8 @@ const TagList = forwardRef(
           { backgroundColor: theme.colors.background },
         ]}
       >
-        {(!items || (!loaded && loading)) && <Loader />}
-        {items && items.length ? (
+        {isInitialLoading && <Loader />}
+        {!isInitialLoading ? (
           <ScrollView
             ref={ref}
             contentContainerStyle={styles.contentContainer}
@@ -155,7 +156,7 @@ const TagList = forwardRef(
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }
           >
-            {items.map(renderItem)}
+            {(items || []).map(renderItem)}
           </ScrollView>
         ) : null}
       </View>
