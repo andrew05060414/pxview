@@ -215,3 +215,96 @@ it('does not report changing a follow known only from the profile', async () => 
   await settle();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  'http://192.168.1.5:18000',
+  'http://nas.local/pxread',
+  'http://[fd00::5]:18000',
+])('sends events to the local address %s', async (address) => {
+  const { reporter, dispatch } = setup();
+  await reporter.configure(true, address, 'fixture');
+  dispatch(followUser(4));
+  dispatch(followUserSuccess(4));
+  await settle();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `${address}/api/events/pxview`,
+  ]);
+});
+
+it.each([
+  'http://pxread.example:18000',
+  'http://192.168.1.5@pxread.example',
+  'http://192.168.1.5.pxread.example',
+  'https://user@pxread.example',
+  'https://pxread.example/?a',
+  '',
+])('does not accept the address %s', async (address) => {
+  const { reporter } = setup();
+  await expect(reporter.configure(true, address)).rejects.toThrow('URL');
+  expect(data).toBeNull();
+});
+
+describe('an http address of a public host saved earlier', () => {
+  const address = 'http://pxread.example:18000';
+  const event = { type: 'follow_author', item_id: 1 };
+  let reporter;
+
+  beforeEach(async () => {
+    data = JSON.stringify({
+      enabled: true,
+      endpoint: address,
+      hasToken: true,
+      queue: [{ event, attempts: 5, due: 0 }],
+    });
+    let dispatch;
+    ({ reporter, dispatch } = setup());
+    dispatch(followUser(4));
+    dispatch(followUserSuccess(4));
+    foreground('active');
+    network({ isConnected: false });
+    network({ isConnected: true });
+    reporter.retry();
+    await jest.advanceTimersByTimeAsync(600000);
+  });
+
+  it('gets nothing, and the events wait', () => {
+    expect(fetch).not.toHaveBeenCalled();
+    expect(JSON.parse(data).queue).toHaveLength(2);
+  });
+
+  it('can be switched off, but not on again', async () => {
+    await reporter.configure(false, address);
+    expect(reporter.snapshot()).toMatchObject({ enabled: false });
+    await expect(reporter.configure(true, address)).rejects.toThrow('URL');
+    expect(reporter.snapshot().queue).toHaveLength(2);
+  });
+
+  it('can be changed to https with the same token and events', async () => {
+    // The first answer is an error, an event must survive that.
+    fetch.mockResolvedValueOnce({ ok: false });
+    await reporter.configure(true, 'https://pxread.example');
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(reporter.snapshot().queue).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    fetch.mock.calls.forEach(([url, { headers }]) => {
+      expect(url).toBe('https://pxread.example/api/events/pxview');
+      expect(headers.Authorization).toBe('Bearer fixture');
+    });
+  });
+
+  it('can be changed to a local host, which needs its own token', async () => {
+    const local = 'http://192.168.1.5:18000';
+    await expect(reporter.configure(true, local)).rejects.toThrow('Token');
+    await expect(reporter.configure(false, '')).rejects.toThrow('queue');
+    expect(reporter.snapshot().endpoint).toBe(address);
+
+    await reporter.configure(true, local, 'other');
+    await settle();
+    expect(reporter.snapshot().queue).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mock.calls.forEach(([url, { headers }]) => {
+      expect(url).toBe(`${local}/api/events/pxview`);
+      expect(headers.Authorization).toBe('Bearer other');
+    });
+  });
+});

@@ -231,6 +231,8 @@
   "sharePixivLink": "Share Pixiv Link",
   "sendToPXRead": "Send to PXRead",
   "eventDeliveryFailed": "Some events could not be delivered and were dropped. Check the address, the token and the connection.",
+  "eventAddressHeld": "The saved address uses http:// outside your local network, so nothing is sent to it. Waiting events are kept. Enter an https:// address or an address in your local network and save.",
+  "eventTokenNeeded": "Enter the token again, or remove it first.",
   "signUp": "Sign Up",
   "signUpNickname": "Nickname",
   "signUpNicknameHelp": "You can change your nickname at any time",

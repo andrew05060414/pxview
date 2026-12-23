@@ -231,6 +231,8 @@
   "sharePixivLink": "分享 Pixiv 連結",
   "sendToPXRead": "發送到 PXRead",
   "eventDeliveryFailed": "部分事件傳送失敗，已被捨棄。請檢查網址、權杖和網絡連線。",
+  "eventAddressHeld": "已儲存的是本地網絡以外的 http:// 網址，所以已暫停傳送，待傳送事件都還在。請改填 https:// 網址或本地網絡中的網址並儲存。",
+  "eventTokenNeeded": "請重新輸入權杖，或先移除權杖。",
   "signUp": "註冊",
   "signUpNickname": "昵稱",
   "signUpNicknameHelp": "昵稱可隨時變更",

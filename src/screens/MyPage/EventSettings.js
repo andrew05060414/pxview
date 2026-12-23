@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { useLocalization } from '../../components/Localization';
+import { isBackendUrlAllowed } from '../../common/helpers/backendUrl';
 import { reporter } from '../../common/helpers/pxviewEvents';
 
 const styles = StyleSheet.create({
@@ -30,6 +31,7 @@ export default function EventSettings() {
   const [secret, setSecret] = useState();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const held = !!saved.endpoint && !isBackendUrlAllowed(saved.endpoint);
   const text = { color: colors.onSurface || colors.text };
   const input = [
     styles.input,
@@ -52,9 +54,11 @@ export default function EventSettings() {
       setMessage('已保存');
     } catch (error) {
       setMessage(
-        error.message === 'queue'
-          ? '请先重试完待发送事件，再更换地址。'
-          : '保存失败，请检查地址和系统凭据设置。',
+        {
+          queue: '请先重试完待发送事件，再更换地址。',
+          URL: i18n.backendUrlNotAllowed,
+          Token: i18n.eventTokenNeeded,
+        }[error.message] || '保存失败，请检查地址和系统凭据设置。',
       );
     } finally {
       setBusy(false);
@@ -73,8 +77,9 @@ export default function EventSettings() {
       </View>
       <Text style={text}>
         只发送新收藏（含私密收藏）和新关注。建议用 HTTPS，HTTP
-        会明文传输事件和令牌。
+        会明文传输事件和令牌，只能用于本地网络中的地址。
       </Text>
+      {held && <Text style={text}>{i18n.eventAddressHeld}</Text>}
       <TextInput
         accessibilityLabel="后端地址"
         style={input}
@@ -123,7 +128,7 @@ export default function EventSettings() {
         <Text style={text}>待重试 · {saved.queue.length}</Text>
         <Button
           title="立即重试"
-          disabled={!saved.enabled || !saved.queue.length}
+          disabled={!saved.enabled || !saved.queue.length || held}
           onPress={reporter.retry}
         />
       </View>
