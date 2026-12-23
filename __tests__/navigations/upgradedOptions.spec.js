@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import PXTabView from '../../src/components/PXTabView';
 
@@ -77,7 +77,18 @@ describe('options of the upgraded navigation libraries', () => {
     const { screenOptions, screens } = renderNavigator(
       require('../../src/navigations/AppNavigator').default,
     );
-    expect(screenOptions.animation).toBe('fade');
+    // On iOS the default one follows the finger of a back swipe.
+    expect(screenOptions.animation).toBe('default');
+    const { OS } = Platform;
+    Platform.OS = 'android';
+    try {
+      expect(
+        renderNavigator(require('../../src/navigations/AppNavigator').default)
+          .screenOptions.animation,
+      ).toBe('fade');
+    } finally {
+      Platform.OS = OS;
+    }
     expect(
       screens
         .filter(({ options }) => options.headerShadowVisible === false)

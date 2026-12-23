@@ -1,4 +1,4 @@
-import React, { Component } from 'react';
+import React, { Component, createRef } from 'react';
 import { View, Linking } from 'react-native';
 import WebView from 'react-native-webview';
 import ProgressBar from 'react-native-progress/Bar';
@@ -17,7 +17,15 @@ class PXWebView extends Component {
     };
   }
 
-  handleOnLoadStart = () => {
+  webViewRef = createRef();
+
+  handleOnLoadStart = ({ nativeEvent }) => {
+    if (/^http:/i.test(nativeEvent.url)) {
+      // Android loads a page without asking when a form posts to it, or when
+      // the answer below takes too long.
+      this.webViewRef.current?.stopLoading();
+      return;
+    }
     this.setState({
       loading: true,
     });
@@ -124,6 +132,7 @@ class PXWebView extends Component {
           />
         )}
         <WebView
+          ref={this.webViewRef}
           source={source}
           onLoadStart={this.handleOnLoadStart}
           onLoadEnd={this.handleOnLoadEnd}

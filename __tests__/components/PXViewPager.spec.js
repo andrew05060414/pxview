@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Platform, View } from 'react-native';
+import { Dimensions, FlatList, Platform, View } from 'react-native';
 import ViewPager from 'react-native-pager-view';
 import renderer, { act } from 'react-test-renderer';
 import Loader from '../../src/components/Loader';
@@ -17,6 +17,45 @@ const Page = ({ id }) => {
 };
 
 const makeItems = (...ids) => ids.map((id) => ({ id }));
+
+describe('PXViewPager on iOS', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test('stays on its page when the iPad is turned', () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const listeners = [];
+    jest
+      .spyOn(Dimensions, 'addEventListener')
+      .mockImplementation((_event, listener) => {
+        listeners.push(listener);
+        return { remove: () => {} };
+      });
+    const scrollToIndex = jest
+      .spyOn(FlatList.prototype, 'scrollToIndex')
+      .mockImplementation(() => {});
+    const pager = () => (
+      <PXViewPager
+        items={makeItems(1, 2, 3)}
+        index={2}
+        keyExtractor={(item) => item.id.toString()}
+        renderContent={() => <View />}
+        onPageSelected={() => {}}
+      />
+    );
+    let tree;
+    act(() => {
+      tree = renderer.create(pager());
+    });
+    expect(scrollToIndex).not.toHaveBeenCalled();
+    act(() =>
+      listeners.forEach((listener) =>
+        listener({ window: { width: 1200, height: 800 } }),
+      ),
+    );
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 2, animated: false });
+    act(() => tree.unmount());
+  });
+});
 
 describe('PXViewPager on Android', () => {
   let tree;

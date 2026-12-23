@@ -71,6 +71,27 @@ describe('space for the status bar on iOS', () => {
     expect(paddingTopOf(tree)).toBe(DYNAMIC_ISLAND);
   });
 
+  test('a tab bar of its own starts below the Dynamic Island too', () => {
+    const tree = render(
+      <PXTabView
+        navigationState={{ index: 0, routes: [{ key: '1', title: 'One' }] }}
+        renderScene={() => null}
+        renderTabBar={() => <Text>tabs</Text>}
+        onIndexChange={() => {}}
+        includeStatusBarPadding
+      />,
+    );
+    const parents = [];
+    for (
+      let node = tree.root.findByProps({ children: 'tabs' });
+      node;
+      node = node.parent
+    ) {
+      parents.push(StyleSheet.flatten(node.props.style)?.paddingTop);
+    }
+    expect(parents).toContain(DYNAMIC_ISLAND);
+  });
+
   test('novel ranking has no gap between its header and its tabs', () => {
     const tree = render(
       <NovelRanking

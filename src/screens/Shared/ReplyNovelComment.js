@@ -18,7 +18,6 @@ const styles = StyleSheet.create({
     padding: 10,
     borderLeftWidth: 8,
     borderLeftColor: globalStyleVariables.PRIMARY_COLOR,
-    backgroundColor: globalStyleVariables.BACKGROUND_COLOR,
     borderRadius: 5,
   },
   nameCommentContainer: {
@@ -126,10 +125,15 @@ class ReplyNovelComment extends Component {
   };
 
   renderReplyToComment = () => {
-    const { i18n, route } = this.props;
+    const { i18n, route, theme } = this.props;
     const { commentItem, authorId } = route.params;
     return (
-      <View style={styles.replyToContainer}>
+      <View
+        style={[
+          styles.replyToContainer,
+          { backgroundColor: theme.colors.modalTitleBackground },
+        ]}
+      >
         <PXThumbnail uri={commentItem.user.profile_image_urls.medium} />
         <View style={styles.nameCommentContainer}>
           <View style={styles.nameContainer}>

@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 // import AppDrawerNavigator from './AppDrawerNavigator';
@@ -110,7 +110,9 @@ const AppNavigator = ({ initialRouteName }) => {
         screenOptions={{
           headerTintColor: globalStyleVariables.HEADER_TINT_COLOR,
           headerBackButtonDisplayMode: 'minimal',
-          animation: 'fade',
+          // On iOS it would end the back swipe at once, instead of letting the
+          // page follow the finger.
+          animation: Platform.OS === 'ios' ? 'default' : 'fade',
         }}
       >
         <Stack.Screen

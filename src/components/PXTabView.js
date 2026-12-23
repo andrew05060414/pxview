@@ -1,5 +1,5 @@
 import React, { useContext } from 'react';
-import { StyleSheet, Platform, useWindowDimensions } from 'react-native';
+import { StyleSheet, Platform, View, useWindowDimensions } from 'react-native';
 import { TabView, TabBar } from 'react-native-tab-view';
 import { useTheme } from 'react-native-paper';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
@@ -35,14 +35,16 @@ const PXTabView = ({
   const { width: windowWidth } = useWindowDimensions();
   const initialLayout = { width: windowWidth };
 
+  const paddingTop = (includeStatusBarPadding && insets?.top) || 0;
+
   const handleRenderTabBar = (props) => {
     if (renderTabBar) {
-      return renderTabBar(props);
+      return <View style={{ paddingTop }}>{renderTabBar(props)}</View>;
     }
     return (
       <TabBar
         style={{
-          paddingTop: (includeStatusBarPadding && insets?.top) || 0,
+          paddingTop,
           backgroundColor: theme.colors.headerBackground,
         }}
         tabStyle={[

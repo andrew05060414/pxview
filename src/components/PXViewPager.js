@@ -1,4 +1,4 @@
-import React, { Component } from 'react';
+import React, { Component, createRef } from 'react';
 import { View, Platform, FlatList } from 'react-native';
 import { withTheme } from 'react-native-paper';
 import ViewPager from 'react-native-pager-view';
@@ -14,6 +14,8 @@ class PXViewPager extends Component {
     items: this.props.items,
     pagerKey: 0,
   };
+
+  listRef = createRef();
 
   static getDerivedStateFromProps({ items, keyExtractor }, state) {
     if (items === state.items) {
@@ -35,6 +37,14 @@ class PXViewPager extends Component {
     this.setState({
       isMounted: true,
     });
+  }
+
+  componentDidUpdate({ windowWidth: prevWindowWidth }) {
+    const { index, windowWidth } = this.props;
+    if (Platform.OS !== 'android' && windowWidth !== prevWindowWidth) {
+      // The pages have another width now, but the list keeps its offset.
+      this.listRef.current?.scrollToIndex({ index, animated: false });
+    }
   }
 
   handleOnIOSViewPagerPageSelected = (e) => {
@@ -85,7 +95,6 @@ class PXViewPager extends Component {
       keyExtractor,
       renderContent,
       onEndReached,
-      viewPagerRef,
       theme,
       windowWidth,
     } = this.props;
@@ -97,7 +106,6 @@ class PXViewPager extends Component {
       }
       return (
         <ViewPager
-          ref={viewPagerRef}
           key={`pxViewPager-${pagerKey}`}
           initialPage={index}
           style={[
@@ -112,7 +120,7 @@ class PXViewPager extends Component {
     }
     return (
       <FlatList
-        ref={viewPagerRef}
+        ref={this.listRef}
         key={`pxViewPager-${pagerKey}`}
         data={items}
         keyExtractor={keyExtractor}

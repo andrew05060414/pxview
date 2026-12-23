@@ -2,6 +2,7 @@ package com.utopia.pxviewr.Fresco
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import com.facebook.imagepipeline.core.ImagePipelineConfig
 import com.facebook.react.BaseReactPackage
 import com.facebook.react.bridge.NativeModule
@@ -44,7 +45,12 @@ class PXFrescoPackage : BaseReactPackage() {
   /** Null stands for the default config. */
   private fun createConfig(context: ReactApplicationContext): ImagePipelineConfig? {
     val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-    if (FrescoModule.hasBeenInitialized() || activityManager.isLowRamDevice) {
+    // Before Android 8 bitmaps count towards the small heap of the app.
+    if (
+      FrescoModule.hasBeenInitialized() ||
+        activityManager.isLowRamDevice ||
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+    ) {
       return null
     }
     return FrescoModule.getDefaultConfigBuilder(context)
