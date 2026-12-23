@@ -181,10 +181,16 @@ function Remove-RunFiles {
 $script:ToastMark = 0
 
 function Get-AllToasts {
-    $dump = Get-UiDump -Device $DeviceId
-    $probe = if ($dump) { $dump.SelectNodes("//node") | Where-Object { $_.'content-desc' -like "PXEXP_TOASTS*" } | Select-Object -First 1 }
-    if (-not $probe) { return $null }
-    return , @($probe.'content-desc' -split "`n" | Select-Object -Skip 1)
+    $maxAttempts = 3
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $dump = Get-UiDump -Device $DeviceId
+        $probe = if ($dump) { $dump.SelectNodes("//node") | Where-Object { $_.'content-desc' -like "PXEXP_TOASTS*" } | Select-Object -First 1 }
+        if ($probe) {
+            return , @($probe.'content-desc' -split "`n" | Select-Object -Skip 1)
+        }
+        if ($attempt -lt $maxAttempts) { Start-Sleep -Milliseconds 250 }
+    }
+    throw "Toast probe not on screen after $maxAttempts attempts (is this an .exp build of this branch?)"
 }
 
 # Remembers how many messages the app has shown so far; Get-Toasts returns only newer ones.
@@ -196,7 +202,10 @@ function Set-ToastMark {
 
 function Get-Toasts {
     $all = Get-AllToasts
-    if ($null -eq $all) { return @() }
+    if ($null -eq $all) { throw "Toast probe returned no history" }
+    if ($all.Count -lt $script:ToastMark) {
+        throw "Toast probe history moved backwards from $script:ToastMark to $($all.Count)"
+    }
     return @($all | Select-Object -Skip $script:ToastMark)
 }
 
