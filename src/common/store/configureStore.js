@@ -14,6 +14,7 @@ import {
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
 import getStoredStateMigrateV4 from 'redux-persist/lib/integration/getStoredStateMigrateV4';
 import applyAppStateListener from './appStateEnhancer';
+import createSafeFileStorage from './safeFileStorage';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
@@ -438,9 +439,12 @@ const filterVerifiedBaselinePatch = (patch, verification) => {
 };
 
 export default function configureStore(options = {}) {
-  const fileStorage = options.fileStorage || FileSystemStorage;
   const legacyStorage = options.legacyStorage || AsyncStorage;
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
+  const fileStorage = createSafeFileStorage(
+    options.fileStorage || FileSystemStorage,
+    fileSystem,
+  );
   const runSagas = options.runSagas !== false;
 
   let enhancer;
