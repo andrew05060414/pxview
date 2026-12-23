@@ -175,6 +175,31 @@ const collectProtectedRegion = (tokens, startIndex) => {
   };
 };
 
+// Every chunk is rendered as its own row, so a cut always shows as a line break.
+// Text is therefore cut on a newline, which the row edge then replaces.
+const findLineBreak = (text, maxLength) => {
+  // A newline that ends the text is a blank line of its own, not a cut.
+  let index = text.lastIndexOf('\n', Math.min(maxLength, text.length - 2));
+  while (index > 0 && text[index - 1] === '\n') {
+    index -= 1;
+  }
+  return index;
+};
+
+// For text whose first line does not fit in maxLength: finish that line if it
+// ends within hardMaxLength, otherwise cut inside it.
+const findLongLineEnd = (text, maxLength, hardMaxLength) => {
+  const index = text.indexOf('\n', maxLength);
+  if (index !== -1 && index <= hardMaxLength && index < text.length - 1) {
+    return index;
+  }
+  if (text.length <= hardMaxLength) {
+    return text.length;
+  }
+  const splitsSurrogatePair = text.codePointAt(hardMaxLength - 1) > 0xffff;
+  return splitsSurrogatePair ? hardMaxLength - 1 : hardMaxLength;
+};
+
 const normalizeProtectedRegions = (html, maxLength) => {
   const tokens = tokenizeHtml(html);
   let output = '';
@@ -197,9 +222,11 @@ const normalizeProtectedRegions = (html, maxLength) => {
         const wrapperLength = region.openTag.length + region.closeTag.length;
         const innerMaxLength = maxLength - wrapperLength;
 
-        if (innerMaxLength > 0) {
+        // 2 is the least that can hold a surrogate pair.
+        if (innerMaxLength >= 2) {
           const innerChunks = chunkHtmlPreservingTags(
             region.innerHtml,
+            innerMaxLength,
             innerMaxLength,
           );
           output += innerChunks
@@ -225,12 +252,13 @@ const normalizeProtectedRegions = (html, maxLength) => {
 export const chunkHtmlPreservingTags = (
   html,
   maxLength = MAX_HTML_CHUNK_LENGTH,
+  hardMaxLength = Math.max(maxLength, MAX_HTML_CHUNK_LENGTH),
 ) => {
   if (!html) {
     return [];
   }
 
-  const normalizedHtml = normalizeProtectedRegions(html, maxLength);
+  const normalizedHtml = normalizeProtectedRegions(html, hardMaxLength);
   const tokens = tokenizeHtml(normalizedHtml);
   const chunks = [];
   let current = '';
@@ -284,20 +312,18 @@ export const chunkHtmlPreservingTags = (
     }
 
     let remaining = token;
-    while (remaining.length) {
-      if (current.length === maxLength) {
-        flushCurrent();
+    while (current.length + remaining.length > maxLength) {
+      let cut = findLineBreak(remaining, maxLength - current.length);
+      if (cut <= 0 && !current) {
+        cut = findLongLineEnd(remaining, maxLength, hardMaxLength);
       }
-
-      const spaceLeft = maxLength - current.length;
-      const nextLength = Math.min(spaceLeft, remaining.length);
-      current += remaining.slice(0, nextLength);
-      remaining = remaining.slice(nextLength);
-
-      if (current.length === maxLength) {
-        flushCurrent();
+      if (cut > 0) {
+        current += remaining.slice(0, cut);
+        remaining = remaining.slice(remaining[cut] === '\n' ? cut + 1 : cut);
       }
+      flushCurrent();
     }
+    current += remaining;
   });
 
   flushCurrent();
@@ -1027,6 +1053,7 @@ class NovelPage extends PureComponent {
   };
 
   renderModalNav() {
+    const { i18n } = this.props;
     const { modalOpen, modalDragging, modalThumbTop } = this.state;
     if (!modalOpen) return null;
     const trackH = this.getModalTrackHeight();
@@ -1090,7 +1117,7 @@ class NovelPage extends PureComponent {
         }}
       >
         <Text style={{ color: 'rgba(255,255,255,0.5)', fontSize: 14 }}>
-          点击退出导航
+          {i18n.novelExitNavigation}
         </Text>
       </TouchableOpacity>
     );
@@ -1444,6 +1471,7 @@ class NovelViewer extends Component {
         embeddedImages={embeddedImages}
         maxWidth={maxWidth}
         windowHeight={this.props.windowHeight}
+        i18n={this.props.i18n}
         renderNode={this.handleRenderNode}
         textComponentProps={textComponentProps}
         TextComponent={this.renderHtmlViewTextComponent}
