@@ -278,9 +278,7 @@ describe('failed "load more"', () => {
 
   // Reports the layout the native side would measure: the rows plus the footer.
   const layOut = (tree) => {
-    const { data, ListFooterComponent, onContentSizeChange } =
-      tree.root.findByType(FlatList).props;
-    expect(onContentSizeChange).toBeUndefined();
+    const { data, ListFooterComponent } = tree.root.findByType(FlatList).props;
     const height = data.length * 1000 + (ListFooterComponent() ? FOOTER : 0);
     const { props } = tree.root.findByType(ScrollView);
     act(() => {

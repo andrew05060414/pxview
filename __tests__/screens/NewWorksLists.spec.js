@@ -119,7 +119,10 @@ describe('failed requests on New works', () => {
     expect(list.props.data.map(({ id }) => id)).toEqual([1, 2, 3]);
 
     pixiv.requestUrl.mockResolvedValueOnce(page([4], null));
-    await act(async () => list.props.onEndReached());
+    await act(async () => {
+      list.props.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
+      list.props.onEndReached();
+    });
     await flush();
 
     expect(pixiv.requestUrl.mock.calls).toEqual([['page-2'], ['page-2']]);
