@@ -120,7 +120,7 @@ export class IllustList extends Component {
 
   renderEmpty = () => {
     const {
-      data: { loading, error },
+      data: { nextUrl, loading, error },
       renderEmpty,
       onRefresh,
     } = this.props;
@@ -147,7 +147,8 @@ export class IllustList extends Component {
     if (error && onRefresh) {
       return <LoadFailedView onRetry={onRefresh} />;
     }
-    return renderEmpty ? renderEmpty() : null;
+    // Later pages may have items that no filter hides.
+    return renderEmpty && !nextUrl ? renderEmpty() : null;
   };
 
   render() {

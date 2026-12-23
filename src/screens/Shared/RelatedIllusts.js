@@ -148,9 +148,11 @@ class RelatedIllusts extends Component {
     return (
       <View style={globalStyles.container}>
         {this.renderList()}
-        {relatedIllusts?.loaded && !items?.length && (
-          <NoResult text={i18n.noRelatedWorks} />
-        )}
+        {relatedIllusts?.loaded &&
+          !items?.length &&
+          (isFeatureInDetailPage || !relatedIllusts.nextUrl) && (
+            <NoResult text={i18n.noRelatedWorks} />
+          )}
         {isFeatureInDetailPage &&
         isDetailPageReady &&
         relatedIllusts?.loaded &&

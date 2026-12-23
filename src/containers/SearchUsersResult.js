@@ -72,9 +72,12 @@ class SearchUsersResult extends Component {
           loadMoreItems={this.loadMoreItems}
           onRefresh={this.handleOnRefresh}
         />
-        {searchUsers && searchUsers.loaded && (!items || !items.length) && (
-          <NoResult text={i18n.noSearchResult} style={styles.nullResult} />
-        )}
+        {searchUsers &&
+          searchUsers.loaded &&
+          !searchUsers.nextUrl &&
+          (!items || !items.length) && (
+            <NoResult text={i18n.noSearchResult} style={styles.nullResult} />
+          )}
       </View>
     );
   }
