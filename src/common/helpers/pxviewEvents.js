@@ -111,6 +111,12 @@ export function createReporter() {
     onCommit?.();
     notify();
   }
+  // Without storage the state counts until the app is closed.
+  const persistOrKeep = (updated) =>
+    persist(updated).catch(() => {
+      state = updated;
+      notify();
+    });
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled || !state.queue.length) return;
@@ -166,7 +172,7 @@ export function createReporter() {
               due: Date.now() + 5000 * 2 ** current.attempts,
             });
           }
-          await persist({
+          await persistOrKeep({
             ...state,
             queue,
             // given up, the settings page tells the user
@@ -180,12 +186,6 @@ export function createReporter() {
       .then(() => {
         active = null;
         retry();
-      })
-      .catch(() => {
-        // The result could not be saved, so the event is still there.
-        active = null;
-        clearTimeout(timer);
-        timer = setTimeout(() => retry(), 60000);
       });
   }
   return {
@@ -320,17 +320,12 @@ export function createReporter() {
           )
         )
           return;
-        const updated = {
+        await persistOrKeep({
           ...state,
           queue: [
             ...state.queue,
             { event, attempts: 0, rejections: 0, due: 0 },
           ],
-        };
-        await persist(updated).catch(() => {
-          // It is lost only if the app is closed before it could be sent.
-          state = updated;
-          notify();
         });
         retry();
       }).catch(silent);

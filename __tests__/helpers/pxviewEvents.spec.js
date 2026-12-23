@@ -26,13 +26,13 @@ const settle = async () => {
 };
 function setup() {
   const reporter = createReporter();
-  let isWriteFailing = false;
+  let failingWrites = 0;
   reporter.start(
     {
       getItem: async () => data,
       setItem: async (_, value) => {
-        if (isWriteFailing) {
-          isWriteFailing = false;
+        if (failingWrites > 0) {
+          failingWrites -= 1;
           throw new Error('disk full');
         }
         data = value;
@@ -73,8 +73,8 @@ function setup() {
   const dispatch = eventMiddleware(reporter)({
     getState: () => ({ entities }),
   })((action) => action);
-  const failNextWrite = () => {
-    isWriteFailing = true;
+  const failNextWrite = (count = 1) => {
+    failingWrites = count;
   };
   return { reporter, dispatch, failNextWrite };
 }
@@ -517,11 +517,30 @@ describe('transport safety', () => {
     const { reporter, failNextWrite } = setup();
     failNextWrite();
     await settle();
-    expect(post).toHaveBeenCalledTimes(1);
-    expect(ids(reporter)).toEqual([1, 2]);
-    await jest.advanceTimersByTimeAsync(60000);
+    expect(post).toHaveBeenCalledTimes(2);
     expect(ids(reporter)).toEqual([]);
+    expect(JSON.parse(data).queue).toEqual([]);
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('sends each event once while nothing can be saved', async () => {
+    saved(endpoint);
+    const { reporter, failNextWrite } = setup();
+    failNextWrite(Infinity);
+    await jest.advanceTimersByTimeAsync(3600000);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(ids(reporter)).toEqual([]);
+  });
+
+  it('gives up a refused event while nothing can be saved', async () => {
+    saved(endpoint);
+    post.mockResolvedValue(500);
+    const { reporter, failNextWrite } = setup();
+    failNextWrite(Infinity);
+    await jest.advanceTimersByTimeAsync(3600000);
+    expect(post).toHaveBeenCalledTimes(12);
+    expect(ids(reporter)).toEqual([]);
+    expect(reporter.snapshot().failed).toBe(true);
   });
 
   it.each([301, 302, 303, 307, 308])(
