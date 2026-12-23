@@ -7,6 +7,7 @@ import moment from 'moment';
 import { connectLocalization } from './Localization';
 import BottomInset from './BottomInset';
 import NoResult from './NoResult';
+import LoadFailedView from './LoadFailedView';
 import Loader from './Loader';
 import PXTouchable from './PXTouchable';
 import PXThumbnailTouchable from './PXThumbnailTouchable';
@@ -203,7 +204,8 @@ class CommentList extends Component {
 
   render() {
     const {
-      data: { items, loading, loaded },
+      data: { items, loading, loaded, error },
+      onRetry,
       i18n,
       theme,
     } = this.props;
@@ -216,9 +218,13 @@ class CommentList extends Component {
       >
         {!loaded && loading && <Loader />}
         {loaded ? this.renderList() : null}
-        {loaded && (!items || !items.length) && (
-          <NoResult text={i18n.noComments} />
-        )}
+        {loaded &&
+          (!items || !items.length) &&
+          (error ? (
+            <LoadFailedView onRetry={onRetry} />
+          ) : (
+            <NoResult text={i18n.noComments} />
+          ))}
       </View>
     );
   }

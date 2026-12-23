@@ -43,7 +43,9 @@ import {
   tokenRequest,
 } from '../../src/common/actions/auth';
 import { bookmarkIllust } from '../../src/common/actions/bookmarkIllust';
+import { openModal } from '../../src/common/actions/modal';
 import { fetchNewIllusts } from '../../src/common/actions/newIllusts';
+import { MODAL_TYPES } from '../../src/common/constants';
 import { FOLLOWING_USER_ILLUSTS } from '../../src/common/constants/actionTypes';
 import pixiv from '../../src/common/helpers/apiClient';
 import rootReducer from '../../src/common/reducers';
@@ -71,7 +73,6 @@ describe('account state in the root reducer', () => {
     'i18n',
     'initialScreenSettings',
     'likeButtonSettings',
-    'modal',
     'muteSettings',
     'muteTags',
     'muteUsers',
@@ -117,6 +118,16 @@ describe('account state in the root reducer', () => {
     expect(pick(after, accountSlices)).toEqual(pick(initial, accountSlices));
     deviceSlices.forEach((slice) => expect(after[slice]).toBe(before[slice]));
     expect(Object.keys(after).sort()).toEqual(Object.keys(initial).sort());
+  });
+
+  it('includes the open dialog, which is shown on top of every screen', () => {
+    const before = rootReducer(
+      usedBy(1),
+      openModal(MODAL_TYPES.FOLLOW, { userId: 5, isFollow: false }),
+    );
+    expect(before.modal.modalType).toBe('FOLLOW');
+    expect(rootReducer(before, login(1)).modal).toBe(before.modal);
+    expect(rootReducer(before, logout()).modal.modalType).toBeNull();
   });
 
   it('is kept when the same user logs in again after editing the account', () => {

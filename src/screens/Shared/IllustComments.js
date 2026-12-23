@@ -167,6 +167,7 @@ class IllustComments extends Component {
             data={{ ...illustComments, items }}
             loadMoreItems={!isFeatureInDetailPage ? this.loadMoreItems : null}
             onRefresh={!isFeatureInDetailPage ? this.handleOnRefresh : null}
+            onRetry={this.handleOnRefresh}
             maxItems={isFeatureInDetailPage && maxItems}
             navigation={navigation}
             user={user}
