@@ -1,6 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { AppState, Dimensions } from 'react-native';
+import { AppState, Dimensions, NativeModules, Platform } from 'react-native';
+import { NavigationContainer } from '@react-navigation/native';
 import App from '../../src/screens/App/App';
 import { THEME_TYPES } from '../../src/common/constants';
 
@@ -86,5 +87,46 @@ describe('App', () => {
     expect(light.dark).toBe(false);
     expect(dark.dark).toBe(true);
     expect(dark.colors.headerBackground).toBe('#1a1a1a');
+  });
+
+  describe('system bars on Android', () => {
+    const { OS } = Platform;
+    const setNavigationBarTheme = jest.fn();
+    const show = (...names) =>
+      act(async () =>
+        tree.root.findByType(NavigationContainer).props.onStateChange({
+          index: names.length - 1,
+          routes: names.map((name) => ({ name })),
+        }),
+      );
+
+    beforeEach(() => {
+      Platform.OS = 'android';
+      NativeModules.SystemBars = { setNavigationBarTheme };
+      setNavigationBarTheme.mockClear();
+    });
+    afterEach(() => {
+      Platform.OS = OS;
+      delete NativeModules.SystemBars;
+    });
+
+    test('are dark around the image viewer in the light theme', async () => {
+      await show('Main', 'Detail');
+      expect(setNavigationBarTheme).not.toHaveBeenCalled();
+      await show('Main', 'Detail', 'ImagesViewer');
+      expect(setNavigationBarTheme.mock.calls).toEqual([[true]]);
+      await act(async () => onAppState('active'));
+      expect(setNavigationBarTheme).toHaveBeenLastCalledWith(true);
+      await show('Main', 'Detail');
+      expect(setNavigationBarTheme).toHaveBeenLastCalledWith(false);
+    });
+
+    test('stay dark after the image viewer in the dark theme', async () => {
+      mockState.theme = { name: THEME_TYPES.DARK };
+      await act(async () => onAppState('active'));
+      await show('Main', 'Detail', 'ImagesViewer');
+      await show('Main', 'Detail');
+      expect(setNavigationBarTheme).toHaveBeenLastCalledWith(true);
+    });
   });
 });
