@@ -1,6 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import {
+  Alert,
   Button,
   NativeModules,
   Switch,
@@ -36,6 +37,56 @@ test.each([
     tree = renderer.create(<EventSettings />);
   });
   expect(JSON.stringify(tree.toJSON()).includes('NOT DELIVERED')).toBe(failed);
+  act(() => tree.unmount());
+});
+
+test('says that events could not be delivered yet, and can drop them', async () => {
+  const post = jest.fn().mockRejectedValue(new Error('no answer'));
+  NativeModules.PXEventTransport = { post, cancel: jest.fn() };
+  const events = { addEventListener: () => {} };
+  const saved = {
+    enabled: true,
+    endpoint: 'http://192.168.1.5:18000',
+    hasToken: false,
+    queue: [{ event: { item_id: 1 }, attempts: 0, due: 0 }],
+  };
+  reporter.start(
+    { getItem: async () => JSON.stringify(saved), setItem: async () => {} },
+    { read: async () => '', write: async () => {} },
+    events,
+    events,
+  );
+  let tree;
+  await act(async () => {
+    tree = renderer.create(<EventSettings />);
+  });
+  const shown = () => JSON.stringify(tree.toJSON());
+  expect(shown()).toContain(en.eventNotDeliveredYet);
+
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  act(() =>
+    tree.root
+      .findAllByType(TextInput)
+      .find(({ props }) => props.accessibilityLabel === '后端地址')
+      .props.onChangeText('http://192.168.1.6:18000'),
+  );
+  await act(async () =>
+    tree.root
+      .findAllByType(Button)
+      .find(({ props }) => props.title === '保存配置')
+      .props.onPress(),
+  );
+  const [, , buttons] = alert.mock.calls[0];
+  await act(async () =>
+    buttons.find(({ text }) => text === en.eventQueueDiscard).onPress(),
+  );
+  expect(reporter.snapshot()).toMatchObject({
+    enabled: true,
+    endpoint: 'http://192.168.1.6:18000',
+    queue: [],
+  });
+  expect(shown()).not.toContain(en.eventNotDeliveredYet);
+  expect(post).toHaveBeenCalledTimes(1);
   act(() => tree.unmount());
 });
 
@@ -84,8 +135,31 @@ test('says what to do about a saved http address of a public host', async () => 
   expect(hasText(en.eventAddressHeld)).toBe(true);
   expect(post).not.toHaveBeenCalled();
 
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const answer = (title) => {
+    const [, , buttons] = alert.mock.calls.pop();
+    expect(buttons).toHaveLength(3);
+    return act(async () =>
+      buttons.find(({ text }) => text === title).onPress?.(),
+    );
+  };
+  enter('Bearer Token', '令牌');
+  await save();
+  expect(hasText(en.eventTokenInvalid)).toBe(true);
+
   enter('Bearer Token', 'local token');
   await save();
+  expect(alert).toHaveBeenLastCalledWith(
+    en.eventQueueTitle,
+    en.eventQueueInfo,
+    expect.any(Array),
+  );
+  await answer(en.cancel);
+  expect(reporter.snapshot().queue).toHaveLength(1);
+  expect(post).not.toHaveBeenCalled();
+
+  await save();
+  await answer(en.eventQueueSend);
   expect(hasText(en.eventAddressHeld)).toBe(false);
   expect(tree.root.findByType(Switch).props.value).toBe(true);
   expect(reporter.snapshot().queue).toEqual([]);

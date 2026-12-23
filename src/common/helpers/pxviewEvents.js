@@ -182,7 +182,10 @@ export function createReporter() {
         retry();
       })
       .catch(() => {
+        // The result could not be saved, so the event is still there.
         active = null;
+        clearTimeout(timer);
+        timer = setTimeout(() => retry(), 60000);
       });
   }
   return {
@@ -200,10 +203,9 @@ export function createReporter() {
           const saved = JSON.parse(raw);
           if (saved.hasToken) {
             try {
-              token = await credentials.read(
-                saved.endpoint,
-                saved.credentialSlot,
-              );
+              token = (
+                await credentials.read(saved.endpoint, saved.credentialSlot)
+              ).trim();
             } catch {
               saved.enabled = false;
               saved.tokenUnavailable = true;
@@ -225,9 +227,12 @@ export function createReporter() {
         if (status === 'active') retry(true);
       });
     },
-    configure(enabled, url, secret) {
+    // `waiting` says what to do with events that wait for another host: 'send'
+    // them to the new one, or 'discard' them.
+    configure(enabled, url, newSecret, waiting) {
       return serialize(async () => {
         const endpoint = url.trim().replace(/\/+$/, '');
+        const secret = newSecret?.trim();
         const changed = endpoint !== state.endpoint;
         if (state.tokenUnavailable && secret === undefined)
           throw new Error('Token');
@@ -239,23 +244,19 @@ export function createReporter() {
           !isEndpointAllowed(endpoint)
         )
           throw new Error('URL');
-        const held = !!state.endpoint && !isEndpointAllowed(state.endpoint);
-        const sameHost = hostOf(endpoint) === hostOf(state.endpoint);
-        // The saved address cannot deliver, and the user typed one that can.
-        // Nothing is ever sent to a held address, so its queue may go to
-        // another host as well, but not without a decision about the token.
-        const moved =
-          changed &&
-          !!endpoint &&
-          (held || (!!state.redirected && sameHost));
-        const needsToken = moved && !sameHost && !!token;
-        if (needsToken && state.queue.length && secret === undefined)
+        // What an http header can carry. Android refuses to send the rest.
+        if (secret && !/^[ -~]+$/.test(secret)) throw new Error('TokenText');
+        // Token and events are for the saved host. Only the user can decide to
+        // give them to another one, and the old one may never answer again.
+        const newHost = changed && hostOf(endpoint) !== hostOf(state.endpoint);
+        if (newHost && endpoint && token && secret === undefined)
           throw new Error('Token');
-        if (changed && !moved && state.queue.length) throw new Error('queue');
+        const discard = newHost && waiting === 'discard';
+        const send = newHost && !!endpoint && waiting === 'send';
+        if (newHost && state.queue.length && !discard && !send)
+          throw new Error('queue');
         const nextToken =
-          secret === undefined && (!changed || (moved && sameHost))
-            ? token
-            : secret || '';
+          secret === undefined && !newHost ? token : secret || '';
         // Stage the new secret in the inactive service. The durable config
         // always names the sole authoritative one; never guess the other slot.
         const priorSlot = state.credentialSlot ?? 0;
@@ -274,15 +275,16 @@ export function createReporter() {
             endpoint,
             hasToken: !!nextToken,
             ...(nextToken ? { credentialSlot } : {}),
-            queue:
-              moved || tokenChanged
-                ? state.queue.map((row) => ({
-                    ...row,
-                    attempts: 0,
-                    rejections: 0,
-                    due: 0,
-                  }))
-                : state.queue,
+            queue: discard
+              ? []
+              : changed || tokenChanged
+              ? state.queue.map((row) => ({
+                  ...row,
+                  attempts: 0,
+                  rejections: 0,
+                  due: 0,
+                }))
+              : state.queue,
             redirected: !changed && !tokenChanged && !!state.redirected,
           },
           () => {

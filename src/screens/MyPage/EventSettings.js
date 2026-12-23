@@ -1,5 +1,6 @@
 import React, { useState, useSyncExternalStore } from 'react';
 import {
+  Alert,
   Button,
   Switch,
   Text,
@@ -31,13 +32,18 @@ export default function EventSettings() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const held = !!saved.endpoint && !isEndpointAllowed(saved.endpoint);
+  const isStuck =
+    saved.enabled &&
+    !held &&
+    !saved.redirected &&
+    saved.queue.some((row) => row.attempts > 0);
   const text = { color: colors.onSurface || colors.text };
   const input = [
     styles.input,
     text,
     { borderColor: colors.outline || colors.text },
   ];
-  const save = async (enabled, toggle = false) => {
+  const save = async (enabled, { toggle = false, waiting } = {}) => {
     setBusy(true);
     try {
       const disable = toggle && !enabled;
@@ -45,6 +51,7 @@ export default function EventSettings() {
         enabled,
         disable ? saved.endpoint : url ?? saved.endpoint,
         disable ? undefined : secret,
+        waiting,
       );
       if (!disable) {
         setSecret(undefined);
@@ -52,11 +59,28 @@ export default function EventSettings() {
       }
       setMessage('已保存');
     } catch (error) {
+      if (error.message === 'queue') {
+        setMessage('');
+        const button = (title, choice) => ({
+          text: title,
+          style: choice === 'discard' ? 'destructive' : 'default',
+          onPress: () => save(enabled, { waiting: choice }),
+        });
+        Alert.alert(i18n.eventQueueTitle, i18n.eventQueueInfo, [
+          { text: i18n.cancel, style: 'cancel' },
+          button(i18n.eventQueueDiscard, 'discard'),
+          // Without an address there is nowhere to send them.
+          ...((url ?? saved.endpoint).trim()
+            ? [button(i18n.eventQueueSend, 'send')]
+            : []),
+        ]);
+        return;
+      }
       setMessage(
         {
-          queue: '还有待发送事件，不会转发到别的主机。请先发送完，再更换地址。',
           URL: i18n.backendUrlNotAllowed,
           Token: i18n.eventTokenNeeded,
+          TokenText: i18n.eventTokenInvalid,
         }[error.message] || '保存失败，请检查地址和系统凭据设置。',
       );
     } finally {
@@ -71,7 +95,7 @@ export default function EventSettings() {
           accessibilityLabel="自动上报到 PXRead"
           value={saved.enabled}
           disabled={busy}
-          onValueChange={(value) => save(value, true)}
+          onValueChange={(value) => save(value, { toggle: true })}
         />
       </View>
       <Text style={text}>
@@ -129,6 +153,7 @@ export default function EventSettings() {
       />
       {!!message && <Text style={text}>{message}</Text>}
       {saved.failed && <Text style={text}>{i18n.eventDeliveryFailed}</Text>}
+      {isStuck && <Text style={text}>{i18n.eventNotDeliveredYet}</Text>}
       <View style={styles.row}>
         <Text style={text}>待重试 · {saved.queue.length}</Text>
         <Button

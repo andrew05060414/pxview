@@ -26,10 +26,15 @@ const settle = async () => {
 };
 function setup() {
   const reporter = createReporter();
+  let isWriteFailing = false;
   reporter.start(
     {
       getItem: async () => data,
       setItem: async (_, value) => {
+        if (isWriteFailing) {
+          isWriteFailing = false;
+          throw new Error('disk full');
+        }
         data = value;
       },
     },
@@ -68,7 +73,10 @@ function setup() {
   const dispatch = eventMiddleware(reporter)({
     getState: () => ({ entities }),
   })((action) => action);
-  return { reporter, dispatch };
+  const failNextWrite = () => {
+    isWriteFailing = true;
+  };
+  return { reporter, dispatch, failNextWrite };
 }
 beforeEach(() => {
   jest.useFakeTimers();
@@ -345,36 +353,124 @@ describe('transport safety', () => {
     expect(tokens).toEqual({ [endpoint]: 'fixture' });
   });
 
-  it.each([
-    ['a token of its own', 'other'],
-    ['no token', ''],
-  ])('sends the held events to a local host with %s', async (_name, secret) => {
-    const local = 'http://192.168.1.5:18000';
-    saved('http://pxread.example:8080');
+  // The router gave the server a new address, or the user made a typo.
+  describe.each([
+    ['held', 'http://pxread.example:8080', 'https://pxread.example'],
+    ['that never answers', 'http://192.168.1.5:80', 'http://192.168.1.5:81/a'],
+    ['with no such port', 'https://pxread.example:99999', endpoint],
+  ])('events for an address %s', (_name, old, corrected) => {
+    const local = 'http://192.168.1.6:18000';
+    let reporter;
+
+    beforeEach(async () => {
+      saved(old);
+      post.mockRejectedValue(new Error('No answer'));
+      ({ reporter } = setup());
+      await jest.advanceTimersByTimeAsync(86400000);
+      expect(ids(reporter)).toEqual([1, 2]);
+      expect(post.mock.calls.every(([to]) => to.startsWith(old))).toBe(true);
+      post.mockReset().mockResolvedValue(200);
+    });
+
+    it('do not go to another host by themselves', async () => {
+      await expect(reporter.configure(true, local)).rejects.toThrow('Token');
+      await expect(
+        reporter.configure(true, local, undefined, 'send'),
+      ).rejects.toThrow('Token');
+      await expect(reporter.configure(true, local, 'other')).rejects.toThrow(
+        'queue',
+      );
+      await expect(reporter.configure(false, '')).rejects.toThrow('queue');
+      await expect(
+        reporter.configure(false, '', undefined, 'send'),
+      ).rejects.toThrow('queue');
+      expect(reporter.snapshot().endpoint).toBe(old);
+      expect(ids(reporter)).toEqual([1, 2]);
+      expect(tokens).toEqual({ [old]: 'fixture' });
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it.each(['other', ''])(
+      'go to another host when the user wants that, with the token "%s"',
+      async (secret) => {
+        await reporter.configure(true, local, secret, 'send');
+        await settle();
+        expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
+          Array(2).fill([`${local}/api/events/pxview`, secret]),
+        );
+        expect(ids(reporter)).toEqual([]);
+      },
+    );
+
+    it.each([local, ''])(
+      'are dropped when the user wants that, for the new address "%s"',
+      async (address) => {
+        await reporter.configure(!!address, address, '', 'discard');
+        await jest.advanceTimersByTimeAsync(3600000);
+        expect(ids(reporter)).toEqual([]);
+        expect(JSON.parse(data)).toMatchObject({ endpoint: address, queue: [] });
+        expect(post).not.toHaveBeenCalled();
+      },
+    );
+
+    it('go to a corrected address of the same host without a question', async () => {
+      await reporter.configure(true, corrected);
+      await settle();
+      expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
+        Array(2).fill([`${corrected}/api/events/pxview`, 'fixture']),
+      );
+      expect(ids(reporter)).toEqual([]);
+    });
+  });
+
+  it('asks for the token of another host also when nothing waits', async () => {
+    const { reporter } = setup();
+    await reporter.configure(true, endpoint, 'fixture');
+    await reporter.configure(true, `${endpoint}/base`);
+    expect(tokens).toEqual({ [`${endpoint}/base`]: 'fixture' });
+    await expect(
+      reporter.configure(true, 'https://other.example'),
+    ).rejects.toThrow('Token');
+    await reporter.configure(true, 'https://other.example', '');
+    expect(reporter.snapshot().hasToken).toBe(false);
+  });
+
+  // An http header cannot carry it, so the native module would never send it.
+  it('takes a token without the line break of a terminal, and no other text', async () => {
+    const { reporter } = setup();
+    await reporter.configure(true, endpoint, ' to ken\n');
+    expect(tokens).toEqual({ [endpoint]: 'to ken' });
+    for (const secret of ['令牌', 'to\nken', 'to\u200bken']) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(
+        reporter.configure(true, endpoint, secret),
+      ).rejects.toThrow('TokenText');
+    }
+    expect(tokens).toEqual({ [endpoint]: 'to ken' });
+  });
+
+  it('sends with a token that was saved with a line break', async () => {
+    saved(endpoint);
+    tokens = { [endpoint]: 'fixture\n' };
     const { reporter } = setup();
     await settle();
-    await expect(reporter.configure(true, local)).rejects.toThrow('Token');
-    expect(ids(reporter)).toEqual([1, 2]);
-
-    await reporter.configure(true, local, secret);
-    await settle();
-    expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
-      Array(2).fill([`${local}/api/events/pxview`, secret]),
-    );
+    expect(post.mock.calls.map(([, token]) => token)).toEqual([
+      'fixture',
+      'fixture',
+    ]);
     expect(ids(reporter)).toEqual([]);
   });
 
-  it('keeps the events of a local http address for that host', async () => {
-    const local = 'http://192.168.1.5:18000';
-    saved(local);
-    post.mockRejectedValue(new Error('No answer'));
-    const { reporter } = setup();
+  it('goes on after a result could not be saved', async () => {
+    saved(endpoint);
+    const { reporter, failNextWrite } = setup();
+    failNextWrite();
     await settle();
-    await expect(
-      reporter.configure(true, 'http://192.168.1.6:18000', 'other'),
-    ).rejects.toThrow('queue');
+    expect(post).toHaveBeenCalledTimes(1);
     expect(ids(reporter)).toEqual([1, 2]);
-    expect(post.mock.calls.every(([to]) => to.startsWith(local))).toBe(true);
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(ids(reporter)).toEqual([]);
+    expect(jest.getTimerCount()).toBe(0);
   });
 
   it.each([301, 302, 303, 307, 308])(
@@ -388,9 +484,9 @@ describe('transport safety', () => {
       expect(post.mock.calls.every(([target]) => target === url)).toBe(true);
       expect(ids(reporter)).toEqual([1, 2]);
       expect(reporter.snapshot().redirected).toBe(true);
-      // The user may correct the address, on the same host only.
+      // Correcting the address needs no question on the same host only.
       await expect(
-        reporter.configure(true, 'https://other.example'),
+        reporter.configure(true, 'https://other.example', 'other'),
       ).rejects.toThrow('queue');
       post.mockResolvedValue(200);
       await reporter.configure(true, 'https://pxread.example/base');
