@@ -926,6 +926,292 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     expect(store.saves).toEqual([]);
   });
 
+  describe('that the list was told to scroll to in vain', () => {
+    const progress = { [NOVEL_ID]: { page: 0, block: 25, offset: 0.4 } };
+    const SHOWN = RESTORE_TIME_LIMIT + 100;
+    const GIVEN_UP = RESTORE_TIME_LIMIT * 2 + 1000;
+
+    // The text is shown at the top of the page, after `ms` of vain commands.
+    const openInVain = async (
+      ms = GIVEN_UP,
+      { text = makeText(60000), place = progress[NOVEL_ID] } = {},
+    ) => {
+      const store = makeStore({ text, progress: { [NOVEL_ID]: place } });
+      const reader = openReader(store);
+      const { device } = reader;
+      const scrollNative = device.scrollNative.bind(device);
+      const commands = [];
+      // Android runs a command that came before the content later on.
+      device.scrollNative = (page, list, y, isCommand) =>
+        isCommand || list.pendingY
+          ? commands.push(y)
+          : scrollNative(page, list, y);
+      await reader.run(ms);
+      expect(commands.length).toBeGreaterThan(40);
+      expect(reader.isLoading()).toBe(false);
+      expect(reader.getPlace()).toMatchObject({ block: 0, offset: 0 });
+      return {
+        store,
+        reader,
+        obeyFromNowOn: () => {
+          device.scrollNative = scrollNative;
+        },
+        runLateCommand: (y = commands[commands.length - 1]) =>
+          act(async () => {
+            const page = reader.getPage();
+            scrollNative(page, device.getList(page), y, true);
+          }),
+      };
+    };
+
+    const touchText = async (reader) => {
+      await reader.drag(8);
+      await reader.run(300);
+      await reader.drag(300);
+      await reader.run(300);
+    };
+
+    const expectOpenedAtPlace = async (reader) => {
+      reader.shown.length = 0;
+      await reader.run(2000);
+      expect(reader.shown.length).toBeGreaterThan(50);
+      reader.shown.forEach(({ block, offset }) => {
+        expect(block).toBe(25);
+        expect(offset).toBeCloseTo(0.4, 2);
+      });
+    };
+
+    test.each([
+      ['while it still tries', SHOWN],
+      ['after the last try', GIVEN_UP],
+    ])('stays saved when the text is touched %s', async (_name, ms) => {
+      const { store, reader } = await openInVain(ms);
+      await touchText(reader);
+      await emitAppState('background');
+      await reader.close();
+      expect(store.saves).toEqual([]);
+      const reopened = openReader(store);
+      await expectOpenedAtPlace(reopened);
+      await reopened.close();
+    });
+
+    test('stays saved when its block was never measured', async () => {
+      const store = makeStore({ text: makeText(60000), progress });
+      const reader = openReader(store);
+      const { instance } = reader.getPage();
+      const { handleBlockLayout } = instance;
+      jest
+        .spyOn(instance, 'handleBlockLayout')
+        .mockImplementation((index, layout) => {
+          if (index !== 25) {
+            handleBlockLayout(index, layout);
+          }
+        });
+      await reader.run(SHOWN);
+      expect(reader.getPlace()).toMatchObject({ block: 0, offset: 0 });
+      await touchText(reader);
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    });
+
+    test('is looked for again when the text size changes', async () => {
+      const { store, reader, obeyFromNowOn } = await openInVain();
+      await touchText(reader);
+      obeyFromNowOn();
+      await setSettings(store, { fontSize: 20 });
+      await expectOpenedAtPlace(reader);
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    });
+
+    test.each(['short drags', 'a fling'])(
+      'is replaced once the reader reads on by %s, but not by a late command',
+      async (kind) => {
+        const { store, reader, runLateCommand } = await openInVain();
+        if (kind === 'a fling') {
+          await reader.fling(1200);
+        } else {
+          for (let i = 0; i < 10; i += 1) {
+            // eslint-disable-next-line no-await-in-loop
+            await reader.drag(120);
+            // eslint-disable-next-line no-await-in-loop
+            await reader.run(200);
+          }
+        }
+        await reader.run(300);
+        const place = reader.getPlace();
+        expect(place.block).toBeLessThan(5);
+        expectSaved(store, place);
+        // Back up by less than a screen is saved too then.
+        await reader.drag(-200);
+        await reader.run(300);
+        const next = reader.getPlace();
+        expect(next).not.toEqual(place);
+        expectSaved(store, next);
+        const { length } = store.saves;
+
+        await runLateCommand();
+        await reader.run(300);
+        expect(reader.getPlace().block).toBe(25);
+        await emitAppState('background');
+        await reader.close();
+        expect(store.saves).toHaveLength(length);
+      },
+    );
+
+    test('stays saved when a late command moves the text under the finger', async () => {
+      const { store, reader, runLateCommand } = await openInVain(SHOWN);
+      await reader.beginDrag();
+      await reader.move(8);
+      // Android limits it to the content that was there when it was sent.
+      await runLateCommand(9000);
+      await reader.move(100);
+      await emitAppState('background');
+      await reader.run(300);
+      expect(reader.getPlace().block).toBeGreaterThan(2);
+      expect(store.saves).toEqual([]);
+      // The reader reads on from there.
+      await reader.fling(1200);
+      await reader.run(300);
+      expect(store.saves).toHaveLength(1);
+      expectSaved(store, reader.getPlace());
+      await reader.close();
+    });
+
+    test('is reached after all when a late command gets through', async () => {
+      const { store, reader, runLateCommand, obeyFromNowOn } =
+        await openInVain();
+      obeyFromNowOn();
+      await runLateCommand(9000);
+      await reader.run(100);
+      await expectOpenedAtPlace(reader);
+      expect(store.saves).toEqual([]);
+      // From here on every scroll counts.
+      await reader.drag(40);
+      await reader.run(300);
+      expect(store.saves).toHaveLength(1);
+      expectSaved(store, reader.getPlace());
+      await reader.close();
+    });
+
+    // Pages that are shorter than two screens, by how far they can scroll.
+    const openShortPage = async (length, offset, [min, max]) => {
+      const opened = await openInVain(GIVEN_UP, {
+        text: makeText(length),
+        place: { page: 0, block: 0, offset },
+      });
+      const list = opened.reader.device.getList(opened.reader.getPage());
+      const scrollable = list.contentHeight - list.containerHeight;
+      expect(scrollable).toBeGreaterThan(min);
+      expect(scrollable).toBeLessThan(max);
+      return { ...opened, list, scrollable };
+    };
+
+    test('is replaced once the reader reads on in a short page', async () => {
+      const { store, reader, list, scrollable } = await openShortPage(
+        800,
+        0.1,
+        [100, WINDOW.height],
+      );
+      await reader.drag(8);
+      await reader.run(300);
+      expect(store.saves).toEqual([]);
+      await reader.drag(scrollable);
+      await reader.run(300);
+      expect(list.scrollY).toBeCloseTo(scrollable, 1);
+      expect(store.saves).toHaveLength(1);
+      expectSaved(store, reader.getPlace());
+      await reader.close();
+    });
+
+    test('stays saved in a page that hardly scrolls', async () => {
+      const { store, reader } = await openShortPage(552, 0.5, [0, 40]);
+      await reader.drag(12);
+      await reader.run(300);
+      await reader.drag(100);
+      await reader.run(300);
+      await emitAppState('background');
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    });
+
+    test.each([
+      ['top', 552],
+      ['bottom', 552],
+      ['top', 800],
+      ['bottom', 800],
+    ])(
+      'stays saved when the text is pulled beyond the %s and springs back (%i characters)',
+      async (edge, length) => {
+        const { store, reader, list, scrollable } = await openShortPage(
+          length,
+          0.1,
+          [0, WINDOW.height],
+        );
+        const { props } = reader.getPage().findByType('RCTScrollView');
+        const start = edge === 'top' ? 0 : scrollable;
+        const pulled = start + (edge === 'top' ? -300 : 300);
+        const send = (name, scrollY) =>
+          act(async () =>
+            props[name](reader.device.getEvent({ ...list, scrollY })),
+          );
+        const { instance } = reader.getPage();
+        instance.scrollY = start;
+        list.scrollY = start;
+        await send('onScrollBeginDrag', start);
+        await send('onScroll', pulled);
+        // The finger rests there for a while.
+        await reader.run(300);
+        await emitAppState('background');
+        expect(store.saves).toEqual([]);
+        await send('onScrollEndDrag', pulled);
+        await send('onMomentumScrollBegin', pulled);
+        await send('onScroll', start);
+        await send('onMomentumScrollEnd', start);
+        await reader.run(300);
+        await emitAppState('background');
+        await reader.close();
+        expect(store.saves).toEqual([]);
+      },
+    );
+
+    test.each(['slider', 'page link'])(
+      'is replaced at once by the %s',
+      async (kind) => {
+        const { store, reader, obeyFromNowOn } = await openInVain();
+        await touchText(reader);
+        const { instance } = reader.getPage();
+        const at = (pageY) => ({ nativeEvent: { pageY } });
+        // A tap on the slider moves nothing.
+        await act(async () => instance.openModal());
+        await act(async () => instance.handleModalGrant(at(100)));
+        await act(async () => instance.handleModalMove(at(100)));
+        await act(async () => instance.handleModalRelease());
+        await reader.run(300);
+        expect(store.saves).toEqual([]);
+
+        obeyFromNowOn();
+        if (kind === 'slider') {
+          await act(async () => instance.handleModalGrant(at(100)));
+          await act(async () => instance.handleModalMove(at(200)));
+          await act(async () => instance.handleModalRelease());
+        } else {
+          await act(async () => {
+            reader.tree.root.findByType(NovelViewer).props.onPressPageLink('1');
+          });
+        }
+        await reader.run(2000);
+        expect(store.saves).toHaveLength(1);
+        expectSaved(store, reader.getPlace());
+        await reader.drag(100);
+        await reader.run(300);
+        expect(store.saves).toHaveLength(2);
+        expectSaved(store, reader.getPlace());
+        await reader.close();
+      },
+    );
+  });
+
   test('is reached step by step in a very long novel', async () => {
     const text = makeText(300000);
     const progress = { [NOVEL_ID]: { page: 0, block: 180, offset: 0.7 } };
@@ -1199,4 +1485,51 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     reopened.shown.forEach((shown) => expectSamePlace(shown, place));
     await reopened.close();
   });
+
+  test('is saved when the text is touched before the slider got there', async () => {
+    const store = makeStore({ text: makeText(300000) });
+    const reader = openReader(store);
+    await reader.run(500);
+    const { instance } = reader.getPage();
+    const at = (pageY) => ({ nativeEvent: { pageY } });
+    await act(async () => instance.handleModalGrant(at(100)));
+    await act(async () => instance.handleModalMove(at(400)));
+    await act(async () => instance.handleModalRelease());
+    expect(store.saves).toHaveLength(1);
+    // Many blocks have to be rendered on the way.
+    await reader.run(80);
+    const { block } = getSaved(store);
+    expect(reader.getPlace().block).toBeLessThan(block - 10);
+    await reader.drag(200);
+    await reader.run(300);
+    const place = reader.getPlace();
+    expect(place.block).toBeLessThan(block - 10);
+    expect(store.saves).toHaveLength(2);
+    expectSaved(store, place);
+    await setWindow({ width: 700, height: 740 });
+    await reader.run(2000);
+    expect(reader.getPlace().block).toBe(place.block);
+    expect(reader.getPlace().offset).toBeCloseTo(place.offset, 2);
+    await reader.close();
+  });
+});
+
+test('the top of the page counts as reached when Android leaves out the event', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const store = makeStore({ text: LONG_PAGE });
+  const reader = openReader(store);
+  await reader.run(300);
+  await reader.beginDrag();
+  // The last event of these comes just before the list is told to scroll.
+  await reader.move(4000, 6);
+  await act(async () => {
+    reader.tree.root.findByType(NovelViewer).props.onPressPageLink('1');
+  });
+  await reader.run(400);
+  expect(reader.getPlace().block).toBe(0);
+  const [pill] = reader.tree.root.findAll(
+    (node) => node.type === 'Text' && /%$/.test(textOf(node)),
+  );
+  expect(textOf(pill)).toBe('0.0%');
+  await reader.close();
 });

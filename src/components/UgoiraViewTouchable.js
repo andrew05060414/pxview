@@ -29,12 +29,16 @@ const styles = StyleSheet.create({
 });
 
 const MAX_EXTRACTED_UGOIRA = 30;
-const mountedIds = new Set();
+// Not their ids, as the same ugoira can be open on two screens.
+const mountedViews = new Set();
 
 const deleteOldFrames = async () => {
   const { fs } = RNFetchBlob;
   try {
     const directories = await fs.lstat(`${fs.dirs.CacheDir}/pxviewr/ugoira`);
+    const mountedIds = new Set(
+      Array.from(mountedViews, ({ props }) => props.item.id.toString()),
+    );
     await Promise.all(
       directories
         .sort((a, b) => b.lastModified - a.lastModified)
@@ -59,7 +63,7 @@ class UgoiraViewTouchable extends Component {
   }
 
   componentDidMount() {
-    mountedIds.add(this.props.item.id.toString());
+    mountedViews.add(this);
   }
 
   componentDidUpdate(prevProps) {
@@ -154,7 +158,7 @@ class UgoiraViewTouchable extends Component {
 
   componentWillUnmount() {
     this.unmounting = true;
-    mountedIds.delete(this.props.item.id.toString());
+    mountedViews.delete(this);
     if (this.task) {
       this.task.cancel();
     }
