@@ -9,15 +9,24 @@ jest.mock('react-redux', () => ({
 jest.mock('react-native-paper', () => ({
   withTheme: (Component) => (props) =>
     <Component {...props} theme={{ colors: { background: '#fff' } }} />,
+  useTheme: () => ({ colors: {} }),
   Button: 'PaperButton',
   Text: 'Text',
+}));
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({}),
+  useScrollToTop: () => {},
 }));
 jest.mock('react-native-modal-datetime-picker', () => () => null);
 jest.mock('react-native-vector-icons/FontAwesome', () => () => null);
 jest.mock('../../src/components/Localization', () => ({
   connectLocalization: (Component) => (props) =>
     <Component {...props} i18n={{}} />,
+  useLocalization: () => ({ i18n: {} }),
 }));
+jest.mock('../../src/components/UserCover', () => () => null);
+jest.mock('../../src/screens/Ranking/NovelRankingPreview', () => () => null);
+jest.mock('../../src/screens/Ranking/RankingHorizontalList', () => () => null);
 jest.mock('../../src/components/PXListItem', () => () => null);
 jest.mock('../../src/components/SingleChoiceDialog', () => () => null);
 jest.mock('../../src/components/TextInputDialog', () => () => null);
@@ -58,5 +67,19 @@ describe('screens whose main button is at the bottom', () => {
     const safeArea = root.findByType(SafeAreaView);
     expect(safeArea.props.edges).toContain('bottom');
     expect(safeArea.findAllByType('PaperButton')).toHaveLength(1);
+  });
+});
+
+describe('tab screens leave the bottom to the tab bar', () => {
+  test.each([
+    ['my page', () => require('../../src/screens/MyPage/MyPage').default],
+    [
+      'ranking',
+      () => require('../../src/screens/Ranking/RankingPreview').default,
+    ],
+  ])('%s', (_name, load) => {
+    const Screen = load();
+    const safeArea = render(<Screen />).findByType(SafeAreaView);
+    expect(safeArea.props.edges).toEqual(['top', 'left', 'right']);
   });
 });
