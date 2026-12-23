@@ -85,7 +85,8 @@ import error from './error';
 
 // What Pixiv returned for the signed-in account, and the state of its running
 // requests: feeds, follows and bookmarks, and lists and details that depend on
-// its bookmark state and viewing settings. None of it is persisted.
+// its bookmark state and viewing settings. Also the open dialog, which would
+// stay on top of the login screen. None of it is persisted.
 const accountReducers = {
   recommendedIllusts,
   recommendedMangas,
@@ -141,6 +142,7 @@ const accountReducers = {
   myAccountState,
   editAccount,
   verificationEmail,
+  modal,
 };
 
 const combinedReducer = combineReducers({
@@ -156,7 +158,6 @@ const combinedReducer = combineReducers({
   muteTags,
   muteUsers,
   auth,
-  modal,
   saveImageSettings,
   initialScreenSettings,
   novelSettings,
