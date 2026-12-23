@@ -29,6 +29,7 @@ export default function auth(
       return {
         ...state,
         user: null,
+        loading: false,
         loaded: false,
         needsTokenRefresh: false,
         loggedOut: true,
@@ -73,6 +74,8 @@ export default function auth(
       return {
         ...state,
         ...(action.payload && action.payload.auth),
+        // a request of the previous run can no longer finish
+        loading: false,
         rehydrated: false,
         needsTokenRefresh: false,
       };
