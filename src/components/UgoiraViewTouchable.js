@@ -40,11 +40,12 @@ class UgoiraViewTouchable extends Component {
   componentDidUpdate(prevProps) {
     const { ugoiraMeta: prevUgoiraMeta } = prevProps;
     const { ugoiraMeta } = this.props;
+    // Compare the item and not `loaded`, which is also set by a failed request
+    // and therefore does not change when a retry succeeds.
     if (
       prevUgoiraMeta &&
       ugoiraMeta &&
-      ugoiraMeta.loaded &&
-      ugoiraMeta.loaded !== prevUgoiraMeta.loaded &&
+      ugoiraMeta.item !== prevUgoiraMeta.item &&
       ugoiraMeta.item &&
       ugoiraMeta.item.zipUrl &&
       ugoiraMeta.item.frames &&
@@ -54,25 +55,34 @@ class UgoiraViewTouchable extends Component {
     }
   }
 
+  hasAllFrames = async (ugoiraPath, frames) => {
+    try {
+      const files = await RNFetchBlob.fs.ls(ugoiraPath);
+      return frames.every(({ file }) => files.includes(file));
+    } catch (err) {
+      return false;
+    }
+  };
+
   downloadZip = async () => {
     const {
       item: { id },
       ugoiraMeta,
     } = this.props;
-    const { zipUrl } = ugoiraMeta.item;
+    const { zipUrl, frames } = ugoiraMeta.item;
+    const { fs } = RNFetchBlob;
+    const ugoiraPath = `${fs.dirs.CacheDir}/pxviewr/ugoira/${id}`;
+    const downloadPath = `${fs.dirs.CacheDir}/pxviewr/ugoira_zip/${zipUrl
+      .split('/')
+      .pop()}`;
+    this.setState({ isDownloadingZip: true });
     try {
-      const ugoiraPath = `${RNFetchBlob.fs.dirs.CacheDir}/pxviewr/ugoira/${id}`;
-      const isDir = await RNFetchBlob.fs.isDir(ugoiraPath);
-      if (isDir) {
-        if (!this.unmounting) {
-          this.setState({
-            ugoiraPath,
-          });
+      if (!(await this.hasAllFrames(ugoiraPath, frames))) {
+        if (this.unmounting) {
+          return;
         }
-      } else {
-        const downloadPath = `${
-          RNFetchBlob.fs.dirs.CacheDir
-        }/pxviewr/ugoira_zip/${zipUrl.split('/').pop()}`;
+        // An extraction that was cut short leaves some of the frames behind.
+        await fs.unlink(ugoiraPath).catch(() => {});
         this.task = RNFetchBlob.config({
           fileCache: true,
           appendExt: 'zip',
@@ -81,34 +91,29 @@ class UgoiraViewTouchable extends Component {
         }).fetch('GET', zipUrl, {
           referer: 'https://www.pixiv.net',
         });
+        const res = await this.task;
         try {
-          this.setState({
-            isDownloadingZip: true,
-          });
-          const res = await this.task;
-          if (!this.unmounting) {
-            try {
-              const path = await unzip(res.path(), ugoiraPath);
-              this.setState({
-                ugoiraPath: path,
-                isDownloadingZip: false,
-              });
-              // remove zip file after extracted
-              res.flush();
-            } catch (err) {
-              this.setState({
-                isDownloadingZip: false,
-              });
-            }
+          const { status } = res.info();
+          if (status !== 200) {
+            throw new Error(`HTTP ${status}`);
           }
-        } catch (err) {
-          this.setState({
-            isDownloadingZip: false,
-          });
+          if (this.unmounting) {
+            return;
+          }
+          await unzip(res.path(), ugoiraPath);
+        } finally {
+          // the zip is not needed once extracted, and useless when it failed
+          res.flush();
         }
       }
+      if (!this.unmounting) {
+        this.setState({ ugoiraPath, isDownloadingZip: false });
+      }
     } catch (err) {
-      // console.error('failed to call isDir ', err);
+      if (!this.unmounting) {
+        // show the play button again, so that the next tap can retry
+        this.setState({ isDownloadingZip: false, isStartPlaying: false });
+      }
     }
   };
 
@@ -127,7 +132,9 @@ class UgoiraViewTouchable extends Component {
         isStartPlaying: true,
       });
     }
-    if (!ugoiraMeta || !ugoiraMeta.loaded) {
+    // `item` is missing until a request succeeds; `loaded` is true after a
+    // failed one as well.
+    if (!ugoiraMeta || !ugoiraMeta.item) {
       fetchUgoiraMeta(item.id);
     } else {
       const { zipUrl, frames } = ugoiraMeta.item;
