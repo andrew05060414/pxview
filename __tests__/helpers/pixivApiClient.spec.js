@@ -76,4 +76,116 @@ describe('PixivApi (native fetch client)', () => {
     global.fetch.mockRejectedValueOnce(new Error('Network request failed'));
     await expect(client.illustDetail(999)).rejects.toBe('Network request failed');
   });
+
+  it('ignores a token refresh that ends after a logout or a new login', async () => {
+    const answers = [];
+    global.fetch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push((payload) =>
+            resolve({ ok: true, text: async () => JSON.stringify(payload) }),
+          );
+        }),
+    );
+    const client = new PixivApi();
+
+    const refresh = client.refreshAccessToken('rt-a');
+    client.logout();
+    const login = client.tokenRequest('code', 'verifier');
+    answers[1]({ response: { access_token: 'at-b' } });
+    await login;
+    answers[0]({ response: { access_token: 'at-a' } });
+    await refresh;
+
+    expect(client.authInfo()).toEqual({ access_token: 'at-b' });
+
+    const lateRefresh = client.refreshAccessToken('rt-b');
+    client.logout();
+    answers[2]({ response: { access_token: 'at-b2' } });
+    await lateRefresh;
+
+    expect(client.authInfo()).toBeNull();
+  });
+
+  it('does not repeat a refused request with the token of another account', async () => {
+    let refuse;
+    global.fetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = () =>
+            resolve({ ok: false, status: 400, text: async () => '{"a":1}' });
+        }),
+    );
+    const client = new PixivApi();
+    client.restoreSession({ accessToken: 'at-a', refreshToken: 'rt-a' });
+    const request = client.illustDetail(1);
+
+    client.logout();
+    client.restoreSession({ accessToken: 'at-b', refreshToken: 'rt-b' });
+    refuse();
+
+    await expect(request).rejects.toEqual({ a: 1 });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  describe('request timeout', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const outcomeOf = (promise) => {
+      const outcome = {};
+      promise.then(
+        (value) => Object.assign(outcome, { value }),
+        (error) => Object.assign(outcome, { error }),
+      );
+      return outcome;
+    };
+
+    it.each([
+      ['the server never answers', () => new Promise(() => {})],
+      [
+        'the body never ends',
+        async () => ({ ok: true, text: () => new Promise(() => {}) }),
+      ],
+    ])('gives up and aborts the request when %s', async (_name, answer) => {
+      global.fetch.mockImplementationOnce(answer);
+
+      const outcome = outcomeOf(new PixivApi().refreshAccessToken('rt-1'));
+      await jest.advanceTimersByTimeAsync(29000);
+      expect(outcome).toEqual({});
+      const { signal } = global.fetch.mock.calls[0][1];
+      expect(signal.aborted).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1000);
+      // a string, like a failed fetch: callers tell a lost connection from an
+      // answer by the server by that type
+      expect(typeof outcome.error).toBe('string');
+      expect(outcome).toEqual({ error: 'Network request timed out' });
+      expect(signal.aborted).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('leaves no timer behind once a request has ended', async () => {
+      const client = new PixivApi();
+
+      global.fetch.mockResolvedValueOnce({ ok: true, text: async () => '{}' });
+      await client.illustDetail(1);
+      expect(jest.getTimerCount()).toBe(0);
+
+      global.fetch.mockResolvedValueOnce({ ok: false, text: async () => '{}' });
+      await expect(client.illustDetail(1)).rejects.toEqual({});
+      expect(jest.getTimerCount()).toBe(0);
+
+      global.fetch.mockRejectedValueOnce(new Error('Network request failed'));
+      await expect(client.illustDetail(1)).rejects.toBe(
+        'Network request failed',
+      );
+      expect(jest.getTimerCount()).toBe(0);
+    });
+  });
 });

@@ -1,17 +1,28 @@
+import { applyMiddleware, combineReducers, createStore } from 'redux';
+import createSagaMiddleware from 'redux-saga';
 import { apply, put, select } from 'redux-saga/effects';
 import pixiv from '../../src/common/helpers/apiClient';
 import {
   handleSyncFollowingInsights,
+  watchFollowingInsightsSync,
   getCancelRequested,
 } from '../../src/common/sagas/followingInsights';
 import {
+  syncFollowingInsightsStart,
   syncFollowingInsightsProgress,
   syncFollowingInsightsBatch,
   syncFollowingInsightsSuccess,
   syncFollowingInsightsFailure,
   syncFollowingInsightsStop,
 } from '../../src/common/actions/followingInsights';
+import { loginSuccess } from '../../src/common/actions/auth';
+import authReducer from '../../src/common/reducers/auth';
+import followingInsights from '../../src/common/reducers/followingInsights';
 import { getAuthUser } from '../../src/common/selectors';
+import { AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
+
+const loginAs = (id) =>
+  loginSuccess({ user: { id }, access_token: 'a', refresh_token: 'r' });
 
 describe('followingInsights saga', () => {
   test('fails if user is not logged in', () => {
@@ -93,5 +104,55 @@ describe('followingInsights saga', () => {
     expect(gen.next({ id: 100 }).value).toEqual(select(getCancelRequested));
     expect(gen.next(true).value).toEqual(put(syncFollowingInsightsStop()));
     expect(gen.next().done).toBe(true);
+  });
+
+  test.each([
+    ['logout', () => ({ type: AUTH_LOGOUT.SUCCESS })],
+    ['login as another user', () => loginAs(2)],
+  ])('stops on %s and can be started again', async (_name, authChange) => {
+    jest.useFakeTimers();
+    const page = (id, nextUrl) => ({
+      user_previews: [{ user: { id, name: `User ${id}` } }],
+      next_url: nextUrl,
+    });
+    const userFollowing = jest
+      .spyOn(pixiv, 'userFollowing')
+      .mockResolvedValue(page(10, 'page-2'));
+    const requestUrl = jest
+      .spyOn(pixiv, 'requestUrl')
+      .mockResolvedValue(page(11, null));
+    const sagaMiddleware = createSagaMiddleware();
+    const store = createStore(
+      combineReducers({ auth: authReducer, followingInsights }),
+      applyMiddleware(sagaMiddleware),
+    );
+    const task = sagaMiddleware.run(watchFollowingInsightsSync);
+    try {
+      store.dispatch(loginAs(1));
+      store.dispatch(syncFollowingInsightsStart());
+      await jest.advanceTimersByTimeAsync(0);
+      expect(store.getState().followingInsights.authors).toHaveProperty('10');
+
+      store.dispatch(authChange());
+      store.dispatch(loginAs(2));
+      await jest.advanceTimersByTimeAsync(60000);
+      expect(requestUrl).not.toHaveBeenCalled();
+      expect(store.getState().followingInsights).toMatchObject({
+        syncing: false,
+        authors: {},
+      });
+
+      store.dispatch(syncFollowingInsightsStart());
+      await jest.advanceTimersByTimeAsync(60000);
+      expect(userFollowing).toHaveBeenLastCalledWith(2, {
+        restrict: 'private',
+      });
+      expect(store.getState().followingInsights.syncing).toBe(false);
+      expect(store.getState().followingInsights.lastSyncedAt).not.toBeNull();
+    } finally {
+      task.cancel();
+      jest.restoreAllMocks();
+      jest.useRealTimers();
+    }
   });
 });

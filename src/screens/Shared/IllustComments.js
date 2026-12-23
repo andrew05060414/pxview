@@ -137,12 +137,14 @@ class IllustComments extends Component {
   };
 
   renderCommentReplies = (commentId) => {
-    const { authorId, navigation } = this.props;
+    const { illustId, authorId, navigation, route } = this.props;
     return (
       <IllustCommentReplies
         commentId={commentId}
+        illustId={illustId}
         authorId={authorId}
         navigation={navigation}
+        route={route}
       />
     );
   };
