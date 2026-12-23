@@ -222,13 +222,6 @@ const getAllLegacyKeys = async (storage) => {
   return Array.isArray(keys) ? keys : [];
 };
 
-const findLegacyPersistedKeys = (keys) =>
-  keys.filter(
-    (key) =>
-      typeof key === 'string' &&
-      (key.indexOf('persist:root') === 0 || key.indexOf('reduxPersist:') === 0),
-  );
-
 // What the app would write to file storage after rehydrating `state`, built
 // from the real pipeline instead of a hand-written model of it: version
 // migrations, REHYDRATE through the real reducers and state reconciler (so
@@ -481,7 +474,7 @@ const showAlert = (...args) => {
 export default function configureStore(options = {}) {
   const legacyStorage = options.legacyStorage || AsyncStorage;
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
-  const fileStorage = createSafeFileStorage(
+  const safeStorage = createSafeFileStorage(
     options.fileStorage || FileSystemStorage,
     fileSystem,
   );
@@ -491,6 +484,17 @@ export default function configureStore(options = {}) {
   // defaults and would save them over it. The file stays as it is instead,
   // for the next start.
   let isSavingPaused = false;
+  let startupReadSettled = false;
+  // Redux PAUSE does not stop a migration that resumes after its timeout.
+  const whileSaving = (mutate) => (...args) =>
+    isSavingPaused
+      ? Promise.reject(new Error('Persistence paused'))
+      : mutate(...args);
+  const fileStorage = {
+    ...safeStorage,
+    setItem: whileSaving(safeStorage.setItem),
+    removeItem: whileSaving(safeStorage.removeItem),
+  };
   const pauseSavingAfterFailedLoad = () => (next) => (action) => {
     if (action.type === REHYDRATE && action.err) {
       isSavingPaused = true;
@@ -564,6 +568,14 @@ export default function configureStore(options = {}) {
     getStoredState: getStoredStateMigrateV4(v4Config),
   };
 
+  // Only keys this app's v5 or v4 loader can restore are ours to remove.
+  const legacyStateKeys = new Set([
+    `persist:${v5Config.key}`,
+    ...v4Config.whitelist.map((slice) => `reduxPersist:${slice}`),
+  ]);
+  const findLegacyPersistedKeys = (keys) =>
+    keys.filter((key) => legacyStateKeys.has(key));
+
   const migirationToAppV4 = {
     0: (state) => {
       return state;
@@ -615,6 +627,13 @@ export default function configureStore(options = {}) {
 
   let migrationResult = { source: 'empty', state: undefined };
 
+  const trackStartupRead = (read) => async (config) => {
+    try {
+      return await read(config);
+    } finally {
+      startupReadSettled = true;
+    }
+  };
   const persistConfig = {
     key: 'root',
     // The loader is shown until then. After it nothing is saved in this
@@ -654,16 +673,18 @@ export default function configureStore(options = {}) {
     // stored format is the default one.
     serialize: false,
     transforms: [myTransform],
-    getStoredState: getStoredStateMigrateToFileSystemStorage(
-      v5Config,
-      v4Config,
-      {
-        fileSystem,
-        toPersistedForm: (state) => toPersistedForm(persistConfig, state),
-        onResult: (result) => {
-          migrationResult = result || { source: 'empty', state: undefined };
+    getStoredState: trackStartupRead(
+      getStoredStateMigrateToFileSystemStorage(
+        v5Config,
+        v4Config,
+        {
+          fileSystem,
+          toPersistedForm: (state) => toPersistedForm(persistConfig, state),
+          onResult: (result) => {
+            migrationResult = result || { source: 'empty', state: undefined };
+          },
         },
-      },
+      ),
     ),
     migrate: createMigrate(migirationToAppV4, {
       debug: process.env.NODE_ENV !== 'production',
@@ -684,6 +705,12 @@ export default function configureStore(options = {}) {
   // goes last, so that a reset that was interrupted is offered again.
   const resetSavedState = async () => {
     if (!isSavingPaused) {
+      return;
+    }
+    // A timeout does not cancel the native read. Nothing may be deleted
+    // while that load still owns the storage queue.
+    if (!startupReadSettled) {
+      showAlert(i18n.savedStateReset, i18n.savedStateResetError);
       return;
     }
     isSavingPaused = false;

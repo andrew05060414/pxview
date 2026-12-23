@@ -795,6 +795,56 @@ describe('reset of a state that can never be read again', () => {
     expect(savedSlice('searchHistory').items).toEqual(['new']);
   });
 
+  test('a timed-out load cannot mutate receipts or reset until it settles', async () => {
+    await launchLoggedIn();
+    kill();
+    const pending = '/persistStore/pxviewLegacyMigrationPending';
+    const quarantine = 'pxviewLegacyV4HistoryQuarantine';
+    const token = 'browsingHistoryIllusts:42';
+    files.set(pending, JSON.stringify([`${quarantine}/${token}`]));
+    const before = Array.from(files.entries());
+    const legacy = {
+      getItem: async () => null,
+      getAllKeys: async () => ['persist:root'],
+      removeMany: jest.fn(),
+    };
+    const read = RNFetchBlob.fs.readFile;
+    let resume;
+    const wait = new Promise((resolve) => { resume = resolve; });
+    RNFetchBlob.fs.readFile = async (path, ...args) => {
+      if (path === ROOT) await wait;
+      return read(path, ...args);
+    };
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const unlink = jest.spyOn(RNFetchBlob.fs, 'unlink');
+    writes = [];
+    moves = [];
+
+    await launch({ legacyStorage: legacy });
+    press(en.savedStateReset);
+    press(en.savedStateReset);
+    await tick(1);
+    expect(alert).toHaveBeenLastCalledWith(
+      en.savedStateReset,
+      en.savedStateResetError,
+    );
+    expect(legacy.removeMany).not.toHaveBeenCalled();
+
+    resume();
+    await tick(5000);
+    expect(writes).toEqual([]);
+    expect(moves).toEqual([]);
+    expect(unlink).not.toHaveBeenCalled();
+    expect(Array.from(files.entries())).toEqual(before);
+    kill();
+
+    const next = await launch();
+    expect(history(next)).toEqual(['first']);
+    expect(JSON.parse(files.get(`/persistStore/${quarantine}`))).toEqual([
+      token,
+    ]);
+  });
+
   test('data of an older version does not come back', async () => {
     const legacy = new Map([
       [
@@ -806,6 +856,8 @@ describe('reset of a state that can never be read again', () => {
       ],
       ['reduxPersist:searchHistory', oldSearch('v4')],
       ['another key', 'kept'],
+      ['persist:root-widget', 'independent v5 store'],
+      ['reduxPersist:widget', 'unowned v4 slice'],
     ]);
     const legacyStorage = {
       getAllKeys: async () => Array.from(legacy.keys()),
@@ -825,7 +877,11 @@ describe('reset of a state that can never be read again', () => {
     press(en.savedStateReset);
     press(en.savedStateReset);
     await tick(5000);
-    expect(Array.from(legacy.keys())).toEqual(['another key']);
+    expect(Array.from(legacy.keys())).toEqual([
+      'another key',
+      'persist:root-widget',
+      'reduxPersist:widget',
+    ]);
     kill();
 
     const next = await launchWithLegacy();
