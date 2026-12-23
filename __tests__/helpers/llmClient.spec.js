@@ -1,4 +1,5 @@
 import RNFetchBlob from 'react-native-blob-util';
+import en from '../../src/common/constants/strings/en.json';
 import {
   buildChatRequest,
   extractJsonContent,
@@ -8,7 +9,7 @@ import {
 
 jest.mock('react-native-blob-util', () => ({
   __esModule: true,
-  default: { fetch: jest.fn() },
+  default: { config: jest.fn().mockReturnThis(), fetch: jest.fn() },
 }));
 
 const config = {
@@ -27,6 +28,31 @@ describe('llmClient', () => {
       [],
     );
     expect(withV1.url).toBe('https://api.example.com/v1/chat/completions');
+  });
+
+  test.each([
+    'http://192.168.1.2:11434',
+    'HTTP://api.example.com/v1',
+    'api.example.com',
+    '',
+    undefined,
+  ])('never sends the API key to the address %s', (baseUrl) => {
+    RNFetchBlob.fetch.mockClear();
+    expect(() => sendChatRequest({ ...config, baseUrl }, [], {})).toThrow(
+      en.aiSettingsHttpsRequired,
+    );
+    expect(RNFetchBlob.fetch).not.toHaveBeenCalled();
+  });
+
+  test('does not pass the API key on when the server redirects', async () => {
+    RNFetchBlob.fetch.mockResolvedValueOnce({
+      info: () => ({ status: 307 }),
+      text: () => '',
+    });
+    await expect(sendChatRequest(config, [], {})).rejects.toThrow(/status 307/);
+    expect(RNFetchBlob.config).toHaveBeenLastCalledWith({
+      followRedirect: false,
+    });
   });
 
   test('request body includes model, messages and defaults', () => {

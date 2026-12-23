@@ -263,6 +263,7 @@
   "aiSettings": "AI 設定",
   "aiSettingsApiKey": "API 金鑰 (API Key)",
   "aiSettingsBaseUrl": "API 基礎路徑 (Base URL)",
+  "aiSettingsHttpsRequired": "API 基礎路徑必須以 https:// 開頭。使用 http:// 會明文傳輸 API 金鑰。",
   "aiSettingsMaxBatchSize": "單批上限 (Max Batch Size)",
   "aiSettingsModel": "模型名稱 (Model)",
   "aiSettingsTestConnection": "測試連線",

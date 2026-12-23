@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { StyleSheet, View, ScrollView } from 'react-native';
+import { Alert, StyleSheet, View, ScrollView } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   useTheme,
@@ -176,7 +176,10 @@ const CollectionStats = ({ navigation }) => {
         setTasteSummary(text.trim());
       }
     } catch (err) {
-      // Ignored or could show toast
+      Alert.alert(
+        i18n.aiSettingsTitle,
+        `${i18n.aiSettingsTestFailure}\n${err.message}`,
+      );
     } finally {
       setIsGeneratingTasteSummary(false);
     }

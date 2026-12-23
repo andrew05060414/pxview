@@ -263,6 +263,7 @@
   "aiSettings": "AI Settings",
   "aiSettingsApiKey": "API Key",
   "aiSettingsBaseUrl": "API Base URL",
+  "aiSettingsHttpsRequired": "The API Base URL must start with https://. With http://, your API key would be sent unencrypted.",
   "aiSettingsMaxBatchSize": "Max Batch Size",
   "aiSettingsModel": "Model",
   "aiSettingsTestConnection": "Test Connection",
