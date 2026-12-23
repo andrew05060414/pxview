@@ -30,6 +30,7 @@ jest.mock('../../src/common/helpers/apiClient', () => ({
   __esModule: true,
   default: {
     tokenRequest: jest.fn(),
+    refreshAccessToken: jest.fn(),
     logout: jest.fn(),
     illustFollow: jest.fn(),
     illustNew: jest.fn(),
@@ -40,9 +41,12 @@ jest.mock('../../src/common/helpers/apiClient', () => ({
 import {
   loginSuccess,
   logout,
+  refreshAccessToken,
   tokenRequest,
 } from '../../src/common/actions/auth';
 import { bookmarkIllust } from '../../src/common/actions/bookmarkIllust';
+import { unbookmarkNovel } from '../../src/common/actions/bookmarkNovel';
+import { unfollowUser } from '../../src/common/actions/followUser';
 import { openModal } from '../../src/common/actions/modal';
 import { fetchNewIllusts } from '../../src/common/actions/newIllusts';
 import { MODAL_TYPES } from '../../src/common/constants';
@@ -153,29 +157,61 @@ describe('account state in the root reducer', () => {
     expect(after.followingUserIllusts).toEqual(initial.followingUserIllusts);
   });
 
-  it('includes the likes and follows of works and users that stay loaded', () => {
-    const state = rootReducer(rootReducer(initial, login(1)), {
-      type: 'LOADED',
-      payload: {
-        entities: {
-          illusts: { 1: { id: 1, is_bookmarked: true } },
-          novels: { 2: { id: 2, title: 'novel', is_bookmarked: true } },
-          users: { 3: { id: 3, is_followed: true } },
-          userProfiles: {
-            3: { id: 3, profile: {}, user: { id: 3, is_followed: true } },
-          },
-        },
+  describe('likes and follows of works and users that stay loaded', () => {
+    const loaded = (flag) => ({
+      illusts: { 1: { id: 1, is_bookmarked: flag } },
+      novels: { 2: { id: 2, title: 'novel', is_bookmarked: flag } },
+      users: { 3: { id: 3, is_followed: flag } },
+      userProfiles: {
+        3: { id: 3, profile: {}, user: { id: 3, is_followed: flag } },
       },
     });
-    const { entities } = rootReducer(state, logout());
-    expect(entities).toEqual({
-      ...initial.entities,
-      illusts: { 1: { id: 1, is_bookmarked: false } },
-      novels: { 2: { id: 2, title: 'novel', is_bookmarked: false } },
-      users: { 3: { id: 3, is_followed: false } },
-      userProfiles: {
-        3: { id: 3, profile: {}, user: { id: 3, is_followed: false } },
-      },
+    const load = (flag) => ({
+      type: 'LOADED',
+      payload: { entities: loaded(flag) },
+    });
+    const after = (...actions) => actions.reduce(rootReducer, initial);
+    // Before the last user was remembered.
+    const loggedOutByOlderVersion = () => {
+      const state = after(login(1), load(true), logout());
+      const { lastUserId, ...auth } = state.auth;
+      return { ...state, auth };
+    };
+
+    it.each([
+      ['again after a logout', [logout(), login(1)]],
+      ['again after a second logout', [logout(), logout(), login(1)]],
+      ['after editing the account', [login(1)]],
+    ])('are kept for the same user logging in %s', (_name, actions) => {
+      const { entities } = after(login(1), load(true), ...actions);
+      expect(entities).toEqual({ ...initial.entities, ...loaded(true) });
+    });
+
+    it.each([
+      ['after a logout', [logout(), login(2)]],
+      ['without a logout', [login(2)]],
+      ['and the first one after that', [logout(), login(2), logout(), login(1)]],
+    ])('are dropped for another user logging in %s', (_name, actions) => {
+      const { entities } = after(login(1), load(true), ...actions);
+      expect(entities).toEqual({ ...initial.entities, ...loaded(false) });
+    });
+
+    it('are dropped when it is not known whose they are', () => {
+      const { entities } = rootReducer(loggedOutByOlderVersion(), login(1));
+      expect(entities).toEqual({ ...initial.entities, ...loaded(false) });
+    });
+
+    it('go back to what Pixiv is known to hold when a request is cut off', () => {
+      const open = after(
+        login(1),
+        load(true),
+        unbookmarkNovel(2),
+        unfollowUser(3),
+      );
+      expect(open.entities.novels[2].is_bookmarked).toBe(false);
+      expect(open.entities.userProfiles[3].user.is_followed).toBe(false);
+      const { entities } = rootReducer(open, logout());
+      expect(entities).toEqual({ ...initial.entities, ...loaded(true) });
     });
   });
 });
@@ -280,6 +316,22 @@ describe('switching accounts in the running app', () => {
     pixiv.illustNew.mockResolvedValueOnce(feed([202]));
     await act(async () => store.dispatch(fetchNewIllusts()));
     expect(store.getState().newIllusts.items).toEqual([202]);
+  });
+
+  it('keeps the likes of a user who logs in again after the session expired', async () => {
+    pixiv.illustFollow.mockResolvedValueOnce(feed([101, 102]));
+    pixiv.bookmarkIllust.mockResolvedValueOnce({});
+    await logIn(1);
+    await act(async () => store.dispatch(bookmarkIllust(101)));
+    pixiv.refreshAccessToken.mockRejectedValueOnce({ error: 'invalid_grant' });
+    await act(async () => store.dispatch(refreshAccessToken('refresh-1')));
+    expect(store.getState().auth.user).toBeNull();
+
+    pixiv.illustFollow.mockResolvedValueOnce(feed([103]));
+    await logIn(1);
+    const { illusts } = store.getState().entities;
+    expect(illusts[101].is_bookmarked).toBe(true);
+    expect(illusts[102].is_bookmarked).toBe(false);
   });
 
   it('can like a work whose like was still running at logout', async () => {

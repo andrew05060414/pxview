@@ -10,7 +10,9 @@ import {
   addSearchHistory,
   clearSearchHistory,
 } from '../../src/common/actions/searchHistory';
+import { logout } from '../../src/common/actions/auth';
 import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
+import { addBrowsingHistoryNovels } from '../../src/common/actions/browsingHistoryNovels';
 import { AUTH_LOGIN, BOOKMARK_ILLUST } from '../../src/common/constants/actionTypes';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -275,6 +277,40 @@ describe('app state file on Android', () => {
     expect(app.store.getState().auth.user.id).toBe('9');
     expect(history(app)).toEqual(['old']);
   });
+
+  test.each([
+    ['still there for the same user', '7', true],
+    ['gone for another user', '8', false],
+  ])(
+    'after an expired session and a restart, the likes in the history are %s',
+    async (_name, id, isBookmarked) => {
+      const { store } = await launchLoggedIn();
+      store.dispatch({
+        type: 'LOADED',
+        payload: {
+          entities: {
+            novels: { 1: { id: 1, user: 2, is_bookmarked: true } },
+            users: { 2: { id: 2, is_followed: true } },
+          },
+        },
+      });
+      store.dispatch(addBrowsingHistoryNovels(1));
+      store.dispatch(logout());
+      await tick(5000);
+      kill();
+
+      const next = await launch();
+      expect(next.store.getState().auth.user).toBeNull();
+      next.store.dispatch({
+        ...login,
+        payload: { ...login.payload, user: { ...login.payload.user, id } },
+      });
+      const { entities, browsingHistoryNovels } = next.store.getState();
+      expect(browsingHistoryNovels.items).toEqual([1]);
+      expect(entities.novels[1].is_bookmarked).toBe(isBookmarked);
+      expect(entities.users[2].is_followed).toBe(isBookmarked);
+    },
+  );
 
   test('a full disk leaves the saved state alone, and the next save repairs it', async () => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});

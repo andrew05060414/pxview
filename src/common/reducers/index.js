@@ -1,7 +1,7 @@
 import { combineReducers } from 'redux';
 import { reducer as network } from 'react-native-offline';
 import { AUTH_LOGIN, AUTH_LOGOUT } from '../constants/actionTypes';
-import entities from './entities';
+import entities, { clearFlags } from './entities';
 import bookmarkLibrary from './bookmarkLibrary';
 import followingInsights from './followingInsights';
 import aiSettings from './aiSettings';
@@ -180,6 +180,12 @@ const isAccountChange = (state, { type, payload }) =>
   type === AUTH_LOGOUT.SUCCESS ||
   (type === AUTH_LOGIN.SUCCESS && payload.user.id !== state.auth?.user?.id);
 
+// The likes and follows of loaded works outlive a logout, as an expired session
+// ends in one too and the history stays: the same user gets them back.
+const isOtherUser = ({ auth }, { type, payload }) =>
+  type === AUTH_LOGIN.SUCCESS &&
+  payload.user.id !== (auth?.user?.id ?? auth?.lastUserId);
+
 export default function rootReducer(state, action) {
   if (!state || !isAccountChange(state, action)) {
     return combinedReducer(state, action);
@@ -189,5 +195,8 @@ export default function rootReducer(state, action) {
   Object.keys(accountReducers).forEach((slice) => {
     delete deviceState[slice];
   });
+  if (isOtherUser(state, action)) {
+    deviceState.entities = clearFlags(state.entities);
+  }
   return combinedReducer(deviceState, action);
 }

@@ -93,6 +93,44 @@ const answerFlag = (state, type, id, { meta }, isAccepted) => {
   return setFlag({ ...state, pendingFlags }, type, id, shown);
 };
 
+export function clearFlags(state) {
+  return {
+    ...state,
+    illusts: Object.keys(state.illusts).reduce((prev, key) => {
+      prev[key] = {
+        ...state.illusts[key],
+        is_bookmarked: false,
+      };
+      return prev;
+    }, {}),
+    novels: Object.keys(state.novels).reduce((prev, key) => {
+      prev[key] = {
+        ...state.novels[key],
+        is_bookmarked: false,
+      };
+      return prev;
+    }, {}),
+    users: Object.keys(state.users).reduce((prev, key) => {
+      prev[key] = {
+        ...state.users[key],
+        is_followed: false,
+      };
+      return prev;
+    }, {}),
+    userProfiles: Object.keys(state.userProfiles).reduce((prev, key) => {
+      prev[key] = {
+        ...state.userProfiles[key],
+        user: {
+          ...state.userProfiles[key].user,
+          is_followed: false,
+        },
+      };
+      return prev;
+    }, {}),
+    pendingFlags: {},
+  };
+}
+
 export default function entities(
   state = {
     illusts: {},
@@ -174,41 +212,11 @@ export default function entities(
     case UNFOLLOW_USER.FAILURE:
       return answerFlag(state, 'users', userId, action, false);
     case AUTH_LOGOUT.SUCCESS:
-      return {
-        ...state,
-        illusts: Object.keys(state.illusts).reduce((prev, key) => {
-          prev[key] = {
-            ...state.illusts[key],
-            is_bookmarked: false,
-          };
-          return prev;
-        }, {}),
-        novels: Object.keys(state.novels).reduce((prev, key) => {
-          prev[key] = {
-            ...state.novels[key],
-            is_bookmarked: false,
-          };
-          return prev;
-        }, {}),
-        users: Object.keys(state.users).reduce((prev, key) => {
-          prev[key] = {
-            ...state.users[key],
-            is_followed: false,
-          };
-          return prev;
-        }, {}),
-        userProfiles: Object.keys(state.userProfiles).reduce((prev, key) => {
-          prev[key] = {
-            ...state.userProfiles[key],
-            user: {
-              ...state.userProfiles[key].user,
-              is_followed: false,
-            },
-          };
-          return prev;
-        }, {}),
-        pendingFlags: {},
-      };
+      // The open requests are cut off, so their answers never arrive.
+      return Object.values(state.pendingFlags).reduce(
+        (prev, { type, id, saved }) => setFlag(prev, type, id, saved),
+        { ...state, pendingFlags: {} },
+      );
     default:
       return state;
   }
