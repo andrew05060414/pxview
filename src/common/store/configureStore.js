@@ -819,7 +819,9 @@ export default function configureStore(options = {}) {
   // timers until it comes back.
   AppState.addEventListener('change', (nextAppState) => {
     if (nextAppState !== 'active') {
-      persistor.flush();
+      // After the listeners that follow, which can still change the state: the
+      // novel reader saves the place on the page.
+      Promise.resolve().then(() => persistor.flush());
     }
   });
   if (module.hot) {

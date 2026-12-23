@@ -19,6 +19,7 @@ import * as modalActionCreators from '../../common/actions/modal';
 import { makeGetParsedNovelText } from '../../common/selectors';
 import { MODAL_TYPES, READING_DIRECTION_TYPES } from '../../common/constants';
 import { READING_PROGRESS } from '../../common/constants/actionTypes';
+import { TOP_OF_PAGE } from '../../common/helpers/novelReadingPosition';
 import { globalStyles } from '../../styles';
 
 const FLOATING_BOOKMARK_SIZE = 48;
@@ -99,25 +100,41 @@ export const resolveInitialNovelPageIndex = ({
   );
 };
 
+// The page and the place on it where the reader stopped. A page that is gone
+// has no such place, the last one is then opened at its top.
+const getOpenState = (props) => {
+  const { parsedNovelText, savedPage, savedBlock, savedOffset } = props;
+  const index = resolveInitialNovelPageIndex(props);
+  const hasSavedPage = parsedNovelText && savedPage < parsedNovelText.length;
+  return {
+    index,
+    openPosition: {
+      index,
+      block: (hasSavedPage && savedBlock) || 0,
+      offset: (hasSavedPage && savedOffset) || 0,
+    },
+  };
+};
+
 class NovelReader extends Component {
   constructor(props) {
     super(props);
-    const {
-      novelReadingDirection,
-      parsedNovelText,
-      savedPage,
-      savedPageIndex,
-    } = props;
-    const index = resolveInitialNovelPageIndex({
-      parsedNovelText,
-      savedPage,
-      savedPageIndex,
-      novelReadingDirection,
-    });
     this.state = {
-      index,
+      ...getOpenState(props),
+      hasText: Boolean(props.parsedNovelText),
       showHeader: false,
     };
+    // Where each page was left, by its index in the list.
+    this.positions = {};
+  }
+
+  // The viewer has to start on the right page, so not after its first render.
+  static getDerivedStateFromProps(props, state) {
+    const hasText = Boolean(props.parsedNovelText);
+    if (hasText === state.hasText) {
+      return null;
+    }
+    return hasText ? { hasText, ...getOpenState(props) } : { hasText };
   }
 
   componentDidMount() {
@@ -129,25 +146,6 @@ class NovelReader extends Component {
       fetchNovelText(novelId, true);
     }
     this.fetchMissingNovelItem();
-  }
-
-  componentDidUpdate(prevProps) {
-    const {
-      novelReadingDirection,
-      parsedNovelText,
-      savedPage,
-      savedPageIndex,
-    } = this.props;
-    const { parsedNovelText: prevParsedNovelText } = prevProps;
-    if (parsedNovelText && !prevParsedNovelText) {
-      const index = resolveInitialNovelPageIndex({
-        parsedNovelText,
-        savedPage,
-        savedPageIndex,
-        novelReadingDirection,
-      });
-      this.setState({ index });
-    }
   }
 
   // The heart needs the novel itself to know and to change its like state.
@@ -165,25 +163,61 @@ class NovelReader extends Component {
     this.fetchMissingNovelItem();
   };
 
-  handleOnIndexChange = (index) => {
+  getPagePosition(index) {
+    const { openPosition } = this.state;
+    return (
+      this.positions[index] ||
+      (openPosition.index === index ? openPosition : TOP_OF_PAGE)
+    );
+  }
+
+  saveProgress(index) {
     const {
       novelId,
       novelReadingDirection,
       parsedNovelText,
+      savedPage,
+      savedPageIndex,
+      savedBlock,
+      savedOffset,
       dispatch,
     } = this.props;
-    this.setState({ index });
+    const { block, offset } = this.getPagePosition(index);
+    const page = mirrorForDirection(
+      index,
+      parsedNovelText.length,
+      novelReadingDirection,
+    );
+    const hasSaved =
+      Number.isFinite(savedPage) || Number.isFinite(savedPageIndex);
+    if (
+      page === (hasSaved ? savedPage : 0) &&
+      block === (savedBlock || 0) &&
+      offset === (savedOffset || 0)
+    ) {
+      return;
+    }
     dispatch({
       type: READING_PROGRESS.SET,
       payload: {
         novelId,
-        page: mirrorForDirection(
-          index,
-          parsedNovelText.length,
-          novelReadingDirection,
-        ),
+        page,
+        ...(block || offset ? { block, offset } : null),
       },
     });
+  }
+
+  handleOnPositionChange = (index, position) => {
+    this.positions[index] = position;
+    // The pages next to the shown one are mounted too.
+    if (index === this.state.index && this.props.parsedNovelText) {
+      this.saveProgress(index);
+    }
+  };
+
+  handleOnIndexChange = (index) => {
+    this.setState({ index });
+    this.saveProgress(index);
   };
 
   handleOnPressPageLink = (page) => {
@@ -196,11 +230,17 @@ class NovelReader extends Component {
       Math.max(parsedPage, 1),
       parsedNovelText.length,
     );
-    this.handleOnIndexChange(
-      novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-        ? parsedNovelText.length - targetPage
-        : targetPage - 1,
+    const index = mirrorForDirection(
+      targetPage - 1,
+      parsedNovelText.length,
+      novelReadingDirection,
     );
+    // The page shown so far is no longer the one that was opened.
+    this.positions[this.state.index] = this.getPagePosition(this.state.index);
+    const openPosition = { index, ...TOP_OF_PAGE };
+    this.positions[index] = openPosition;
+    this.setState({ openPosition });
+    this.handleOnIndexChange(index);
   };
 
   handleOnPressOpenSettings = () => {
@@ -286,7 +326,7 @@ class NovelReader extends Component {
       i18n,
       theme,
     } = this.props;
-    const { index, showHeader } = this.state;
+    const { index, openPosition, showHeader } = this.state;
     const hasCachedText = Boolean(novelText && novelText.text);
     const isLoading =
       (!hasCachedText && (!novelText || !novelText.loaded || novelText.loading)) ||
@@ -323,6 +363,8 @@ class NovelReader extends Component {
             debugInfo={novelText && novelText.debugInfo}
             embeddedImages={novelText && novelText.embeddedImages}
             index={index}
+            openPosition={openPosition}
+            onPositionChange={this.handleOnPositionChange}
             fontSize={fontSize}
             lineHeight={lineHeight}
             windowWidth={this.props.windowWidth}
@@ -374,6 +416,7 @@ export default withWindowWidth(
             const novelId = props.novelId || props.route.params.novelId;
             const novelItem =
               entities && entities.novels && entities.novels[novelId];
+            const progress = readingProgress[novelId] || {};
             return {
               novelText: novelText[novelId],
               novelId,
@@ -386,14 +429,10 @@ export default withWindowWidth(
                 readingSettings.sliderPercentageSide ||
                 readingSettings.sliderSide ||
                 'right',
-              savedPage:
-                readingProgress[novelId] != null
-                  ? readingProgress[novelId].page
-                  : null,
-              savedPageIndex:
-                readingProgress[novelId] != null
-                  ? readingProgress[novelId].pageIndex
-                  : null,
+              savedPage: progress.page,
+              savedPageIndex: progress.pageIndex,
+              savedBlock: progress.block,
+              savedOffset: progress.offset,
             };
           };
         },
