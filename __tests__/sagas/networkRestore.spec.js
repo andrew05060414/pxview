@@ -1,5 +1,6 @@
 import { put, select, take } from 'redux-saga/effects';
-import { refreshAccessToken } from '../../src/common/actions/auth';
+import { runSaga, stdChannel } from 'redux-saga';
+import { logout, refreshAccessToken } from '../../src/common/actions/auth';
 import {
   AUTH_LOGOUT,
   AUTH_REFRESH_ACCESS_TOKEN,
@@ -14,22 +15,17 @@ import { fetchTrendingNovelTags } from '../../src/common/actions/trendingNovelTa
 import { fetchRanking } from '../../src/common/actions/ranking';
 import {
   NETWORK_SAGA_OPTIONS,
+  handleNetworkRestore,
   watchNetworkRestore,
 } from '../../src/common/sagas/networkRestore';
 
 const CONNECTION_CHANGE = '@@network-connectivity/CONNECTION_CHANGE';
 
-const nextConnectionChange = (generator, payload) => {
-  expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
-  return generator.next({ payload });
-};
-
 describe('watchNetworkRestore', () => {
   it('refreshes failed lists when connectivity changes from offline to online', () => {
-    const generator = watchNetworkRestore();
+    const generator = handleNetworkRestore();
 
-    nextConnectionChange(generator, false);
-    expect(generator.next({ payload: true }).value).toEqual(select());
+    expect(generator.next().value).toEqual(select());
 
     const state = {
       recommendedIllusts: { error: true },
@@ -72,14 +68,13 @@ describe('watchNetworkRestore', () => {
         ),
       ),
     );
-    expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
+    expect(generator.next().done).toBe(true);
   });
 
   it('continues with the page that failed in lists that are already loaded', () => {
-    const generator = watchNetworkRestore();
+    const generator = handleNetworkRestore();
 
-    nextConnectionChange(generator, false);
-    generator.next({ payload: true });
+    generator.next();
 
     const failedPage = { error: true, loaded: true, nextUrl: 'page-2' };
     const state = {
@@ -97,14 +92,13 @@ describe('watchNetworkRestore', () => {
     expect(generator.next().value).toEqual(
       put(fetchRanking('week', { date: '2026-01-01' }, 'page-2', false)),
     );
-    expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
+    expect(generator.next().done).toBe(true);
   });
 
   it('keeps the visibility filter of the followed feeds', () => {
-    const generator = watchNetworkRestore();
+    const generator = handleNetworkRestore();
 
-    nextConnectionChange(generator, false);
-    generator.next({ payload: true });
+    generator.next();
 
     const state = {
       followingUserIllusts: { error: true, options: { restrict: 'private' } },
@@ -117,7 +111,7 @@ describe('watchNetworkRestore', () => {
     expect(generator.next().value).toEqual(
       put(fetchFollowingUserNovels({ restrict: 'public' }, undefined, true)),
     );
-    expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
+    expect(generator.next().done).toBe(true);
   });
 
   it('does not refresh when the connection remains online', () => {
@@ -139,10 +133,9 @@ describe('watchNetworkRestore', () => {
   });
 
   it('re-authenticates before refreshing errored lists when needsTokenRefresh is true', () => {
-    const generator = watchNetworkRestore();
+    const generator = handleNetworkRestore();
 
-    nextConnectionChange(generator, false);
-    expect(generator.next({ payload: true }).value).toEqual(select());
+    expect(generator.next().value).toEqual(select());
 
     const preRefreshState = {
       auth: {
@@ -158,7 +151,6 @@ describe('watchNetworkRestore', () => {
     expect(generator.next().value).toEqual(
       take([
         AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
-        AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
         AUTH_LOGOUT.SUCCESS,
       ]),
     );
@@ -173,11 +165,10 @@ describe('watchNetworkRestore', () => {
     ).toEqual(put(fetchRecommendedIllusts(undefined, undefined, true)));
   });
 
-  it('does not refresh lists if re-authentication fails or user logged out before reconnect', () => {
-    const generator = watchNetworkRestore();
+  it('does not refresh lists if the user logged out before the token arrived', () => {
+    const generator = handleNetworkRestore();
 
-    nextConnectionChange(generator, false);
-    expect(generator.next({ payload: true }).value).toEqual(select());
+    expect(generator.next().value).toEqual(select());
     expect(
       generator.next({
         auth: { user: { id: 123, refreshToken: 'rt-1' }, needsTokenRefresh: true },
@@ -187,12 +178,63 @@ describe('watchNetworkRestore', () => {
     expect(generator.next().value).toEqual(
       take([
         AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
-        AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
         AUTH_LOGOUT.SUCCESS,
       ]),
     );
-    expect(generator.next({ type: AUTH_LOGOUT.SUCCESS }).value).toEqual(
-      take(CONNECTION_CHANGE),
-    );
+    expect(generator.next({ type: AUTH_LOGOUT.SUCCESS }).done).toBe(true);
+  });
+
+  describe('while the token is refreshed', () => {
+    const failedToken = {
+      type: AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
+    };
+    const start = () => {
+      const channel = stdChannel();
+      const dispatched = [];
+      const state = {
+        auth: { user: { refreshToken: 'rt-1' }, needsTokenRefresh: true },
+        recommendedIllusts: { error: true },
+      };
+      runSaga(
+        {
+          channel,
+          dispatch: (action) => dispatched.push(action),
+          getState: () => state,
+        },
+        watchNetworkRestore,
+      );
+      const connect = (payload) =>
+        channel.put({ type: CONNECTION_CHANGE, payload });
+      connect(false);
+      connect(true);
+      return { channel, connect, dispatched };
+    };
+    const lists = fetchRecommendedIllusts(undefined, undefined, true);
+    const token = refreshAccessToken('rt-1');
+
+    it('loads the lists after a later refresh succeeded', () => {
+      const { channel, dispatched } = start();
+      channel.put(failedToken);
+      expect(dispatched).toEqual([token]);
+      channel.put({ type: AUTH_REFRESH_ACCESS_TOKEN.SUCCESS });
+      expect(dispatched).toEqual([token, lists]);
+    });
+
+    it('starts again when the connection was lost once more', () => {
+      const { channel, connect, dispatched } = start();
+      connect(false);
+      channel.put(failedToken);
+      connect(true);
+      expect(dispatched).toEqual([token, token]);
+      channel.put({ type: AUTH_REFRESH_ACCESS_TOKEN.SUCCESS });
+      expect(dispatched).toEqual([token, token, lists]);
+    });
+
+    it('loads nothing after a logout', () => {
+      const { channel, dispatched } = start();
+      channel.put(logout());
+      channel.put({ type: AUTH_REFRESH_ACCESS_TOKEN.SUCCESS });
+      expect(dispatched).toEqual([token]);
+    });
   });
 });

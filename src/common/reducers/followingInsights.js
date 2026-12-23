@@ -78,8 +78,18 @@ export default function followingInsights(state = initState, action) {
         cancelRequested: false,
         error: action.payload.error,
       };
-    case AUTH_LOGOUT.SUCCESS:
-    case AUTH_LOGIN.SUCCESS:
+    case AUTH_LOGOUT.SUCCESS: {
+      const keptForUserId = action.payload?.expiredUserId;
+      return keptForUserId
+        ? { ...state, syncing: false, cancelRequested: false, keptForUserId }
+        : initState;
+    }
+    case AUTH_LOGIN.SUCCESS: {
+      const { keptForUserId, ...insights } = state;
+      return keptForUserId && keptForUserId === String(action.payload.user.id)
+        ? insights
+        : initState;
+    }
     case FOLLOWING_INSIGHTS.CLEAR:
       return initState;
     case REHYDRATE: {

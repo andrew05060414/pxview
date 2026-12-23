@@ -354,11 +354,12 @@ const App = ({ testTarget }) => {
             {renderComponent}
             <FlashMessage />
             <ModalRoot />
-            <PXSnackbar />
             {isExpBuild() ? <ExpToastProbe /> : null}
           </View>
         </NavigationContainer>
       )}
+      {/* also while loading, where an expired session is noticed */}
+      <PXSnackbar />
     </PaperProvider>
   );
 };

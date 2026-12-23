@@ -89,12 +89,18 @@ export default function classifications(state = initState, action) {
         classifying: false,
         error: action.payload.error,
       };
-    case AUTH_LOGOUT.SUCCESS:
-    case AUTH_LOGIN.SUCCESS:
-      return {
-        ...initState,
-        categories: state.categories,
-      };
+    case AUTH_LOGOUT.SUCCESS: {
+      const keptForUserId = action.payload?.expiredUserId;
+      return keptForUserId
+        ? { ...state, classifying: false, keptForUserId }
+        : { ...initState, categories: state.categories };
+    }
+    case AUTH_LOGIN.SUCCESS: {
+      const { keptForUserId, ...kept } = state;
+      return keptForUserId && keptForUserId === String(action.payload.user.id)
+        ? kept
+        : { ...initState, categories: state.categories };
+    }
     case REHYDRATE: {
       const persisted = action.payload && action.payload.classifications;
       if (!persisted || typeof persisted !== 'object') {

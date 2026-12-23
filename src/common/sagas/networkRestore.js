@@ -1,4 +1,4 @@
-import { put, select, take } from 'redux-saga/effects';
+import { cancel, fork, put, select, take } from 'redux-saga/effects';
 import { refreshAccessToken } from '../actions/auth';
 import {
   AUTH_LOGOUT,
@@ -39,15 +39,15 @@ const getRetryArgs = ({ loaded, nextUrl }) =>
  *
  * Lists whose last request succeeded are not re-fetched.
  */
-function* handleNetworkRestore() {
+export function* handleNetworkRestore() {
   let state = yield select();
 
   const refreshToken = state?.auth?.user?.refreshToken;
   if (refreshToken && state?.auth?.needsTokenRefresh) {
     yield put(refreshAccessToken(refreshToken));
+    // A failed refresh is repeated by keepAccessTokenFresh.
     const authResult = yield take([
       AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
-      AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
       AUTH_LOGOUT.SUCCESS,
     ]);
     if (authResult.type !== AUTH_REFRESH_ACCESS_TOKEN.SUCCESS) {
@@ -140,12 +140,17 @@ function* handleNetworkRestore() {
 
 export function* watchNetworkRestore() {
   let wasConnected = true; // assume connected on start
+  let restoreTask = null;
   while (true) {
     const action = yield take(CONNECTION_CHANGE);
     const isConnected = action.payload;
+    if (!isConnected && restoreTask) {
+      yield cancel(restoreTask);
+      restoreTask = null;
+    }
     if (isConnected && !wasConnected) {
       // Transitioned from offline -> online
-      yield* handleNetworkRestore();
+      restoreTask = yield fork(handleNetworkRestore);
     }
     wasConnected = isConnected;
   }

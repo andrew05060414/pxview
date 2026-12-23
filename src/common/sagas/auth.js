@@ -10,7 +10,6 @@ import {
   delay,
 } from 'redux-saga/effects';
 import { DeviceEventEmitter } from 'react-native';
-import moment from 'moment';
 import { REHYDRATE } from 'redux-persist';
 import { FOREGROUND, BACKGROUND } from '../store/appStateEnhancer';
 import {
@@ -111,7 +110,7 @@ export function* handleRefreshAccessToken(refreshToken) {
     yield put(refreshAccessTokenFailure());
     if (isInvalidCredentialsError(err)) {
       yield call(notifySessionExpired);
-      yield put(logout());
+      yield put(logout(currentUser.id));
     }
   }
   return null;
@@ -139,6 +138,7 @@ export function* keepAccessTokenFresh(firstDelayMilisecond, failures = 0) {
   while (true) {
     const authUser = yield select(getAuthUser);
     if (authUser) {
+      const startedAt = Date.now();
       // cancel scheduleRefreshAccessToken if app state changed to background
       const { background, refreshResult } = yield race({
         background: take(BACKGROUND),
@@ -151,13 +151,9 @@ export function* keepAccessTokenFresh(firstDelayMilisecond, failures = 0) {
       // wait for app back to foreground before scheduleRefreshAccessToken
       if (background && background.type === BACKGROUND) {
         yield take(FOREGROUND);
-        const auth = yield select(getAuth);
-        const now = moment();
-        const end = moment(auth.timestamp);
-        const duration = moment.duration(now.diff(end));
-        const ms = duration.asMilliseconds();
+        const waited = Date.now() - startedAt;
         // negative: the clock was set back, so the age of the token is unknown
-        delayMilisecond = ms < 0 ? 0 : delayMilisecond - ms;
+        delayMilisecond = waited < 0 ? 0 : delayMilisecond - waited;
       } else if (refreshResult && refreshResult.type === AUTH_LOGOUT.SUCCESS) {
         return;
       } else if (

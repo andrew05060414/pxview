@@ -950,6 +950,17 @@ describe('cold start of a logged-in user', () => {
     expect(pixiv.authInfo()).toBeNull();
   });
 
+  test('a revoked session names its user, whose synced library is kept', async () => {
+    await launch({ timestamp: now - 30 * MINUTE });
+    tokenAnswers[0].resolve(answer(400, { error: 'invalid_grant' }));
+    await flush();
+
+    const logout = dispatched.find(
+      ({ type }) => type === AUTH_LOGOUT.SUCCESS,
+    );
+    expect(String(logout.payload.expiredUserId)).toBe('123');
+  });
+
   test('keeps the saved token when a Wi-Fi login page answers the refresh', async () => {
     await launch({ timestamp: now - 30 * MINUTE });
 
