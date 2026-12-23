@@ -15,11 +15,16 @@ const FLAGS = {
   users: 'is_followed',
 };
 
+// A user opened by a link may only be known from the profile.
+const getItem = (entities, type, id) =>
+  entities[type]?.[id] ||
+  (type === 'users' ? entities.userProfiles?.[id]?.user : undefined);
+
 const setFlag = (state, type, id, value) => {
   const flag = FLAGS[type];
   const item = state[type][id];
   const nextState =
-    item[flag] === value
+    !item || item[flag] === value
       ? state
       : {
           ...state,
@@ -41,14 +46,15 @@ const setFlag = (state, type, id, value) => {
 // Shows the change at once. Until Pixiv answers, pendingFlags keeps the value
 // it is known to hold (saved) and the open requests in the order of the taps.
 const requestFlag = (state, type, id, value, request) => {
-  if (!state[type][id]) {
+  const item = getItem(state, type, id);
+  if (!item) {
     return state;
   }
   const key = `${type}:${id}`;
   const pending = state.pendingFlags[key] || {
     type,
     id,
-    saved: state[type][id][FLAGS[type]],
+    saved: item[FLAGS[type]],
     requests: [],
   };
   return {
@@ -123,7 +129,7 @@ export default function entities(
     Object.keys(state.pendingFlags).forEach((key) => {
       const pending = state.pendingFlags[key];
       const { type, id } = pending;
-      const saved = action.payload.entities[type]?.[id]?.[FLAGS[type]];
+      const saved = getItem(action.payload.entities, type, id)?.[FLAGS[type]];
       if (typeof saved === 'boolean') {
         newState.pendingFlags = {
           ...newState.pendingFlags,
