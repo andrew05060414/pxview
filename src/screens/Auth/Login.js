@@ -6,6 +6,13 @@ import PKCE from '../../common/helpers/pkce';
 import { tokenRequest } from '../../common/actions/auth';
 import { SCREENS } from '../../common/constants';
 
+// Pixiv ends its login page with pixiv://account/login?code=...
+const getLoginCode = (url) => {
+  const [, code] =
+    /^pixiv:\/\/account\/login\?(?:.*&)?code=([^&#]+)/.exec(url) || [];
+  return code && decodeURIComponent(code);
+};
+
 const Login = ({ navigation, route }) => {
   const dispatch = useDispatch();
   const auth = useSelector((state) => state.auth);
@@ -50,6 +57,16 @@ const Login = ({ navigation, route }) => {
     }
   }, [isDeadEnd, navigation]);
 
+  // Take the code from the page itself. As a link it would leave the app, and
+  // if the official Pixiv app is installed, iOS may open that one instead.
+  const handleOnShouldStartLoadWithRequest = (request) => {
+    const code = getLoginCode(request.url);
+    if (code) {
+      navigation.setParams({ code });
+    }
+    return !code;
+  };
+
   if (!url) {
     return <Loader />;
   }
@@ -59,6 +76,8 @@ const Login = ({ navigation, route }) => {
       source={{
         uri: url,
       }}
+      originWhitelist={['http://*', 'https://*', 'intent:*', 'pixiv://*']}
+      onShouldStartLoadWithRequest={handleOnShouldStartLoadWithRequest}
     />
   );
 };

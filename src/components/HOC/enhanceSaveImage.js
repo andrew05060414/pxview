@@ -123,6 +123,25 @@ const enhanceSaveImage = (WrappedComponent) => {
       Linking.openSettings();
     };
 
+    showPermissionPrompt = (permissionName) => {
+      const { i18n } = this.props;
+      return Alert.alert(
+        i18n.formatString(
+          i18n.permissionPromptStorageToSaveImage,
+          permissionName,
+        ),
+        i18n.formatString(i18n.permissionPromptMessage, permissionName),
+        [
+          { text: i18n.permissionPromptLater },
+          {
+            text: i18n.permissionGrantAppSettings,
+            onPress: this.handleOnPressOpenAppSettings,
+          },
+        ],
+        { cancelable: false },
+      );
+    };
+
     getAlbumName = (
       workId,
       workTitle,
@@ -241,24 +260,7 @@ const enhanceSaveImage = (WrappedComponent) => {
           return null;
         }
         if (granted === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
-          return Alert.alert(
-            i18n.formatString(
-              i18n.permissionPromptStorageToSaveImage,
-              i18n.permissionStorage,
-            ),
-            i18n.formatString(
-              i18n.permissionPromptMessage,
-              i18n.permissionStorage,
-            ),
-            [
-              { text: i18n.permissionPromptLater },
-              {
-                text: i18n.permissionGrantAppSettings,
-                onPress: this.handleOnPressOpenAppSettings,
-              },
-            ],
-            { cancelable: false },
-          );
+          return this.showPermissionPrompt(i18n.permissionStorage);
         }
       }
       this.showToast(
@@ -285,7 +287,11 @@ const enhanceSaveImage = (WrappedComponent) => {
       } catch (err) {}
       saveBatchCounter += 1;
       const batchId = `${Date.now()}_${saveBatchCounter}`;
+      let isPhotoAccessDenied = false; // iOS
       await Promise.mapSeries(imageUrls, async (url, index) => {
+        if (isPhotoAccessDenied) {
+          return;
+        }
         const urlExtension = getExtensionFromUrl(url) || 'jpg';
         let fileName = this.getImageFileName(
           workId,
@@ -329,6 +335,7 @@ const enhanceSaveImage = (WrappedComponent) => {
           await this.saveToGallery(filePath, album);
           this.showToast(i18n.formatString(i18n.saveImageSuccess, fileName));
         } catch (err) {
+          isPhotoAccessDenied = err?.code === 'E_PHOTO_LIBRARY_AUTH_DENIED';
           this.showToast(i18n.formatString(i18n.saveImageError, fileName));
         } finally {
           if (filePath && typeof RNFetchBlob.fs.unlink === 'function') {
@@ -343,6 +350,9 @@ const enhanceSaveImage = (WrappedComponent) => {
           }
         }
       });
+      if (isPhotoAccessDenied) {
+        this.showPermissionPrompt(i18n.permissionPhotos);
+      }
       return null;
     };
 

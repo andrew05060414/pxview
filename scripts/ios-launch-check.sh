@@ -1,0 +1,254 @@
+#!/usr/bin/env sh
+# Checks that a Release simulator build really runs on an iPhone.
+#
+#   scripts/ios-launch-check.sh path/to/PxViewR.app [output-dir]
+#
+# It creates its own simulator, starts the app, opens the test screens that
+# need no login, and deletes the simulator again. It fails when the app
+# crashes, or when a screen does not show up. Screenshots, the app's log,
+# crash reports and summary.txt end up in output-dir.
+#
+# PXVIEW_IOS_SIMULATOR="iPhone 15" picks another device type.
+set -u
+
+APP_PATH="${1:-}"
+OUTPUT_DIR="${2:-ios-launch-check}"
+SCREEN_TIMEOUT="${PXVIEW_IOS_SCREEN_TIMEOUT:-90}"
+SETTLE_SECONDS="${PXVIEW_IOS_SETTLE_SECONDS:-6}"
+CRASH_REPORT_TIMEOUT="${PXVIEW_IOS_CRASH_REPORT_TIMEOUT:-30}"
+
+HELPER="$(CDPATH= cd -- "$(dirname "$0")" && pwd)/ios-launch-check.js"
+CRASH_REPORTS="$HOME/Library/Logs/DiagnosticReports"
+PROCESS_NAME="PxViewR"
+TEST_BUNDLE_ID="com.utopia.pxviewr.exp"
+
+device=""
+log_pid=""
+failures=0
+previous_screenshot=""
+
+say() {
+  echo "$*"
+  echo "$*" >>"$OUTPUT_DIR/summary.txt"
+}
+
+fail() {
+  failures=$((failures + 1))
+  say "FAIL  $*"
+}
+
+stop() {
+  fail "$*"
+  exit 1
+}
+
+# macOS has no timeout(1), and simctl sometimes hangs on CI machines.
+with_timeout() {
+  limit=$(($1 * 5))
+  shift
+  "$@" &
+  command_pid=$!
+  while kill -0 "$command_pid" 2>/dev/null; do
+    if [ "$limit" -le 0 ]; then
+      echo "Timed out: $*" >&2
+      kill -9 "$command_pid" 2>/dev/null
+      wait "$command_pid" 2>/dev/null
+      return 124
+    fi
+    limit=$((limit - 1))
+    sleep 0.2
+  done
+  wait "$command_pid"
+}
+
+new_crash_reports() {
+  find "$CRASH_REPORTS" -name "$PROCESS_NAME*.ips" -newer "$1" 2>/dev/null
+}
+
+cleanup() {
+  status=$?
+  trap - EXIT INT TERM HUP
+  [ -n "$log_pid" ] && kill "$log_pid" 2>/dev/null
+  if [ -n "$device" ]; then
+    if [ "$failures" -gt 0 ] || [ "$status" -ne 0 ]; then
+      cp "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" "$OUTPUT_DIR/" 2>/dev/null
+    fi
+    with_timeout 60 xcrun simctl shutdown "$device" 2>/dev/null
+    with_timeout 60 xcrun simctl delete "$device"
+  fi
+  rm -rf "$work_dir"
+  exit "$status"
+}
+
+# These two print the reason of a failure, so that the CI log is enough.
+print_crashes() {
+  new_crash_reports "$1" | while IFS= read -r report; do
+    cp "$report" "$OUTPUT_DIR/"
+    node "$HELPER" crash-summary "$report"
+  done
+}
+
+print_log_errors() {
+  echo "--- last errors in app.log ---"
+  grep -iE "exception|fatal|error" "$OUTPUT_DIR/app.log" | tail -n 30 | cut -c 1-1000
+  echo "---"
+}
+
+# launch <bundle id> [arguments]: sets app_pid
+launch() {
+  app_pid=""
+  touch "$launch_marker"
+  for attempt in 1 2 3; do
+    # prints "<bundle id>: <pid>"; a simulated app is a normal process here
+    launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$@")"
+    app_pid="$(printf '%s\n' "$launched" | sed -n 's/^.*: \([0-9][0-9]*\)$/\1/p')"
+    [ -n "$app_pid" ] && return 0
+    echo "simctl launch failed (attempt $attempt)"
+    sleep 5
+  done
+  return 1
+}
+
+is_alive() {
+  kill -0 "$app_pid" 2>/dev/null
+}
+
+# check <name> <expected route, or empty> <bundle id> [arguments]
+check() {
+  name=$1
+  expected=$2
+  shift 2
+  screenshot="$OUTPUT_DIR/$name.png"
+  shown=""
+
+  rm -f "$shown_screen_file"
+  if ! launch "$@"; then
+    fail "$name: simctl could not start the app"
+    return
+  fi
+
+  if [ -n "$expected" ]; then
+    waited=0
+    while is_alive && [ "$waited" -lt "$SCREEN_TIMEOUT" ]; do
+      shown="$(cat "$shown_screen_file" 2>/dev/null)"
+      [ "${shown%%/*}" = "$expected" ] && break
+      sleep 1
+      waited=$((waited + 1))
+    done
+  fi
+  # a crash is often a little later than the first picture
+  sleep "$SETTLE_SECONDS"
+
+  if ! is_alive; then
+    fail "$name: the app crashed"
+    # macOS writes the report some seconds later
+    waited=0
+    while [ -z "$(new_crash_reports "$launch_marker")" ] && [ "$waited" -lt "$CRASH_REPORT_TIMEOUT" ]; do
+      sleep 1
+      waited=$((waited + 1))
+    done
+    print_crashes "$launch_marker"
+    print_log_errors
+    return
+  fi
+  with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$screenshot" >/dev/null 2>&1 ||
+    say "WARN  $name: no screenshot"
+
+  if [ "${shown%%/*}" != "$expected" ]; then
+    fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"
+    print_log_errors
+  elif [ -n "$expected" ] && [ -n "$previous_screenshot" ] && cmp -s "$previous_screenshot" "$screenshot"; then
+    fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn"
+  else
+    say "ok    $name"
+  fi
+  [ -n "$expected" ] && previous_screenshot="$screenshot"
+}
+
+if [ -z "$APP_PATH" ]; then
+  echo "Usage: $0 path/to/PxViewR.app [output-dir]" >&2
+  exit 2
+fi
+mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR="$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)"
+: >"$OUTPUT_DIR/summary.txt"
+work_dir="$(mktemp -d)"
+launch_marker="$work_dir/launched"
+start_marker="$work_dir/started"
+touch "$start_marker"
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+[ -f "$APP_PATH/Info.plist" ] || stop "$APP_PATH is not a built app"
+# Without it the app waits for a Metro server that does not exist.
+[ -s "$APP_PATH/main.jsbundle" ] || stop "$APP_PATH has no main.jsbundle, build the Release configuration"
+APP_BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw -o - "$APP_PATH/Info.plist")" ||
+  stop "cannot read the bundle id of $APP_PATH"
+
+# The test screens work only under their own bundle id. Building the app a
+# second time for that takes 15 minutes, and changing the id in a copy is
+# enough: iOS and the app read it from Info.plist at run time only, and nothing
+# in the app is tied to it (no entitlements, app groups, extensions or push).
+# Info.plist is part of the signature, so sign again: frameworks first, since
+# the signature of the app covers theirs. "-" needs no certificate, and the
+# simulator accepts it. Without entitlements there is no keychain, exactly as
+# in the CI build; the app uses it only for the optional PXRead reporter.
+test_app="$work_dir/PxViewR.app"
+cp -R "$APP_PATH" "$test_app"
+plutil -replace CFBundleIdentifier -string "$TEST_BUNDLE_ID" "$test_app/Info.plist" ||
+  stop "cannot change the bundle id"
+xattr -cr "$test_app"
+for framework in "$test_app"/Frameworks/*; do
+  [ -e "$framework" ] || continue
+  codesign --force --sign - --timestamp=none "$framework" || stop "cannot sign $framework"
+done
+codesign --force --sign - --timestamp=none "$test_app" || stop "cannot sign the test app"
+
+# prints "<device type> <runtime>"
+with_timeout 180 xcrun simctl list -j >"$work_dir/simulators.json" || stop "simctl does not work"
+sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+simulator="$(node "$HELPER" pick-simulator "$work_dir/simulators.json" "$sdk_version")" ||
+  stop "no usable iPhone simulator"
+say "Simulator: $simulator"
+device="$(with_timeout 120 xcrun simctl create "PxViewR launch check" "${simulator% *}" "${simulator#* }")" ||
+  stop "cannot create a simulator"
+
+# The first start of a new simulator takes minutes on a CI machine.
+with_timeout 600 xcrun simctl bootstatus "$device" -b || stop "the simulator did not start"
+# always the same clock and battery, so that screenshots can be compared
+with_timeout 60 xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100
+xcrun simctl spawn "$device" log stream --level info --style compact \
+  --predicate "process == \"$PROCESS_NAME\"" >"$OUTPUT_DIR/app.log" 2>&1 &
+log_pid=$!
+
+for app in "$APP_PATH" "$test_app"; do
+  with_timeout 180 xcrun simctl install "$device" "$app" ||
+    with_timeout 180 xcrun simctl install "$device" "$app" ||
+    stop "cannot install $app"
+done
+container="$(xcrun simctl get_app_container "$device" "$TEST_BUNDLE_ID" data)" ||
+  stop "cannot find the data of the test app"
+# written by reportShownScreen() in src/common/helpers/expTestHarness.js
+shown_screen_file="$container/Library/Caches/exp-shown-screen.txt"
+
+check app "" "$APP_BUNDLE_ID"
+# Before the test screens: they log a mock user in, and the app remembers it.
+check login Auth "$TEST_BUNDLE_ID"
+check home Main "$TEST_BUNDLE_ID" -test_screen home
+check search SearchResult "$TEST_BUNDLE_ID" -test_screen search
+check detail Detail "$TEST_BUNDLE_ID" -test_screen detail
+check images_viewer ImagesViewer "$TEST_BUNDLE_ID" -test_screen images_viewer
+check settings Settings "$TEST_BUNDLE_ID" -test_screen settings
+check backup Backup "$TEST_BUNDLE_ID" -test_screen backup
+
+# e.g. a crash while the next screen was started
+if [ "$failures" -eq 0 ] && [ -n "$(new_crash_reports "$start_marker")" ]; then
+  fail "the app crashed between two checks"
+  print_crashes "$start_marker"
+fi
+
+if [ "$failures" -gt 0 ]; then
+  say "$failures failed, see $OUTPUT_DIR"
+  exit 1
+fi
+say "All screens work"

@@ -1,5 +1,5 @@
 import React, { Component } from 'react';
-import { View } from 'react-native';
+import { View, Platform } from 'react-native';
 import { connect } from 'react-redux';
 import { withTheme, Switch } from 'react-native-paper';
 import { connectLocalization } from '../../components/Localization';
@@ -72,7 +72,7 @@ class SaveImageSettings extends Component {
 
   getFileNameFormat = () => {
     const { userFolderName, fileName } = this.props;
-    if (userFolderName) {
+    if (userFolderName && Platform.OS !== 'ios') {
       return `${this.mapUserFolderNameFormatLabel(
         userFolderName,
       )}/${this.mapImageFileNameFormatLabel(fileName)}`;
@@ -95,15 +95,18 @@ class SaveImageSettings extends Component {
           description={this.getFileNameFormat()}
           onPress={this.handleOnPressSaveImageFileName}
         />
-        <PXListItem
-          title={i18n.saveImageCreateFolderForManga}
-          right={() => (
-            <Switch
-              value={isCreateMangaFolder}
-              onValueChange={this.handleOnSwitchIsCreateMangaFolder}
-            />
-          )}
-        />
+        {/* iOS lets the app only add photos, not sort them into albums */}
+        {Platform.OS !== 'ios' && (
+          <PXListItem
+            title={i18n.saveImageCreateFolderForManga}
+            right={() => (
+              <Switch
+                value={isCreateMangaFolder}
+                onValueChange={this.handleOnSwitchIsCreateMangaFolder}
+              />
+            )}
+          />
+        )}
       </View>
     );
   }
