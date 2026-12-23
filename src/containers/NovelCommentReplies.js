@@ -24,13 +24,11 @@ class NovelCommentReplies extends Component {
       const {
         fetchNovelCommentReplies,
         clearNovelCommentReplies,
-        novelCommentReplies,
         commentId,
       } = this.props;
-      if (!novelCommentReplies || !novelCommentReplies.items) {
-        clearNovelCommentReplies(commentId);
-        fetchNovelCommentReplies(commentId);
-      }
+      // Replies kept from an earlier view may lack one posted since then.
+      clearNovelCommentReplies(commentId);
+      fetchNovelCommentReplies(commentId);
     }
   }
 
@@ -63,24 +61,18 @@ class NovelCommentReplies extends Component {
         novelId,
         authorId,
         navigation: { navigate },
+        route,
       } = this.props;
-      navigate(SCREENS.ReplyIllustComment, {
+      navigate(SCREENS.ReplyNovelComment, {
         novelId,
         authorId,
         commentItem,
-        onSubmitComment: this.handleOnSubmitComment,
+        navigateFrom: {
+          name: route.name,
+          key: route.key,
+        },
       });
     }
-  };
-
-  handleOnSubmitComment = () => {
-    const {
-      commentId,
-      fetchNovelCommentReplies,
-      clearNovelCommentReplies,
-    } = this.props;
-    clearNovelCommentReplies(commentId);
-    fetchNovelCommentReplies(commentId);
   };
 
   render() {
