@@ -17,7 +17,10 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import BottomInset from './BottomInset';
 import Loader from './Loader';
 import PXTabView from './PXTabView';
-import NovelInlineImage, { prefetchIllustDetail } from './NovelInlineImage';
+import NovelInlineImage, {
+  hasOpenIllustDetailRequests,
+  prefetchIllustDetail,
+} from './NovelInlineImage';
 import ScreenModal from './ScreenModal';
 import {
   computeConstrainedImageHeight,
@@ -1195,6 +1198,10 @@ class NovelPage extends PureComponent {
       // Many pictures that got their size at once can mislead it as well.
       this.listRepairs += 1;
       this.restartList();
+    } else if (this.anchor && hasOpenIllustDetailRequests()) {
+      // Pictures above the place that come back later with their real height
+      // would push the text away.
+      this.listCheckTimer = setTimeout(this.checkList, LIST_CHECK_DELAY);
     } else {
       // The blocks above the place are no longer needed.
       this.setState({ numToRender: INITIAL_NUM_TO_RENDER });
@@ -1255,7 +1262,8 @@ class NovelPage extends PureComponent {
       return this.anchor;
     }
     if (this.modalTarget && this.modalTarget.block !== undefined) {
-      return { block: this.modalTarget.block, offset: 0 };
+      const { block, offset } = this.modalTarget;
+      return { block, offset };
     }
     let scrollY = this.modalTarget ? this.modalTarget.scrollY : this.scrollY;
     if (this.contentHeight > 0 && this.containerHeight > 0) {
@@ -1586,7 +1594,9 @@ class NovelPage extends PureComponent {
     );
     const targetRatio = nextThumbTop / maxTop;
     const targetOffset = targetRatio * scrollable;
-    if (Math.abs(dy) > ANCHOR_TOLERANCE) {
+    if (
+      Math.abs(nextThumbTop - this.modalDragStartThumbTop) > ANCHOR_TOLERANCE
+    ) {
       // More than a tap: the reader chooses another place.
       this.partRead = null;
     }
@@ -1621,11 +1631,14 @@ class NovelPage extends PureComponent {
             break;
           }
         }
-        this.modalTarget = { block: targetIndex };
+        // The end of the slider is the end of the page, not where its last
+        // block starts.
+        const place = targetRatio === 1 ? 1 : 0;
+        this.modalTarget = { block: targetIndex, offset: place };
         this.listRef.current.scrollToIndex({
           index: targetIndex,
           animated: false,
-          viewPosition: 0,
+          viewPosition: place,
         });
       }
     }

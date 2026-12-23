@@ -131,6 +131,61 @@ const buildLoadedState = (imageUrls, metadataRatio, emptyFailureReason) => {
   };
 };
 
+// A novel opened at its saved place mounts all pictures above it at once, and
+// Pixiv answers too many requests in a short time with an error.
+const MAX_PARALLEL_REQUESTS = 4;
+let runningRequestCount = 0;
+const waitingRequests = [];
+
+// The last ones first: those are next to the place that is opened.
+const startWaitingRequests = () => {
+  while (
+    runningRequestCount < MAX_PARALLEL_REQUESTS &&
+    waitingRequests.length
+  ) {
+    runningRequestCount += 1;
+    waitingRequests.pop().start();
+  }
+};
+
+const queueIllustDetail = (imageId, requestKey) => {
+  const request = new Promise((resolve) => {
+    waitingRequests.push({
+      requestKey,
+      userCount: 1,
+      start: () =>
+        resolve(Promise.resolve().then(() => pixiv.illustDetail(imageId))),
+    });
+  });
+  const onEnd = () => {
+    runningRequestCount -= 1;
+    startWaitingRequests();
+  };
+  request.then(onEnd, onEnd);
+  startWaitingRequests();
+  return request;
+};
+
+const findWaitingRequest = (requestKey) =>
+  waitingRequests.findIndex((request) => request.requestKey === requestKey);
+
+// A picture that is gone does not need a request that has not started.
+const leaveIllustDetail = (imageId) => {
+  const requestKey = String(imageId);
+  const index = findWaitingRequest(requestKey);
+  if (index === -1) {
+    return;
+  }
+  waitingRequests[index].userCount -= 1;
+  if (!waitingRequests[index].userCount) {
+    waitingRequests.splice(index, 1);
+    pendingIllustDetailRequests.delete(requestKey);
+  }
+};
+
+export const hasOpenIllustDetailRequests = () =>
+  pendingIllustDetailRequests.size > 0;
+
 const fetchIllustDetail = (imageId) => {
   const requestKey = String(imageId);
   if (resolvedIllustDetailCache.has(requestKey)) {
@@ -139,10 +194,14 @@ const fetchIllustDetail = (imageId) => {
 
   const pendingRequest = pendingIllustDetailRequests.get(requestKey);
   if (pendingRequest) {
+    const index = findWaitingRequest(requestKey);
+    if (index !== -1) {
+      waitingRequests[index].userCount += 1;
+    }
     return pendingRequest;
   }
 
-  const request = Promise.resolve().then(() => pixiv.illustDetail(imageId));
+  const request = queueIllustDetail(imageId, requestKey);
   pendingIllustDetailRequests.set(requestKey, request);
   request.then(
     (response) => {
@@ -299,6 +358,9 @@ class NovelInlineImage extends PureComponent {
 
   componentWillUnmount() {
     this.unmounted = true;
+    if (this.state.isLoading) {
+      leaveIllustDetail(getImageIdFromProps(this.props));
+    }
   }
 
   getPreviewUrl = () => {

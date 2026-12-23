@@ -15,12 +15,14 @@ const HASH_SECRET =
 // fetch has no timeout of its own: on Android a request that gets no answer
 // stays pending forever.
 const REQUEST_TIMEOUT_MS = 30 * 1000;
+// The limit counts until the last byte, and a novel comes in one piece.
+const NOVEL_TIMEOUT_MS = 120 * 1000;
 // Android runs no timers while the app is in the background, and fetch needs
 // one to hand over its answer. After a longer break the time is therefore up
 // before an answer that has long arrived could be read, so wait a bit more.
 const TIMEOUT_AFTER_BREAK_MS = 10 * 1000;
 
-async function fetchText(url, fetchOptions) {
+async function fetchText(url, fetchOptions, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
   let timer;
   const timeout = new Promise((_resolve, reject) => {
@@ -28,14 +30,14 @@ async function fetchText(url, fetchOptions) {
       reject(new Error('Network request timed out'));
       controller.abort();
     };
-    const dueAt = Date.now() + REQUEST_TIMEOUT_MS;
+    const dueAt = Date.now() + timeoutMs;
     timer = setTimeout(() => {
       if (Date.now() - dueAt > 1000) {
         timer = setTimeout(giveUp, TIMEOUT_AFTER_BREAK_MS);
       } else {
         giveUp();
       }
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
   });
   const request = async () => {
     const response = await fetch(
@@ -63,7 +65,11 @@ async function requestJson(url, options = {}) {
   if (options.data !== undefined && method !== 'GET' && method !== 'HEAD') {
     fetchOptions.body = options.data;
   }
-  const { response, text } = await fetchText(finalUrl, fetchOptions);
+  const { response, text } = await fetchText(
+    finalUrl,
+    fetchOptions,
+    options.timeoutMs,
+  );
   let parsed;
   try {
     parsed = text ? JSON.parse(text) : {};
@@ -1005,7 +1011,10 @@ class PixivApi {
       return Promise.reject(new Error('novel_id required'));
     }
     const queryString = qs.stringify({ id, viewer_version: '20221031_ai' });
-    const response = await this.requestUrl(`/webview/v2/novel?${queryString}`);
+    const response = await this.requestUrl(
+      `/webview/v2/novel?${queryString}`,
+      { timeoutMs: NOVEL_TIMEOUT_MS },
+    );
     if (raw) {
       return response;
     }
