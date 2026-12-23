@@ -1,5 +1,6 @@
 import React, { Component } from 'react';
-import { StyleSheet, View, SafeAreaView } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import moment from 'moment';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import { withTheme, Text, Button } from 'react-native-paper';
@@ -114,6 +115,7 @@ class SearchFilterPeriodDateModal extends Component {
     } = this.state;
     return (
       <SafeAreaView
+        edges={['left', 'right', 'bottom']}
         style={[
           globalStyles.container,
           { backgroundColor: theme.colors.background },

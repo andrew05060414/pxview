@@ -1,5 +1,4 @@
 import React, { Component } from 'react';
-import { Platform } from 'react-native';
 import { connect } from 'react-redux';
 import NovelRankingList from './NovelRankingList';
 import NovelRankingLanguageFilter from './NovelRankingLanguageFilter';
@@ -134,7 +133,6 @@ class NovelRanking extends Component {
         renderScene={this.renderScene}
         onIndexChange={this.handleChangeTab}
         scrollEnabled
-        includeStatusBarPadding={Platform.OS === 'ios'}
       />
     );
   }

@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { useTheme, Text } from 'react-native-paper';
 import { useNavigation } from '@react-navigation/native';
+import BottomInset from './BottomInset';
 import PXTouchable from './PXTouchable';
 import PXThumbnail from './PXThumbnail';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
@@ -74,11 +75,16 @@ const SimpleUserList = ({
   };
 
   const renderFooter = () => {
-    return nextUrl ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
+    return (
+      <>
+        {nextUrl ? (
+          <View style={styles.footer}>
+            <Loader />
+          </View>
+        ) : null}
+        <BottomInset />
+      </>
+    );
   };
 
   const isInitialLoading = !loaded && loading && !refreshing;

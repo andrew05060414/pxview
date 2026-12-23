@@ -1,5 +1,5 @@
 import React, { PureComponent } from 'react';
-import { View, StyleSheet, SafeAreaView } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { withTheme, Text } from 'react-native-paper';
 import moment from 'moment';
 import HtmlView from 'react-native-htmlview';
@@ -11,6 +11,7 @@ import NovelSeries from '../screens/Shared/NovelSeries';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
 import { connectLocalization } from './Localization';
 import Loader from './Loader';
+import BottomInset from './BottomInset';
 import Tags from './Tags';
 import PXTouchable from './PXTouchable';
 import PXThumbnail from './PXThumbnail';
@@ -123,7 +124,7 @@ class DetailFooter extends PureComponent {
       isDetailPageReady,
     } = this.props;
     return (
-      <SafeAreaView>
+      <View>
         <View
           style={[
             styles.container,
@@ -258,8 +259,9 @@ class DetailFooter extends PureComponent {
               )}
             </View>
           )}
+          <BottomInset />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 }

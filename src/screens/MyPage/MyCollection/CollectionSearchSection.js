@@ -12,6 +12,7 @@ import {
   Subheading,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import {
@@ -385,6 +386,7 @@ const CollectionSearchSection = ({ navigation }) => {
           keyExtractor={(item) => getBookmarkItemKey(item)}
           renderItem={renderItem}
           ItemSeparatorComponent={Divider}
+          ListFooterComponent={BottomInset}
         />
       )}
     </View>

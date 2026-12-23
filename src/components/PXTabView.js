@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { StyleSheet, Platform, useWindowDimensions } from 'react-native';
 import { TabView, TabBar } from 'react-native-tab-view';
 import { useTheme } from 'react-native-paper';
-import { globalStyleVariables } from '../styles';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 const styles = StyleSheet.create({
   container: {
@@ -30,6 +30,7 @@ const PXTabView = ({
   ...restProps
 }) => {
   const theme = useTheme();
+  const insets = useContext(SafeAreaInsetsContext);
   const { width: windowWidth } = useWindowDimensions();
   const initialLayout = { width: windowWidth };
 
@@ -40,9 +41,7 @@ const PXTabView = ({
     return (
       <TabBar
         style={{
-          paddingTop: includeStatusBarPadding
-            ? globalStyleVariables.STATUSBAR_HEIGHT
-            : 0,
+          paddingTop: (includeStatusBarPadding && insets?.top) || 0,
           backgroundColor: theme.colors.headerBackground,
         }}
         tabStyle={[

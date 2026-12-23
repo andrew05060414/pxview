@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Text, useTheme } from 'react-native-paper';
+import BottomInset from './BottomInset';
 import Loader from './Loader';
 import PXTouchable from './PXTouchable';
 import PXThumbnailTouchable from './PXThumbnailTouchable';
@@ -120,11 +121,16 @@ class UserList extends Component {
     const {
       userList: { nextUrl },
     } = this.props;
-    return nextUrl ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
+    return (
+      <>
+        {nextUrl ? (
+          <View style={styles.footer}>
+            <Loader />
+          </View>
+        ) : null}
+        <BottomInset />
+      </>
+    );
   };
 
   handleOnPressIllustPreview = (illusts, index) => {

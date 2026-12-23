@@ -4,6 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import { useTheme, Text } from 'react-native-paper';
 import { useLocalization } from './Localization';
+import BottomInset from './BottomInset';
 import PXTouchable from './PXTouchable';
 import Separator from './Separator';
 import {
@@ -97,6 +98,7 @@ const SearchHistory = ({ onPressItem }) => {
         keyExtractor={(item) => item}
         renderItem={renderItem}
         ItemSeparatorComponent={Separator}
+        ListFooterComponent={BottomInset}
         keyboardShouldPersistTaps="always"
         removeClippedSubviews={false} // to prevent flatlist hidden after switch language
         onScroll={Keyboard.dismiss}

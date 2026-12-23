@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- For the backends a user enters: the PXRead address and the base URL of
+         the AI settings. They may be a plain http:// server at home, and private
+         address ranges cannot be listed here. -->
+    <base-config cleartextTrafficPermitted="true" />
+    <!-- Hosts the app itself talks to stay limited to https. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">pixiv.net</domain>
+        <domain includeSubdomains="true">pximg.net</domain>
+    </domain-config>
+</network-security-config>

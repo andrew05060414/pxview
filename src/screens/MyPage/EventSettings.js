@@ -8,6 +8,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { useTheme } from 'react-native-paper';
+import { useLocalization } from '../../components/Localization';
 import { reporter } from '../../common/helpers/pxviewEvents';
 
 const styles = StyleSheet.create({
@@ -23,6 +24,7 @@ const styles = StyleSheet.create({
 
 export default function EventSettings() {
   const { colors } = useTheme();
+  const { i18n } = useLocalization();
   const saved = useSyncExternalStore(reporter.subscribe, reporter.snapshot);
   const [url, setUrl] = useState();
   const [secret, setSecret] = useState();
@@ -116,6 +118,7 @@ export default function EventSettings() {
         onPress={() => save(saved.enabled)}
       />
       {!!message && <Text style={text}>{message}</Text>}
+      {saved.failed && <Text style={text}>{i18n.eventDeliveryFailed}</Text>}
       <View style={styles.row}>
         <Text style={text}>待重试 · {saved.queue.length}</Text>
         <Button

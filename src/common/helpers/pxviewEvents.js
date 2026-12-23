@@ -127,14 +127,17 @@ export function createReporter() {
           )
             return;
           const queue = state.queue.filter((row) => row !== entry);
+          let failed = !ok && state.failed;
           if (!ok && entry.attempts < 5) {
             queue.push({
               ...entry,
               attempts: entry.attempts + 1,
               due: Date.now() + 5000 * 2 ** entry.attempts,
             });
+          } else if (!ok) {
+            failed = true; // given up, the settings page tells the user
           }
-          await persist({ ...state, queue });
+          await persist({ ...state, queue, failed });
         }),
       )
       .then(() => {

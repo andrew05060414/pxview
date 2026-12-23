@@ -2,6 +2,7 @@ import React, { PureComponent } from 'react';
 import { View, StyleSheet, FlatList, Keyboard } from 'react-native';
 import { Text, Caption } from 'react-native-paper';
 import { connectLocalization } from './Localization';
+import BottomInset from './BottomInset';
 import PXTouchable from './PXTouchable';
 import Loader from './Loader';
 import Separator from './Separator';
@@ -53,6 +54,7 @@ class SearchAutoCompleteList extends PureComponent {
             keyExtractor={(item) => item.name}
             renderItem={this.renderItem}
             ItemSeparatorComponent={Separator}
+            ListFooterComponent={BottomInset}
             keyboardShouldPersistTaps="always"
             removeClippedSubviews={false} // to prevent flatlist hidden after switch language
             onScroll={Keyboard.dismiss}

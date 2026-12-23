@@ -11,6 +11,7 @@ import { connect } from 'react-redux';
 import { withTheme } from 'react-native-paper';
 import RNFetchBlob from 'react-native-blob-util';
 import { connectLocalization } from '../../components/Localization';
+import BottomInset from '../../components/BottomInset';
 import PXListItem from '../../components/PXListItem';
 import * as modalActionCreators from '../../common/actions/modal';
 import { SCREENS, MODAL_TYPES } from '../../common/constants';
@@ -274,6 +275,7 @@ class Settings extends Component {
       >
         {this.renderList(settingsList)}
         {this.renderList(otherList)}
+        <BottomInset />
       </ScrollView>
     );
   }

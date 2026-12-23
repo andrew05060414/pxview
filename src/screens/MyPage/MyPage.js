@@ -233,6 +233,7 @@ class MyPage extends Component {
     const { theme, scrollRef } = this.props;
     return (
       <SafeAreaView
+        edges={['top', 'left', 'right']}
         style={[
           styles.container,
           {
