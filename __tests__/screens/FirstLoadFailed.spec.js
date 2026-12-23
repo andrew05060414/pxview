@@ -23,6 +23,9 @@ jest.mock('../../src/common/helpers/apiClient', () => ({
   novelCommentsV3: jest.fn(),
   novelCommentRepliesV2: jest.fn(),
   novelFollow: jest.fn(),
+  novelSeries: jest.fn(),
+  illustNew: jest.fn(),
+  userRecommended: jest.fn(),
 }));
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
@@ -44,6 +47,9 @@ import { watchFetchNovelComments } from '../../src/common/sagas/novelComments';
 import { watchFetchNovelCommentReplies } from '../../src/common/sagas/novelCommentReplies';
 import { watchFetchFollowingUserIllusts } from '../../src/common/sagas/followingUserIllusts';
 import { watchFetchFollowingUserNovels } from '../../src/common/sagas/followingUserNovels';
+import { watchFetchNewIllusts } from '../../src/common/sagas/newIllusts';
+import { watchFetchNovelSeries } from '../../src/common/sagas/novelSeries';
+import { watchFetchRecommendedUsers } from '../../src/common/sagas/recommendedUsers';
 import { watchFetchRelatedIllusts } from '../../src/common/sagas/relatedIllusts';
 import { LocalizationContext } from '../../src/components/Localization/LocalizationProvider';
 import LoadFailedView from '../../src/components/LoadFailedView';
@@ -53,8 +59,11 @@ import IllustCommentReplies from '../../src/containers/IllustCommentReplies';
 import NovelCommentReplies from '../../src/containers/NovelCommentReplies';
 import FollowingUserIllusts from '../../src/screens/NewWorks/FollowingUserIllusts';
 import FollowingUserNovels from '../../src/screens/NewWorks/FollowingUserNovels';
+import NewIllusts from '../../src/screens/NewWorks/NewIllusts';
 import IllustComments from '../../src/screens/Shared/IllustComments';
 import NovelComments from '../../src/screens/Shared/NovelComments';
+import NovelSeries from '../../src/screens/Shared/NovelSeries';
+import RecommendedUsers from '../../src/screens/Shared/RecommendedUsers';
 import RelatedIllusts from '../../src/screens/Shared/RelatedIllusts';
 
 const section = {
@@ -91,6 +100,9 @@ const startApp = (api) => {
       watchFetchFollowingUserIllusts(),
       watchFetchFollowingUserNovels(),
       watchFetchRelatedIllusts(),
+      watchFetchNovelSeries(),
+      watchFetchNewIllusts(),
+      watchFetchRecommendedUsers(),
     ]);
   });
   return { store, requests };
@@ -102,7 +114,10 @@ const mount = async (store, element) => {
     tree = renderer.create(
       <Provider store={store}>
         <LocalizationContext.Provider value={{ i18n: en, lang: 'en' }}>
-          {React.cloneElement(element, { navigation: {}, route: {} })}
+          {React.cloneElement(element, {
+            navigation: { setOptions: () => {} },
+            route: { params: {} },
+          })}
         </LocalizationContext.Provider>
       </Provider>,
     );
@@ -172,7 +187,35 @@ describe.each([
     api: 'illustRelated',
     empty: { illusts: [], next_url: null },
   },
-])('$name', ({ element, open, api, empty }) => {
+  {
+    name: 'novel series on the detail page',
+    element: <NovelSeries seriesId={1} {...section} />,
+    api: 'novelSeries',
+    empty: { novels: [], next_url: null },
+    emptyView: [],
+  },
+  {
+    name: 'a full novel series',
+    element: <NovelSeries seriesId={1} />,
+    api: 'novelSeries',
+    empty: { novels: [], next_url: null },
+    emptyView: [],
+  },
+  {
+    name: 'new illusts',
+    element: <NewIllusts />,
+    api: 'illustNew',
+    empty: { illusts: [], next_url: null },
+    emptyView: [],
+  },
+  {
+    name: 'recommended users',
+    element: <RecommendedUsers />,
+    api: 'userRecommended',
+    empty: { user_previews: [], next_url: null },
+    emptyView: [],
+  },
+])('$name', ({ element, open, api, empty, emptyView = [NoResult] }) => {
   it('offers a retry instead of saying that there is nothing', async () => {
     const { store, requests } = startApp(api);
     const tree = await mount(store, element);
@@ -194,7 +237,7 @@ describe.each([
     expect(shown()).toEqual([]);
 
     await settle(() => requests[1].resolve(empty));
-    expect(shown()).toEqual([NoResult]);
+    expect(shown()).toEqual(emptyView);
     act(() => tree.unmount());
   });
 });
@@ -226,4 +269,14 @@ describe('opening a work again', () => {
     expect(requests).toHaveLength(2);
     act(() => tree.unmount());
   });
+});
+
+it('requests a failed novel series again when it is opened again', async () => {
+  const { store, requests } = startApp('novelSeries');
+  const first = await mount(store, <NovelSeries seriesId={1} {...section} />);
+  await settle(() => requests[0].reject(new Error('offline')));
+  act(() => first.unmount());
+  const second = await mount(store, <NovelSeries seriesId={1} {...section} />);
+  expect(requests).toHaveLength(2);
+  act(() => second.unmount());
 });

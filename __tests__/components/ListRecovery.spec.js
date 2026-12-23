@@ -20,6 +20,7 @@ jest.mock(
   '../../src/components/PXThumbnailTouchable',
   () => 'PXThumbnailTouchable',
 );
+jest.mock('../../src/components/LoadFailedView', () => 'LoadFailedView');
 jest.mock('../../src/components/IllustItem', () => 'IllustItem');
 jest.mock('../../src/components/NovelItem', () => 'NovelItem');
 jest.mock(

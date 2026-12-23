@@ -10,6 +10,7 @@ import { useNavigation } from '@react-navigation/native';
 import { Text, useTheme } from 'react-native-paper';
 import BottomInset from './BottomInset';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
 import PXTouchable from './PXTouchable';
 import PXThumbnailTouchable from './PXThumbnailTouchable';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
@@ -133,6 +134,14 @@ class UserList extends Component {
     );
   };
 
+  renderEmpty = () => {
+    const {
+      userList: { loading, error },
+      onRefresh,
+    } = this.props;
+    return error && !loading ? <LoadFailedView onRetry={onRefresh} /> : null;
+  };
+
   handleOnPressIllustPreview = (illusts, index) => {
     const {
       navigation: { push },
@@ -178,6 +187,7 @@ class UserList extends Component {
             renderItem={this.renderItem}
             onEndReachedThreshold={0.1}
             onEndReached={loadMoreItems}
+            ListEmptyComponent={this.renderEmpty}
             ListFooterComponent={this.renderFooter}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />

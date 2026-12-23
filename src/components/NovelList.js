@@ -127,10 +127,13 @@ export class NovelList extends Component {
       onRefresh,
     } = this.props;
     // A refresh empties the list before the new items arrive.
-    if (renderEmpty && !loading) {
-      return error ? <LoadFailedView onRetry={onRefresh} /> : renderEmpty();
+    if (loading) {
+      return null;
     }
-    return null;
+    if (error && onRefresh) {
+      return <LoadFailedView onRetry={onRefresh} />;
+    }
+    return renderEmpty ? renderEmpty() : null;
   };
 
   renderSeparator = () => <Divider />;
