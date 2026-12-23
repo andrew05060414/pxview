@@ -11,6 +11,7 @@ import {
   createMigrate,
   getStoredState,
   PAUSE,
+  PERSIST,
   REHYDRATE,
 } from 'redux-persist';
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
@@ -460,6 +461,23 @@ const filterVerifiedBaselinePatch = (patch, verification) => {
   return { slices, v5Keys, v5Written, v4HistoryWritten };
 };
 
+// Makes redux-persist save the whole state although nothing changed.
+const SAVE_STATE = 'SAVE_STATE';
+
+// React Native on Android never shows an alert that it got in the background.
+const showAlert = (...args) => {
+  if (AppState.currentState !== 'background') {
+    Alert.alert(...args);
+    return;
+  }
+  const subscription = AppState.addEventListener('change', (nextAppState) => {
+    if (nextAppState === 'active') {
+      subscription.remove();
+      Alert.alert(...args);
+    }
+  });
+};
+
 export default function configureStore(options = {}) {
   const legacyStorage = options.legacyStorage || AsyncStorage;
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
@@ -652,11 +670,66 @@ export default function configureStore(options = {}) {
     }),
     debug: process.env.NODE_ENV !== 'production',
   };
-  const persistedReducer = persistReducer(persistConfig, rootReducer);
+  const persistedReducer = persistReducer(persistConfig, (state, action) =>
+    action.type === SAVE_STATE ? { ...state } : rootReducer(state, action),
+  );
   const store = createStore(persistedReducer, undefined, enhancer);
   if (runSagas) {
     sagaMiddleware.run(rootSaga);
   }
+
+  // The state of this session, with a login made in it, takes the place of
+  // everything the next start would load. That includes what an older version
+  // left in AsyncStorage: a reset must not bring back an old login. The file
+  // goes last, so that a reset that was interrupted is offered again.
+  const resetSavedState = async () => {
+    if (!isSavingPaused) {
+      return;
+    }
+    isSavingPaused = false;
+    const stateKey = `persist:${persistConfig.key}`;
+    try {
+      await removeAsyncStorageKeys(
+        legacyStorage,
+        findLegacyPersistedKeys(await getAllLegacyKeys(legacyStorage)),
+      );
+      await fileStorage.removeItem(stateKey);
+      // This only ends the pause. After persistor.persist(), redux-persist
+      // would wait for another load and report after `timeout` that it failed,
+      // which pauses saving again.
+      store.dispatch({ type: PERSIST, register() {}, rehydrate() {} });
+      store.dispatch({ type: SAVE_STATE });
+      await persistor.flush();
+      // redux-persist does not tell when a write failed.
+      if (!(await fileStorage.getItem(stateKey))) {
+        throw new Error('the state was not saved');
+      }
+    } catch (_err) {
+      isSavingPaused = true;
+      persistor.pause();
+      showAlert(i18n.savedStateReset, i18n.savedStateResetError);
+    }
+  };
+
+  // The buttons change places, so that a double tap on the first one does not
+  // confirm the reset.
+  const showLoadError = () =>
+    showAlert(i18n.savedStateLoadError, i18n.savedStateLoadErrorInfo, [
+      {
+        text: i18n.savedStateReset,
+        style: 'destructive',
+        onPress: () =>
+          showAlert(i18n.savedStateReset, i18n.savedStateResetConfirm, [
+            { text: i18n.cancel, style: 'cancel' },
+            {
+              text: i18n.savedStateReset,
+              style: 'destructive',
+              onPress: resetSavedState,
+            },
+          ]),
+      },
+      { text: i18n.ok },
+    ]);
 
   let resolveLegacyCleanup;
   const legacyCleanupPromise = new Promise((resolve) => {
@@ -666,7 +739,7 @@ export default function configureStore(options = {}) {
   const verifyAndClearLegacyStorage = async () => {
     try {
       if (isSavingPaused) {
-        Alert.alert(i18n.savedStateLoadError, i18n.savedStateLoadErrorInfo);
+        showLoadError();
         return false;
       }
       const pendingKeys = migrationResult.pendingKeys || [];

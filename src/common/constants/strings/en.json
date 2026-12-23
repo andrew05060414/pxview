@@ -344,5 +344,8 @@
   "collectionExportError": "Failed to export bookmarks",
   "sessionExpiredRelogin": "Session expired, please log in again",
   "savedStateLoadError": "Saved data could not be loaded",
-  "savedStateLoadErrorInfo": "Your login, history and settings could not be read, but they have not been deleted. To protect them, nothing is saved until you close the app completely and open it again."
+  "savedStateLoadErrorInfo": "Your login, history and settings could not be read, but they have not been deleted. To protect them, nothing is saved until you close the app completely and open it again.",
+  "savedStateReset": "Reset saved data",
+  "savedStateResetConfirm": "This permanently deletes the login, history, reading progress, mute lists, bookmark library and settings saved on this device. Works, bookmarks and follows on your Pixiv account are not affected. Please close the app completely and open it again first: the data can often be read after that.",
+  "savedStateResetError": "The saved data could not be reset. Nothing is saved until you close the app completely and open it again."
 }
