@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native';
 import {
   BOOKMARK_ILLUST,
   BOOKMARK_NOVEL,
@@ -5,7 +6,6 @@ import {
   AUTH_LOGOUT,
 } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
-import { isBackendUrlAllowed } from './backendUrl';
 
 const actions = [
   [BOOKMARK_NOVEL, 'novelId', 'novels', 'bookmark_novel'],
@@ -74,10 +74,15 @@ export const eventMiddleware =
 const storageKey = 'pxview.events.v1';
 const defaults = { enabled: false, endpoint: '', queue: [] };
 const silent = () => {};
-const isEndpoint = (url) =>
-  isBackendUrlAllowed(url) &&
-  /^https?:\/\/(?:[\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[^?#\s]*)?$/i.test(url);
-const hostOf = (endpoint) => endpoint.split(/[/:]+/)[1]?.toLowerCase();
+const MAX_ATTEMPTS = 5;
+
+// Events name private bookmarks and carry the token: HTTPS only.
+const hostOf = (endpoint) =>
+  endpoint
+    .match(/^https?:\/\/([\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[^?#\s]*)?$/i)?.[1]
+    .toLowerCase();
+export const isSecure = (endpoint) =>
+  /^https:/i.test(endpoint) && !!hostOf(endpoint);
 
 export function createReporter() {
   let state = defaults;
@@ -87,6 +92,9 @@ export function createReporter() {
     token = '',
     timer,
     active;
+  // Generations are local to this reporter. No request survives a restart.
+  let destinationGeneration = 0;
+  let deliveryGeneration = 0;
   let writes = Promise.resolve();
   const listeners = new Set();
   const notify = () => listeners.forEach((fn) => fn());
@@ -95,60 +103,75 @@ export function createReporter() {
     writes = result.catch(silent);
     return result;
   }
-  async function persist(updated) {
+  async function persist(updated, onCommit) {
     await storage.setItem(storageKey, JSON.stringify(updated));
     state = updated;
+    onCommit?.();
     notify();
   }
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled || !state.queue.length) return;
-    // Held until the user enters another address.
-    if (!isBackendUrlAllowed(state.endpoint)) return;
+    if (!isSecure(state.endpoint)) return; // held until the user moves to HTTPS
     const entry = state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
     const delay = entry.due - Date.now();
     if (!force && delay > 0) {
       timer = setTimeout(() => retry(), delay);
       return;
     }
-    const controller = new AbortController();
-    active = controller;
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    active = true;
     const { endpoint } = state;
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers.Authorization = 'Bearer ' + token;
+    const requestToken = token;
+    const requestDestination = destinationGeneration;
+    const requestGeneration = deliveryGeneration;
     Promise.resolve()
       .then(() =>
-        fetch(endpoint + '/api/events/pxview', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(entry.event),
-          signal: controller.signal,
-          credentials: 'omit',
-        }),
+        // Not fetch: React Native always follows redirects there, which hands
+        // the event to another address. This one has no cookies either.
+        NativeModules.PXEventTransport.post(
+          endpoint + '/api/events/pxview',
+          requestToken,
+          JSON.stringify(entry.event),
+        ),
       )
-      .then((response) => response.ok)
-      .catch(() => false)
-      .then((ok) =>
+      .catch(() => 0) // no answer
+      .then((status) =>
         serialize(async () => {
-          if (
-            !state.queue.includes(entry) ||
-            !state.enabled ||
-            (!ok && offline)
-          )
-            return;
-          const queue = state.queue.filter((row) => row !== entry);
-          let failed = !ok && state.failed;
-          if (!ok && entry.attempts < 5) {
+          const ok = status >= 200 && status < 300;
+          const redirected = status >= 300 && status < 400;
+          // Moving away and back is still a new destination decision. A late
+          // ACK from a different destination cannot consume this queue.
+          if (requestDestination !== destinationGeneration) return;
+          // Configuration resets clone rows but retain the same event object.
+          // An ACK for that event at the unchanged destination proves delivery
+          // even if the user rotated the token or disabled reporting meanwhile.
+          const current = state.queue.find((row) => row.event === entry.event);
+          if (!current) return;
+          const stale = requestGeneration !== deliveryGeneration;
+          if (!ok && (stale || !state.enabled || offline)) return;
+          const queue = state.queue.filter((row) => row !== current);
+          // Legacy rows only recorded backoff, not the kind of failure.
+          // Never infer an explicit rejection from those ambiguous attempts.
+          const rejections = current.rejections ?? 0;
+          const rejected = status >= 400 && status < 600;
+          const dropped = rejected && rejections >= MAX_ATTEMPTS;
+          if (!ok && !dropped) {
             queue.push({
-              ...entry,
-              attempts: entry.attempts + 1,
-              due: Date.now() + 5000 * 2 ** entry.attempts,
+              ...current,
+              attempts: Math.min(current.attempts + 1, MAX_ATTEMPTS),
+              rejections: rejections + (rejected ? 1 : 0),
+              due: Date.now() + 5000 * 2 ** current.attempts,
             });
-          } else if (!ok) {
-            failed = true; // given up, the settings page tells the user
           }
-          await persist({ ...state, queue, failed });
+          await persist({
+            ...state,
+            queue,
+            // given up, the settings page tells the user
+            failed: dropped || ((stale || !ok) && !!state.failed),
+            redirected: stale
+              ? !!state.redirected
+              : !ok && (redirected || !!state.redirected),
+          });
         }),
       )
       .then(() => {
@@ -157,8 +180,7 @@ export function createReporter() {
       })
       .catch(() => {
         active = null;
-      })
-      .finally(() => clearTimeout(timeout));
+      });
   }
   return {
     snapshot: () => state,
@@ -175,7 +197,10 @@ export function createReporter() {
           const saved = JSON.parse(raw);
           if (saved.hasToken) {
             try {
-              token = await credentials.read(saved.endpoint);
+              token = await credentials.read(
+                saved.endpoint,
+                saved.credentialSlot,
+              );
             } catch {
               saved.enabled = false;
               saved.tokenUnavailable = true;
@@ -203,36 +228,61 @@ export function createReporter() {
         const changed = endpoint !== state.endpoint;
         if (state.tokenUnavailable && secret === undefined)
           throw new Error('Token');
-        // Turning it off has to work with a held address too.
+        // Turning it off has to work with an old HTTP address too.
         const turnOff = !enabled && !changed && !secret;
-        if (!turnOff && (enabled || endpoint || secret) && !isEndpoint(endpoint))
+        if (!turnOff && (enabled || endpoint || secret) && !isSecure(endpoint))
           throw new Error('URL');
-        const held = !!state.endpoint && !isBackendUrlAllowed(state.endpoint);
-        const keepsToken =
-          !changed || (held && hostOf(endpoint) === hostOf(state.endpoint));
-        if (changed && state.queue.length) {
-          // Nothing is sent to a held address, so its queue has to move on.
-          if (!held || !endpoint) throw new Error('queue');
-          // Without the token another host would refuse the queue.
-          if (!keepsToken && token && secret === undefined)
-            throw new Error('Token');
-        }
+        // The saved address cannot deliver, and the user typed a secure one on
+        // the same host: queue and token belong there.
+        const moved =
+          changed &&
+          (!isSecure(state.endpoint) || !!state.redirected) &&
+          !!endpoint &&
+          hostOf(endpoint) === hostOf(state.endpoint);
+        if (changed && !moved && state.queue.length) throw new Error('queue');
         const nextToken =
-          secret === undefined && keepsToken ? token : secret || '';
-        if (nextToken && (changed || nextToken !== token))
-          await credentials.write(endpoint, nextToken);
-        await persist({
-          enabled,
-          endpoint,
-          hasToken: !!nextToken,
-          queue: changed
-            ? state.queue.map((row) => ({ ...row, attempts: 0, due: 0 }))
-            : state.queue,
-        });
-        if ((token || secret === '') && !nextToken)
-          await credentials.clear?.().catch(silent);
-        token = nextToken;
-        if (!enabled || changed) active?.abort();
+          secret === undefined && (!changed || moved) ? token : secret || '';
+        // Stage the new secret in the inactive service. The durable config
+        // always names the sole authoritative one; never guess the other slot.
+        const priorSlot = state.credentialSlot ?? 0;
+        const tokenChanged =
+          nextToken !== token ||
+          (!!state.tokenUnavailable && secret !== undefined);
+        const generationChanged =
+          changed || tokenChanged || enabled !== state.enabled;
+        const stage = !!nextToken && (changed || tokenChanged);
+        const credentialSlot = stage ? (priorSlot === 0 ? 1 : 0) : priorSlot;
+        const clear = !nextToken && (state.hasToken || secret === '');
+        if (stage) await credentials.write(endpoint, nextToken, credentialSlot);
+        await persist(
+          {
+            enabled,
+            endpoint,
+            hasToken: !!nextToken,
+            ...(nextToken ? { credentialSlot } : {}),
+            queue:
+              moved || tokenChanged
+                ? state.queue.map((row) => ({
+                    ...row,
+                    attempts: 0,
+                    rejections: 0,
+                    due: 0,
+                  }))
+                : state.queue,
+            redirected: !changed && !tokenChanged && !!state.redirected,
+          },
+          () => {
+            token = nextToken;
+            if (changed) destinationGeneration += 1;
+            if (generationChanged) deliveryGeneration += 1;
+            if (active && (!enabled || changed || tokenChanged))
+              NativeModules.PXEventTransport?.cancel();
+          },
+        );
+        // Never retire the old credential before the new config commits.
+        // A crash before cleanup leaves an ignored copy, not a lost token.
+        if (clear) await credentials.clear?.().catch(silent);
+        else if (stage) await credentials.retire?.(priorSlot).catch(silent);
         retry();
       });
     },
@@ -249,7 +299,10 @@ export function createReporter() {
           return;
         await persist({
           ...state,
-          queue: [...state.queue, { event, attempts: 0, due: 0 }],
+          queue: [
+            ...state.queue,
+            { event, attempts: 0, rejections: 0, due: 0 },
+          ],
         });
         retry();
       }).catch(silent);
