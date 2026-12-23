@@ -100,7 +100,7 @@ jobs:
         run: node scripts/jest-gate.js
 
       - name: Test APK selection, build-slot and iOS launch-check scripts
-        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs scripts/ios-launch-check.node-test.cjs
+        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs scripts/ios-launch-check.node-test.cjs scripts/build-ios-ipa.node-test.cjs
 
   android-release:
     name: Android Release APK
@@ -207,11 +207,11 @@ jobs:
           ios-launch-check
 
       - name: Upload screenshots, app log and crash reports
-        if: ${{ !cancelled() && steps.launch_check.conclusion != 'skipped' }}
+        if: ${{ !cancelled() && steps.launch_check.outputs.evidence_dir != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: pxviewr-ios-launch-check
-          path: ios-launch-check/
+          path: ios-launch-check/${{ steps.launch_check.outputs.evidence_dir }}/
           if-no-files-found: error
 
       - name: Build the app for a real device

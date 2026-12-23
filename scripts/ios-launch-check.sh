@@ -8,8 +8,8 @@
 # crashes, when a test screen does not open or looks exactly like the one
 # before, and when there is no screenshot to tell. Only the test app reports
 # its screen: of the real app, only the process is checked. Screenshots, the
-# app's log, crash reports and summary.txt end up in output-dir, in place of
-# those of an earlier run.
+# app's log, crash reports and summary.txt end up in a new folder run-* in
+# output-dir, so that nothing of an earlier run can pass for a result.
 #
 # PXVIEW_IOS_SIMULATOR="iPhone 15" picks another device type.
 set -u
@@ -103,7 +103,10 @@ launch() {
   touch "$launch_marker"
   for attempt in 1 2 3; do
     # an attempt that fails can still have opened the screen
-    rm -f "$shown_screen_file"
+    rm -f "$shown_screen_file" || {
+      echo "cannot clear the previous route marker" >&2
+      return 1
+    }
     # prints "<bundle id>: <pid>"; a simulated app is a normal process here
     launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$@")"
     app_pid="$(printf '%s\n' "$launched" | sed -n 's/^.*: \([0-9][0-9]*\)$/\1/p')"
@@ -118,10 +121,10 @@ launch() {
 take_screenshot() {
   rm -f "$1" &&
     with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$1" >"$work_dir/screenshot.log" 2>&1 &&
-    [ -s "$1" ] && return
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] && return
   echo "simctl screenshot failed:"
   cat "$work_dir/screenshot.log"
-  rm -f "$1"
+  rm -rf "$1"
   return 1
 }
 
@@ -200,24 +203,20 @@ if [ -z "$APP_PATH" ]; then
   echo "Usage: $0 path/to/PxViewR.app [output-dir]" >&2
   exit 2
 fi
-mkdir -p "$OUTPUT_DIR"
-OUTPUT_DIR="$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)" || exit 1
+mkdir -p "$OUTPUT_DIR" || exit 1
+output_root="$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)" || exit 1
+OUTPUT_DIR="$(mktemp -d "$output_root/run-XXXXXXXX")" || exit 1
+# CI uploads this folder only.
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "evidence_dir=${OUTPUT_DIR##*/}" >>"$GITHUB_OUTPUT" || exit 1
+fi
 : >"$OUTPUT_DIR/summary.txt"
-work_dir="$(mktemp -d)"
+work_dir="$(mktemp -d)" || exit 1
 launch_marker="$work_dir/launched"
 start_marker="$work_dir/started"
 touch "$start_marker"
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
-
-# Nothing of an earlier run may pass for a result of this one. By name, since
-# the folder can hold other files too.
-(
-  cd "$OUTPUT_DIR" &&
-    rm -f app.log CoreSimulator.log "$PROCESS_NAME"*.ips \
-      app.png login.png home.png search.png detail.png images_viewer.png \
-      settings.png backup.png
-) || stop "cannot remove the files of an earlier run"
 
 [ -f "$APP_PATH/Info.plist" ] || stop "$APP_PATH is not a built app"
 # Without it the app waits for a Metro server that does not exist.

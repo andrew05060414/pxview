@@ -114,6 +114,7 @@ case "$2" in
       *" $name:error "*) echo partial >"$6"; echo "no display" >&2; exit 1 ;;
       *" $name:empty "*) : >"$6"; exit ;;
       *" $name:missing "*) exit ;;
+      *" $name:directory "*) mkdir -p "$6"; exit ;;
       *" $name:error-once "*)
         [ -e "$FAKE_DIR/failed" ] || { touch "$FAKE_DIR/failed"; exit 1; } ;;
       *" $name:app-dies "*) kill -9 "$(cat "$FAKE_DIR/pid")" ;;
@@ -170,7 +171,12 @@ const hasSh = spawnSync('sh', ['-c', ':']).status === 0;
 const runCheck = (
   t,
   env = {},
-  { withBundle = true, oldFiles = [], withCmp = true } = {},
+  {
+    withBundle = true,
+    oldFiles = [],
+    withCmp = true,
+    withStuckMarker = false,
+  } = {},
 ) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxview-ios-launch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -199,6 +205,18 @@ const runCheck = (
   fake('codesign', '#!/bin/sh\necho "codesign $*" >>"$FAKE_DIR/calls.txt"\n');
   fake('xattr', '#!/bin/sh\n');
   if (!withCmp) fake('cmp', '#!/bin/sh\nexit 2\n');
+  // The marker of the failed launch cannot be removed before the next one.
+  if (withStuckMarker) {
+    fake(
+      'rm',
+      `#!/bin/sh
+case "$2" in
+  */exp-shown-screen.txt) [ -d "$FAKE_DIR/failed-launch" ] && exit 1 ;;
+esac
+command -p rm "$@"
+`,
+    );
+  }
   oldFiles.forEach((name) => fs.writeFileSync(at('out', name), 'old'));
 
   const result = spawnSync(
@@ -210,6 +228,7 @@ const runCheck = (
         ...process.env,
         PATH: `${at('bin')}${path.delimiter}${process.env.PATH}`,
         HOME: at('home'),
+        GITHUB_OUTPUT: at('outputs.txt'),
         FAKE_DIR: dir,
         FAKE_BLANK: '',
         FAKE_CRASH: 'none',
@@ -223,11 +242,19 @@ const runCheck = (
       },
     },
   );
+  const [, run] = fs
+    .readFileSync(at('outputs.txt'), 'utf8')
+    .match(/^evidence_dir=(run-\w+)\n$/);
+  // files of an earlier run are neither changed nor mixed with the new ones
+  assert.deepEqual(fs.readdirSync(at('out')).sort(), [...oldFiles, run].sort());
+  oldFiles.forEach((name) =>
+    assert.equal(fs.readFileSync(at('out', name), 'utf8'), 'old'),
+  );
   return {
     status: result.status,
     output: result.stdout + result.stderr,
-    artifacts: fs.readdirSync(at('out')).sort(),
-    summary: fs.readFileSync(at('out', 'summary.txt'), 'utf8'),
+    artifacts: fs.readdirSync(at('out', run)).sort(),
+    summary: fs.readFileSync(at('out', run, 'summary.txt'), 'utf8'),
     calls: fs.existsSync(at('calls.txt'))
       ? fs.readFileSync(at('calls.txt'), 'utf8')
       : '',
@@ -360,12 +387,12 @@ test('fails when screenshots cannot be compared', { skip: !hasSh }, (t) => {
   assert.match(summary, /FAIL {2}home: cannot compare/);
 });
 
-test('removes the files of an earlier run only', { skip: !hasSh }, (t) => {
+test('keeps the files of an earlier run apart', { skip: !hasSh }, (t) => {
   const { status, artifacts } = runCheck(
     t,
     {},
     {
-      withBundle: false, // stops before it writes any of them again
+      withBundle: false, // stops before it writes any of them
       oldFiles: [
         ...ARTIFACTS,
         'CoreSimulator.log',
@@ -376,5 +403,27 @@ test('removes the files of an earlier run only', { skip: !hasSh }, (t) => {
   );
 
   assert.equal(status, 1);
-  assert.deepEqual(artifacts, ['something-else.png', 'summary.txt']);
+  assert.deepEqual(artifacts, ['summary.txt']);
+});
+
+test('stops when an old screen cannot be cleared', { skip: !hasSh }, (t) => {
+  const { status, output, summary } = runCheck(
+    t,
+    { FAKE_FAILED_LAUNCH: 'login', FAKE_STUCK: 'login' },
+    { withStuckMarker: true },
+  );
+
+  assert.equal(status, 1);
+  assert.match(output, /cannot clear the previous route marker/);
+  assert.match(summary, /FAIL {2}login: simctl could not start the app/);
+});
+
+test('takes no folder for a screenshot', { skip: !hasSh }, (t) => {
+  const { status, summary, artifacts } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'app:directory',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}app: no screenshot/);
+  assert.ok(!artifacts.includes('app.png'));
 });
