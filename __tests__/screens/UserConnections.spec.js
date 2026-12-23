@@ -114,4 +114,24 @@ describe.each([
     act(() => first.unmount());
     act(() => second.unmount());
   });
+
+  it('loads each page once and lists a user once', () => {
+    const { store, actions } = createTestStore();
+    const tree = mount(<Provider store={store}>{screenOf(1)}</Provider>);
+    succeed(store, 1, [11, 12], 'page-2');
+    actions.length = 0;
+
+    act(() => tree.root.findByType(FlatList).props.onEndReached());
+    act(() => tree.root.findByType(FlatList).props.onEndReached());
+    expect(
+      actions
+        .filter(({ type }) => type === types.REQUEST)
+        .map(({ payload }) => payload.nextUrl),
+    ).toEqual(['page-2']);
+
+    // The pages shift when somebody is followed between two requests.
+    succeed(store, 1, [12, 13]);
+    expect(shownIds(tree)).toEqual([11, 12, 13]);
+    act(() => tree.unmount());
+  });
 });
