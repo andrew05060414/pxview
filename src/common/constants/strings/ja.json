@@ -91,6 +91,7 @@
   "login": "ログイン",
   "loginNoAccount": "アカウントをお持ちでない方",
   "loginEmailOrPixivId": "メールアドレス / pixiv ID",
+  "loginError": "ログインに失敗しました。もう一度お試しください",
   "loginValidateEmailOrPixivId": "pixiv ID、またはメールアドレスが未記入です",
   "loginValidatePassword": "パスワードが未記入です",
   "logout": "ログアウト",

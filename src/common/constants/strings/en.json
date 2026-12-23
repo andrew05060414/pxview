@@ -90,6 +90,7 @@
   "list": "All",
   "login": "Login",
   "loginEmailOrPixivId": "Email address / pixiv ID",
+  "loginError": "Login failed, please try again",
   "loginNoAccount": "Don't have an account?",
   "loginValidateEmailOrPixivId": "Please enter your email address or pixiv ID",
   "loginValidatePassword": "Please enter your password",

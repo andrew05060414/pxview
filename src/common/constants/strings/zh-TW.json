@@ -91,6 +91,7 @@
   "login": "登錄",
   "loginNoAccount": "未持有賬號?",
   "loginEmailOrPixivId": "pixiv ID或郵箱地址",
+  "loginError": "登入失敗，請重試",
   "loginValidateEmailOrPixivId": "請輸入您的pixiv ID或郵箱地址",
   "loginValidatePassword": "請輸入您的密碼",
   "logout": "退出",

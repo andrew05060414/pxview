@@ -276,6 +276,10 @@ export function* watchLoginRequestTask() {
           : '';
       yield put(loginFailure());
       yield put(addError(errMessage));
+      yield apply(DeviceEventEmitter, DeviceEventEmitter.emit, [
+        'showToast',
+        i18n.loginError,
+      ]);
     }
   }
 }
