@@ -9,13 +9,14 @@ import {
   DeviceEventEmitter,
 } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme, FAB } from 'react-native-paper';
+import { withTheme } from 'react-native-paper';
 import Share from 'react-native-share';
 import { logEvent } from '../../common/helpers/firebase';
 import { AndroidBackHandler } from 'react-navigation-backhandler';
 import enhanceSaveImage from '../../components/HOC/enhanceSaveImage';
 import withWindowWidth from '../../components/withWindowWidth';
 import IllustDetailContent from '../../components/IllustDetailContent';
+import PXFab from '../../components/PXFab';
 import PXHeader from '../../components/PXHeader';
 import PXViewPager from '../../components/PXViewPager';
 import DetailInfoModal from '../../components/DetailInfoModal';
@@ -60,12 +61,6 @@ const styles = StyleSheet.create({
   headerRightContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  fab: {
-    position: 'absolute',
-    right: 30,
-    bottom: 30,
-    backgroundColor: '#fff',
   },
 });
 
@@ -458,8 +453,7 @@ class Detail extends Component {
             <BookmarkIllustButton
               item={item}
               render={({ onPress, onLongPress, renderButton }) => (
-                <FAB
-                  style={styles.fab}
+                <PXFab
                   icon={renderButton}
                   animated={false}
                   onPress={onPress}

@@ -6,11 +6,11 @@ import {
   } from 'react-native';
 import { connect } from 'react-redux';
 import Icon from 'react-native-vector-icons/FontAwesome';
-import { FAB } from 'react-native-paper';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import IllustCommentReplies from '../../containers/IllustCommentReplies';
 import enhancePostComment from '../../components/HOC/enhancePostComment';
 import CommentList from '../../components/CommentList';
+import PXFab from '../../components/PXFab';
 import ViewMoreButton from '../../components/ViewMoreButton';
 import Loader from '../../components/Loader';
 import * as illustCommentsActionCreators from '../../common/actions/illustComments';
@@ -21,12 +21,6 @@ import { SCREENS } from '../../common/constants';
 const styles = StyleSheet.create({
   viewMoreButtonContainer: {
     marginTop: 10,
-  },
-  fab: {
-    position: 'absolute',
-    right: 30,
-    bottom: 30,
-    backgroundColor: '#fff',
   },
 });
 
@@ -185,8 +179,7 @@ class IllustComments extends Component {
           </View>
         )}
         {!isFeatureInDetailPage && (
-          <FAB
-            style={styles.fab}
+          <PXFab
             icon={this.renderCommentButtonIcon}
             onPress={this.handleOnPressCommentButton}
           />

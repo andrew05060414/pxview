@@ -13,6 +13,7 @@ import {
 import HtmlView from 'react-native-htmlview';
 import { decodeHTML } from 'entities';
 import { Text } from 'react-native-paper';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import PXTabView from './PXTabView';
 import NovelInlineImage, { prefetchIllustDetail } from './NovelInlineImage';
 import {
@@ -42,7 +43,6 @@ const styles = StyleSheet.create({
   },
   percentPill: {
     position: 'absolute',
-    bottom: 24,
     backgroundColor: 'rgba(30,30,30,0.45)',
     paddingVertical: 5,
     paddingHorizontal: 12,
@@ -455,6 +455,8 @@ class NovelHtmlChunk extends PureComponent {
 }
 
 class PercentPill extends PureComponent {
+  static contextType = SafeAreaInsetsContext;
+
   constructor(props) {
     super(props);
     this.state = {
@@ -477,11 +479,12 @@ class PercentPill extends PureComponent {
       return null;
     }
     const pos = side === 'left' ? { left: 14 } : { right: 14 };
+    const bottom = 24 + (this.context?.bottom || 0);
     return (
       <TouchableOpacity
         activeOpacity={0.7}
         onPress={onOpenModal}
-        style={[styles.percentPill, pos]}
+        style={[styles.percentPill, pos, { bottom }]}
       >
         <Text style={styles.percentPillText}>{pct}%</Text>
       </TouchableOpacity>

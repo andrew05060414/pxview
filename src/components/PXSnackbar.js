@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import { Snackbar } from 'react-native-paper';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 const PXSnackbar = () => {
   const [isShowSnackbar, toggleSnackbar] = useState(false);
   const [message, setMessage] = useState();
+  const insets = useContext(SafeAreaInsetsContext);
   useEffect(() => {
     const showToastListener = DeviceEventEmitter.addListener(
       'showToast',
@@ -38,7 +40,7 @@ const PXSnackbar = () => {
       }}
       style={{
         position: 'absolute',
-        bottom: 60, // 85,
+        bottom: 60 + (insets?.bottom || 0), // above the tab bar
         // opacity: 0.7,
       }}
     >
