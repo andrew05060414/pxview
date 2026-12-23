@@ -145,6 +145,8 @@ class NovelDetailContent extends Component {
                 initWidth={currentWidth}
                 initHeight={200}
                 imageStyle={styles.image}
+                // the cover is the only way to the reader
+                openWhenFailed
                 onPress={this.handleOnPressNovelImage}
                 onLongPress={onLongPressImage}
               />

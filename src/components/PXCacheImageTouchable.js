@@ -64,7 +64,7 @@ class PXCacheImageTouchable extends Component {
   };
 
   handleOnPressImage = () => {
-    const { index, onPress } = this.props;
+    const { index, onPress, openWhenFailed } = this.props;
     const { failed } = this.state;
     if (failed) {
       this.setState(({ attempt }) => ({
@@ -72,7 +72,9 @@ class PXCacheImageTouchable extends Component {
         failed: false,
         attempt: attempt + 1,
       }));
-      return;
+      if (!openWhenFailed) {
+        return;
+      }
     }
     if (onPress && index !== null) {
       onPress(index);
