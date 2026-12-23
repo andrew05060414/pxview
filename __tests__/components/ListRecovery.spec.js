@@ -5,13 +5,23 @@ import { FlatList, ScrollView } from 'react-native';
 jest.mock('react-native-paper', () => ({
   useTheme: () => ({ colors: { background: '#000000' } }),
   withTheme: (Component) => Component,
+  Text: 'Text',
+}));
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({ push: jest.fn() }),
 }));
 
 jest.mock('../../src/components/IllustItem', () => 'IllustItem');
 jest.mock('../../src/components/NovelItem', () => 'NovelItem');
+jest.mock(
+  '../../src/containers/FollowButtonContainer',
+  () => 'FollowButtonContainer',
+);
 
 import { IllustList } from '../../src/components/IllustList';
 import { NovelList } from '../../src/components/NovelList';
+import SimpleUserList from '../../src/components/SimpleUserList';
+import UserList from '../../src/components/UserList';
 
 const failedListData = {
   items: [],
@@ -58,6 +68,37 @@ describe('failed list recovery', () => {
     expect(list.props.data).toEqual([]);
     expect(list.props.refreshControl.props.onRefresh).toBe(onRefresh);
   });
+});
+
+describe('failed user list recovery', () => {
+  it.each([
+    ['with previews', UserList, 'userList'],
+    ['without previews', SimpleUserList, 'data'],
+  ])(
+    'keeps user lists %s pull-to-refreshable after a failed load',
+    (_name, List, dataProp) => {
+      const onRefresh = jest.fn();
+      const render = (change) => (
+        <List
+          {...{ [dataProp]: { ...failedListData, ...change } }}
+          onRefresh={onRefresh}
+        />
+      );
+      let tree;
+      act(() => {
+        tree = renderer.create(render());
+      });
+
+      const list = tree.root.findByType(FlatList);
+      expect(list.props.data).toEqual([]);
+      expect(list.props.refreshControl.props.onRefresh).toBe(onRefresh);
+
+      // The first load still shows only the loader.
+      act(() => tree.update(render({ loading: true, error: false })));
+      expect(tree.root.findAllByType(FlatList)).toHaveLength(0);
+      act(() => tree.unmount());
+    },
+  );
 });
 
 describe('failed "load more"', () => {
