@@ -74,16 +74,11 @@ class IllustDetailContent extends PureComponent {
     });
   }
 
-  componentDidUpdate(prevProps) {
+  componentDidUpdate() {
     const { itemIndex, currentIndex } = this.props;
-    const { currentIndex: prevCurrentIndex } = prevProps;
     const { isVisible } = this.state;
-    if (
-      !isVisible &&
-      currentIndex !== prevCurrentIndex &&
-      currentIndex - 1 <= itemIndex &&
-      itemIndex <= currentIndex + 1
-    ) {
+    // stays visible afterwards, so that swiping back does not load again
+    if (!isVisible && itemIndex === currentIndex) {
       // eslint-disable-next-line react/no-did-update-set-state
       this.setState({
         isVisible: true,
