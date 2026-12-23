@@ -2,12 +2,12 @@ import React, { Component } from 'react';
 import {
   StyleSheet,
   View,
-  Modal,
   TouchableWithoutFeedback,
   Animated,
 } from 'react-native';
 import { withTheme } from 'react-native-paper';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import ScreenModal from './ScreenModal';
 import { globalStyleVariables } from '../styles';
 
 const styles = StyleSheet.create({
@@ -91,7 +91,7 @@ class PXBottomSheet extends Component {
     const { children, onCancel, theme } = this.props;
     const { animatedHeight, modalVisible } = this.state;
     return (
-      <Modal
+      <ScreenModal
         transparent
         visible={modalVisible}
         onRequestClose={this.handleOnCloseModal}
@@ -123,7 +123,7 @@ class PXBottomSheet extends Component {
             </Animated.View>
           </View>
         </TouchableWithoutFeedback>
-      </Modal>
+      </ScreenModal>
     );
   }
 }

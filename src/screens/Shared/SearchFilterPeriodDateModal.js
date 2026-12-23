@@ -47,6 +47,24 @@ class SearchFilterPeriodDateModal extends Component {
     };
   }
 
+  componentDidMount() {
+    const { navigation } = this.props;
+    // The pickers are drawn above all screens, also above the page of a link
+    // that arrives from another app.
+    this.unsubscribeBlur = navigation.addListener('blur', this.closePickers);
+  }
+
+  componentWillUnmount() {
+    this.unsubscribeBlur();
+  }
+
+  closePickers = () => {
+    this.setState({
+      isStartDatePickerVisible: false,
+      isEndDatePickerVisible: false,
+    });
+  };
+
   handleOnPressStartDate = () => {
     this.setState({
       isStartDatePickerVisible: true,

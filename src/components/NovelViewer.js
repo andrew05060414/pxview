@@ -5,7 +5,6 @@ import {
   FlatList,
   Linking,
   TouchableOpacity,
-  Modal,
   Dimensions,
   Platform,
   Animated,
@@ -17,6 +16,7 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import BottomInset from './BottomInset';
 import PXTabView from './PXTabView';
 import NovelInlineImage, { prefetchIllustDetail } from './NovelInlineImage';
+import ScreenModal from './ScreenModal';
 import {
   computeConstrainedImageHeight,
   findEmbeddedImageById,
@@ -1127,7 +1127,7 @@ class NovelPage extends PureComponent {
     );
 
     return (
-      <Modal
+      <ScreenModal
         transparent
         visible
         animationType="fade"
@@ -1137,7 +1137,7 @@ class NovelPage extends PureComponent {
           {isLeft ? sliderArea : closeArea}
           {isLeft ? closeArea : sliderArea}
         </View>
-      </Modal>
+      </ScreenModal>
     );
   }
 

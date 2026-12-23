@@ -1,5 +1,6 @@
 import React from 'react';
-import { KeyboardAvoidingView, Modal, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, StyleSheet, View } from 'react-native';
+import ScreenModal from './ScreenModal';
 
 const styles = StyleSheet.create({
   container: {
@@ -12,11 +13,11 @@ const styles = StyleSheet.create({
 // with absolute positioning, which ignores the padding of the outer one.
 const KeyboardAvoidingModal = ({ children, ...props }) => (
   // eslint-disable-next-line react/jsx-props-no-spreading
-  <Modal {...props}>
+  <ScreenModal {...props}>
     <KeyboardAvoidingView behavior="padding" style={styles.container}>
       <View style={styles.container}>{children}</View>
     </KeyboardAvoidingView>
-  </Modal>
+  </ScreenModal>
 );
 
 export default KeyboardAvoidingModal;
