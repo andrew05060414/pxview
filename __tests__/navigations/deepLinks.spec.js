@@ -2,10 +2,14 @@ import React from 'react';
 import { Linking } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import { Provider } from 'react-redux';
-import { combineReducers, createStore } from 'redux';
+import { applyMiddleware, combineReducers, createStore } from 'redux';
+import createSagaMiddleware from 'redux-saga';
 import App from '../../src/screens/App/App';
+import PXWebView from '../../src/components/PXWebView';
 import authReducer from '../../src/common/reducers/auth';
 import { rehydrateSuccess } from '../../src/common/actions/auth';
+import { watchLoginRequest } from '../../src/common/sagas/auth';
+import pixiv from '../../src/common/helpers/apiClient';
 import { SCREENS, THEME_TYPES } from '../../src/common/constants';
 
 // A stack without native views: it renders every screen it holds.
@@ -95,7 +99,21 @@ jest.mock('../../src/common/helpers/firebase', () => ({
   disableFirebaseCollectionIfUnconfigured: () => {},
   logScreenView: () => {},
 }));
-jest.mock('../../src/common/helpers/pkce', () => ({}));
+jest.mock('../../src/common/helpers/i18n', () => ({}));
+jest.mock('../../src/common/helpers/apiClient', () => ({
+  tokenRequest: jest.fn(),
+}));
+jest.mock('../../src/common/helpers/pkce', () => ({
+  getPKCE: async () => ({ codeVerifier: 'verifier' }),
+}));
+
+const LOGIN_PAGE = 'https://app-api.pixiv.net/web/v1/login?code_challenge=c';
+const session = {
+  user: { id: '1', name: 'U' },
+  access_token: 'at',
+  refresh_token: 'rt',
+  expires_in: 3600,
+};
 
 describe('links opened with the app', () => {
   let app;
@@ -110,6 +128,7 @@ describe('links opened with the app', () => {
       return { remove: () => listeners.delete(listener) };
     });
     Linking.getInitialURL.mockResolvedValue(initialUrl);
+    const sagaMiddleware = createSagaMiddleware();
     const store = createStore(
       combineReducers({
         auth: authReducer,
@@ -117,7 +136,9 @@ describe('links opened with the app', () => {
         initialScreenSettings: (state = {}) => state,
       }),
       { auth: { user, loading: false } },
+      applyMiddleware(sagaMiddleware),
     );
+    sagaMiddleware.run(watchLoginRequest);
     store.dispatch(rehydrateSuccess());
     await act(async () => {
       app = renderer.create(
@@ -142,6 +163,13 @@ describe('links opened with the app', () => {
     mockRootNavigation
       .getState()
       .routes.map(({ name, params }) => (params ? [name, params] : [name]));
+
+  const getPages = () =>
+    app.root.findAllByType(PXWebView).map(({ props }) => props.source.uri);
+
+  beforeEach(() => {
+    pixiv.tokenRequest.mockReset();
+  });
 
   afterEach(async () => {
     await act(async () => {
@@ -224,6 +252,124 @@ describe('links opened with the app', () => {
       await openLink(url);
 
       expect(getScreens()).toEqual([[SCREENS.Main], [name, params]]);
+    });
+  });
+
+  describe('for the login', () => {
+    let endExchange;
+
+    beforeEach(() => {
+      pixiv.tokenRequest.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            endExchange = (response) =>
+              act(async () => {
+                if (response) {
+                  resolve(response);
+                } else {
+                  reject(new Error('Network request failed'));
+                }
+              });
+          }),
+      );
+    });
+
+    it('keeps the login page while the code is exchanged once', async () => {
+      await start();
+      await openScreen(SCREENS.Login, { url: LOGIN_PAGE });
+      await openLink('pixiv://account/login?code=abc&via=login');
+
+      expect(getPages()).toEqual([LOGIN_PAGE]);
+      expect(pixiv.tokenRequest.mock.calls).toEqual([['abc', 'verifier']]);
+
+      await endExchange(session);
+
+      expect(pixiv.tokenRequest).toHaveBeenCalledTimes(1);
+      expect(app.root.findAllByType('Auth')).toHaveLength(0);
+      expect(getScreens()).toEqual([[SCREENS.Main]]);
+    });
+
+    it('exchanges a code once when its callback arrives twice', async () => {
+      await start();
+      await openScreen(SCREENS.Login, { url: LOGIN_PAGE });
+      await openLink('pixiv://account/login?code=abc&via=login');
+      await openLink('pixiv://account/login?code=abc&via=login');
+      await endExchange(session);
+
+      expect(pixiv.tokenRequest).toHaveBeenCalledTimes(1);
+      expect(getScreens()).toEqual([[SCREENS.Main]]);
+    });
+
+    it('can try again on the same page after a failure', async () => {
+      await start();
+      await openScreen(SCREENS.Login, { url: LOGIN_PAGE });
+      await openLink('pixiv://account/login?code=abc&via=login');
+      await endExchange();
+
+      expect(getPages()).toEqual([LOGIN_PAGE]);
+
+      await openLink('pixiv://account/login?code=def&via=login');
+      expect(getPages()).toEqual([LOGIN_PAGE]);
+      expect(pixiv.tokenRequest.mock.calls).toEqual([
+        ['abc', 'verifier'],
+        ['def', 'verifier'],
+      ]);
+
+      await endExchange(session);
+      expect(getScreens()).toEqual([[SCREENS.Main]]);
+    });
+
+    it('shows the page of the latest PKCE challenge', async () => {
+      await start();
+      await openScreen(SCREENS.Login, { url: LOGIN_PAGE });
+      await act(async () => {
+        mockRootNavigation.navigate(SCREENS.Login, { url: `${LOGIN_PAGE}2` });
+      });
+
+      expect(getPages()).toEqual([`${LOGIN_PAGE}2`]);
+    });
+
+    it.each([
+      ['starts the app', true],
+      ['returns to the app', false],
+    ])('logs in when an external browser %s', async (_name, isColdStart) => {
+      const url = 'pixiv://account/login?code=abc&via=login';
+      await start({ initialUrl: isColdStart ? url : undefined });
+      if (!isColdStart) {
+        await openLink(url);
+      }
+
+      expect(pixiv.tokenRequest.mock.calls).toEqual([['abc', 'verifier']]);
+      expect(app.root.findAllByType(PXWebView)).toHaveLength(0);
+
+      await endExchange(session);
+      expect(pixiv.tokenRequest).toHaveBeenCalledTimes(1);
+      expect(getScreens()).toEqual([[SCREENS.Main]]);
+    });
+
+    it.each([
+      ['starts the app', true],
+      ['returns to the app', false],
+    ])(
+      'returns to the login screen when that fails after it %s',
+      async (_name, isColdStart) => {
+        const url = 'pixiv://account/login?code=abc&via=login';
+        await start({ initialUrl: isColdStart ? url : undefined });
+        if (!isColdStart) {
+          await openLink(url);
+        }
+        await endExchange();
+
+        expect(getScreens()).toEqual([[SCREENS.Auth]]);
+        expect(pixiv.tokenRequest).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('shows the login screen for a callback without a code', async () => {
+      await start({ initialUrl: 'pixiv://account/login' });
+
+      expect(getScreens()).toEqual([[SCREENS.Auth]]);
+      expect(pixiv.tokenRequest).not.toHaveBeenCalled();
     });
   });
 });
