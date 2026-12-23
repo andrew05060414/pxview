@@ -59,7 +59,7 @@ class PXBottomSheet extends Component {
           ? height
           : globalStyleVariables.getWindowHeight() -
             globalStyleVariables.APPBAR_HEIGHT -
-            globalStyleVariables.STATUSBAR_HEIGHT;
+            globalStyleVariables.getStatusBarHeight(this.context);
       Animated.timing(animatedHeight, {
         toValue: resolvedHeight,
         duration,

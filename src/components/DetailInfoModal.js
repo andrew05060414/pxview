@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { connect } from 'react-redux';
 import { withTheme, Text } from 'react-native-paper';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import moment from 'moment';
 import HtmlView from 'react-native-htmlview';
 import Icon from 'react-native-vector-icons/FontAwesome';
@@ -91,6 +92,8 @@ const styles = StyleSheet.create({
 });
 
 class DetailInfoModal extends Component {
+  static contextType = SafeAreaInsetsContext;
+
   static defaultProps = {
     duration: 300,
     height: null,
@@ -129,7 +132,7 @@ class DetailInfoModal extends Component {
     return Math.floor(
       (resolvedWindowHeight -
         globalStyleVariables.APPBAR_HEIGHT -
-        globalStyleVariables.STATUSBAR_HEIGHT) *
+        globalStyleVariables.getStatusBarHeight(this.context)) *
         0.6,
     );
   };
