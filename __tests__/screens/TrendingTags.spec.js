@@ -19,6 +19,7 @@ jest.mock('react-native-offline', () => ({ reducer: (state = {}) => state }));
 jest.mock('../../src/common/helpers/i18n', () => ({ getLanguage: () => 'en' }));
 jest.mock('../../src/components/PXTouchable', () => 'PXTouchable');
 jest.mock('../../src/components/PXImage', () => 'PXImage');
+jest.mock('../../src/components/LoadFailedView', () => 'LoadFailedView');
 jest.mock('../../src/components/SearchHistory', () => 'SearchHistory');
 jest.mock('../../src/common/helpers/apiClient', () => ({
   __esModule: true,
@@ -80,6 +81,10 @@ describe.each([
       tree.root.findByType(RefreshControl).props.onRefresh(),
     );
     expect(tree.root.findAllByType(RefreshControl)).toHaveLength(1);
+    await act(async () =>
+      tree.root.findByType('LoadFailedView').props.onRetry(),
+    );
+    expect(request).toHaveBeenCalledTimes(3);
     act(() => tree.unmount());
 
     request.mockClear();
@@ -87,6 +92,7 @@ describe.each([
     tree = await mount();
     expect(request).toHaveBeenCalledTimes(1);
     expect(tree.root.findAllByType('PXTouchable')).toHaveLength(1);
+    expect(tree.root.findAllByType('LoadFailedView')).toHaveLength(0);
     act(() => tree.unmount());
   });
 });

@@ -29,10 +29,12 @@ describe.each([
   ['novels', UserBookmarkNovels, 'userBookmarksNovel'],
 ])('collection of %s filtered by a tag', (key, Collection, api) => {
   let store;
+  let user;
   let task;
   let tree;
 
   beforeEach(() => {
+    user = { id: 9 };
     pixiv[api].mockImplementation(async (userId, { tag }) =>
       tag
         ? { [key]: createWorks([1]), next_url: 'filtered-page-2' }
@@ -45,6 +47,7 @@ describe.each([
     const sagaMiddleware = createSagaMiddleware();
     store = createStore(
       combineReducers({
+        auth: () => ({ user }),
         entities,
         userBookmarkIllusts,
         userBookmarkNovels,
@@ -79,6 +82,15 @@ describe.each([
 
   const getList = () => tree.root.findByType('List').props;
   const getIds = () => getList().data.items.map((item) => item.id);
+
+  test('asks for nothing when a logout closes it', async () => {
+    await open({ reload: true, tag: 'cat' });
+    expect(pixiv[api]).toHaveBeenCalledTimes(1);
+    user = null;
+    store.dispatch({ type: 'any' });
+    await act(async () => tree.unmount());
+    expect(pixiv[api]).toHaveBeenCalledTimes(1);
+  });
 
   test('does not replace the full list of the profile', async () => {
     await open({ reload: true, tag: 'cat' });

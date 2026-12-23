@@ -11,6 +11,7 @@ import { useDispatch } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme } from 'react-native-paper';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
 import PXTouchable from './PXTouchable';
 import PXImage from './PXImage';
 import { SCREENS } from '../common/constants';
@@ -55,7 +56,7 @@ const styles = StyleSheet.create({
 
 const TagList = forwardRef(
   (
-    { searchType, data: { items, loading, loaded, refreshing }, onRefresh },
+    { searchType, data: { items, loading, loaded, refreshing, error }, onRefresh },
     ref,
   ) => {
     const dispatch = useDispatch();
@@ -140,6 +141,7 @@ const TagList = forwardRef(
     };
 
     const isInitialLoading = !loaded && loading && !refreshing;
+    const isFailed = error && !loading && !items?.length;
     return (
       <View
         style={[
@@ -151,11 +153,12 @@ const TagList = forwardRef(
         {!isInitialLoading ? (
           <ScrollView
             ref={ref}
-            contentContainerStyle={styles.contentContainer}
+            contentContainerStyle={isFailed ? null : styles.contentContainer}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }
           >
+            {isFailed && <LoadFailedView onRetry={onRefresh} />}
             {(items || []).map(renderItem)}
           </ScrollView>
         ) : null}

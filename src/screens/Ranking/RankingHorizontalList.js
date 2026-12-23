@@ -6,6 +6,7 @@ import Icon from 'react-native-vector-icons/FontAwesome';
 import IllustItem from '../../components/IllustItem';
 import PXTouchable from '../../components/PXTouchable';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import { connectLocalization } from '../../components/Localization';
 import withWindowWidth from '../../components/withWindowWidth';
 import { getResponsiveGridColumns } from '../../common/helpers/gridColumns';
@@ -139,7 +140,7 @@ class RankingHorizontalList extends Component {
 
   render() {
     const {
-      ranking: { loading, loaded },
+      ranking: { loading, loaded, error },
       items,
       rankingType,
       i18n,
@@ -169,6 +170,9 @@ class RankingHorizontalList extends Component {
           </PXTouchable>
         </View>
         {loading && <Loader />}
+        {error && !loading && !loaded && (
+          <LoadFailedView onRetry={this.handleOnRefresh} />
+        )}
         {loaded && (
           <FlatList
             horizontal

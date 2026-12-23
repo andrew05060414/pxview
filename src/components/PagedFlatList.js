@@ -180,12 +180,14 @@ class PagedFlatList extends Component {
     if (!nextUrl) {
       return null;
     }
-    // An empty list that has failed already shows LoadFailedView.
-    if (!loading && pausedUrl === nextUrl && (data.length || !error)) {
+    // Scrolling repeats a failed page only in a list that is long enough to
+    // leave its end. An empty list that has failed already shows
+    // LoadFailedView.
+    if (!loading && (error ? data.length : pausedUrl === nextUrl)) {
       return <ViewMoreButton onPress={this.handleOnPressViewMore} />;
     }
-    // A failed page keeps the footer's height: FlatList calls onEndReached
-    // again whenever the content height changes.
+    // Keeps the height of an empty list: FlatList calls onEndReached again
+    // whenever the content height changes.
     return loading || error ? (
       <Loader style={loading ? null : styles.failedFooterLoader} />
     ) : null;

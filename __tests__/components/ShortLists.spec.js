@@ -384,16 +384,18 @@ describe.each(lists)('a list of %s', (_name, List, dataProp) => {
     list.scrollTo(list.getEnd());
     expect(list.find(Loader).map(({ props }) => props.style)).toEqual([null]);
 
-    // keeps its height, so that FlatList does not report the end again
+    // Another height, so FlatList reports the end again.
     list.fail();
-    expect(list.find(Loader).map(({ props }) => props.style)).toEqual([
-      { opacity: 0 },
-    ]);
+    expect(list.find(Loader)).toHaveLength(0);
+    expect(list.find('ViewMoreButton')).toHaveLength(1);
     expect(list.requests).toEqual(['page-2']);
 
     list.scrollTo(0);
     list.scrollTo(list.getEnd());
     expect(list.requests).toEqual(['page-2', 'page-2']);
+    list.fail();
+    list.pressViewMore();
+    expect(list.requests).toEqual(['page-2', 'page-2', 'page-2']);
     list.close();
   });
 });

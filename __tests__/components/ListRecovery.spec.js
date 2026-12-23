@@ -23,6 +23,7 @@ jest.mock(
 );
 jest.mock('../../src/components/PXThumbnail', () => 'PXThumbnail');
 jest.mock('../../src/components/LoadFailedView', () => 'LoadFailedView');
+jest.mock('../../src/components/ViewMoreButton', () => 'ViewMoreButton');
 jest.mock('../../src/components/IllustItem', () => 'IllustItem');
 jest.mock('../../src/components/NovelItem', () => 'NovelItem');
 jest.mock(
@@ -143,8 +144,8 @@ describe('footer of a user list', () => {
 
     expect(loadersOf()).toEqual([]);
     expect(loadersOf({ loading: true })).toEqual([undefined]);
-    // The list keeps its height after a failed page.
-    expect(loadersOf({ error: true })).toEqual([{ opacity: 0 }]);
+    // A button to repeat the page takes its place.
+    expect(loadersOf({ error: true })).toEqual([]);
   });
 });
 
