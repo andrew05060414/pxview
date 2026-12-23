@@ -930,8 +930,9 @@ class NovelPage extends PureComponent {
     this.isAnchorReached = isTopOfPage(this.anchor);
     this.isDragging = false;
     this.hasMomentum = false;
-    // Whether scrollY is from an event, and not what the slider asked for.
-    this.isScrollYReported = true;
+    // The offset that the list was told to scroll to, until a scroll event
+    // confirms it.
+    this.requestedScrollY = null;
     // The offset in the last scroll event, which is all that the list knows.
     this.listScrollY = 0;
   }
@@ -1072,7 +1073,7 @@ class NovelPage extends PureComponent {
     const scrollY = this.getAnchorScrollY();
     return (
       scrollY !== null &&
-      this.isScrollYReported &&
+      this.requestedScrollY === null &&
       Math.abs(scrollY - this.scrollY) <= ANCHOR_TOLERANCE
     );
   }
@@ -1091,7 +1092,7 @@ class NovelPage extends PureComponent {
     }
     if (this.isAtAnchor() || !retries) {
       this.scrollY = scrollY;
-      this.isScrollYReported = true;
+      this.requestedScrollY = null;
       this.handleAnchorReached();
       return;
     }
@@ -1099,10 +1100,8 @@ class NovelPage extends PureComponent {
     // limits it to the old height of the content. It also leaves out a scroll
     // event that follows another one closely, and there is none for the same
     // offset again, so every other try is a pixel off.
-    list.scrollToOffset({
-      offset: retries % 2 ? scrollY : Math.max(0, scrollY - 1),
-      animated: false,
-    });
+    this.requestedScrollY = retries % 2 ? scrollY : Math.max(0, scrollY - 1);
+    list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
     this.anchorTimer = setTimeout(
       this.keepAnchor,
       ANCHOR_RETRY_DELAY,
@@ -1146,6 +1145,7 @@ class NovelPage extends PureComponent {
   }
 
   releaseAnchor() {
+    this.requestedScrollY = null;
     if (!this.anchor) {
       return;
     }
@@ -1225,7 +1225,12 @@ class NovelPage extends PureComponent {
     const { contentOffset } = (e && e.nativeEvent) || {};
     if (contentOffset) {
       this.scrollY = contentOffset.y;
-      this.isScrollYReported = true;
+      if (
+        this.requestedScrollY !== null &&
+        Math.abs(this.scrollY - this.requestedScrollY) <= ANCHOR_TOLERANCE
+      ) {
+        this.requestedScrollY = null;
+      }
     }
   }
 
@@ -1449,7 +1454,7 @@ class NovelPage extends PureComponent {
         this.highestRenderedIndex >= this.estimatedHeights.length - 1
       ) {
         this.scrollY = targetOffset;
-        this.isScrollYReported = false;
+        this.requestedScrollY = targetOffset;
         this.modalTarget = { scrollY: targetOffset };
         this.listRef.current.scrollToOffset({
           offset: targetOffset,

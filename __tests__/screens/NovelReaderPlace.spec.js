@@ -780,6 +780,35 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     expectSaved(store, next);
   });
 
+  test.each([[6, 14, 30000]])(
+    'does not move when %i pictures get their size at once, at block %i',
+    async (count, block, length) => {
+      const ids = Array.from({ length: count }, (_, i) => i + 1);
+      const text = `${ids
+        .map((id) => `[uploadedimage:${id}]`)
+        .join('')}${makeText(length)}`;
+      const progress = { [NOVEL_ID]: { page: 0, block, offset: 0.4 } };
+      const store = makeStore({ text, progress });
+      await setSettings(store, { fontSize: 10, lineHeight: 1.2 });
+      const reader = openReader(store);
+      const setHeights = (height) => {
+        reader.device.imageHeights = Object.fromEntries(
+          ids.map((id) => [id, height]),
+        );
+      };
+      setHeights(17);
+      await reader.run(2000);
+      const place = reader.getPlace();
+      expect(place.block).toBe(block);
+      setHeights(450);
+      await reader.run(2000);
+      expect(reader.isLoading()).toBe(false);
+      expectSamePlace(reader.getPlace(), place);
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    },
+  );
+
   test('close to the end is as far down as the text goes', async () => {
     const store = makeStore({ text: LONG_PAGE });
     const reader = openReader(store);
