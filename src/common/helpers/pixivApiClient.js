@@ -12,6 +12,35 @@ const CLIENT_SECRET = 'lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj';
 const HASH_SECRET =
   '28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c';
 
+// fetch has no timeout of its own: on Android a request that gets no answer
+// stays pending forever.
+const REQUEST_TIMEOUT_MS = 30 * 1000;
+
+async function fetchText(url, fetchOptions) {
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Network request timed out'));
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+  });
+  const request = async () => {
+    const response = await fetch(
+      url,
+      Object.assign({ signal: controller.signal }, fetchOptions),
+    );
+    return { response, text: await response.text() };
+  };
+  try {
+    return await Promise.race([request(), timeout]);
+  } catch (err) {
+    throw (err && err.message) || String(err);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function requestJson(url, options = {}) {
   const finalUrl = /^https?:\/\//i.test(url) ? url : BASE_URL + url;
   const method = (options.method || 'GET').toUpperCase();
@@ -22,13 +51,7 @@ async function requestJson(url, options = {}) {
   if (options.data !== undefined && method !== 'GET' && method !== 'HEAD') {
     fetchOptions.body = options.data;
   }
-  let response;
-  try {
-    response = await fetch(finalUrl, fetchOptions);
-  } catch (err) {
-    throw (err && err.message) || String(err);
-  }
-  const text = await response.text();
+  const { response, text } = await fetchText(finalUrl, fetchOptions);
   let parsed;
   try {
     parsed = text ? JSON.parse(text) : {};
