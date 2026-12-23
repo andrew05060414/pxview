@@ -157,15 +157,16 @@ class UserList extends Component {
       innerRef,
       windowWidth,
     } = this.props;
+    const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
         style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
-        {!loaded && loading && <Loader />}
-        {items && items.length ? (
+        {isInitialLoading && <Loader />}
+        {!isInitialLoading ? (
           <FlatList
             ref={innerRef}
-            data={items}
+            data={items || []}
             extraData={windowWidth}
             keyExtractor={(item) => item.user.id.toString()}
             renderItem={this.renderItem}

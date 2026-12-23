@@ -15,6 +15,7 @@ export default function userIllusts(state = {}, action) {
         [action.payload.userId]: {
           ...state[action.payload.userId],
           loading: true,
+          error: false,
           refreshing: action.payload.refreshing,
         },
       };
@@ -46,7 +47,6 @@ export default function userIllusts(state = {}, action) {
         [action.payload.userId]: {
           ...state[action.payload.userId],
           loading: false,
-          loaded: false,
           error: true,
           refreshing: false,
         },

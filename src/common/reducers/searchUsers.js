@@ -24,6 +24,7 @@ export default function searchUsers(state = initState, action) {
         [action.payload.navigationStateKey]: {
           ...state[action.payload.navigationStateKey],
           loading: true,
+          error: false,
           refreshing: action.payload.refreshing,
           word: action.payload.word,
           offset: action.payload.offset,
@@ -57,7 +58,6 @@ export default function searchUsers(state = initState, action) {
         [action.payload.navigationStateKey]: {
           ...state[action.payload.navigationStateKey],
           loading: false,
-          loaded: false,
           error: true,
           refreshing: false,
         },

@@ -6,7 +6,11 @@ import {
 } from '../../src/common/constants/actionTypes';
 import { fetchRecommendedIllusts } from '../../src/common/actions/recommendedIllusts';
 import { fetchRecommendedUsers } from '../../src/common/actions/recommendedUsers';
+import { fetchFollowingUserIllusts } from '../../src/common/actions/followingUserIllusts';
+import { fetchFollowingUserNovels } from '../../src/common/actions/followingUserNovels';
 import { fetchNewNovels } from '../../src/common/actions/newNovels';
+import { fetchTrendingIllustTags } from '../../src/common/actions/trendingIllustTags';
+import { fetchTrendingNovelTags } from '../../src/common/actions/trendingNovelTags';
 import { fetchRanking } from '../../src/common/actions/ranking';
 import {
   NETWORK_SAGA_OPTIONS,
@@ -31,6 +35,8 @@ describe('watchNetworkRestore', () => {
       recommendedIllusts: { error: true },
       recommendedUsers: { error: true },
       newNovels: { error: true },
+      trendingIllustTags: { error: true },
+      trendingNovelTags: { error: true },
       ranking: {
         day: { error: true },
         DAILY_MALE_NOVEL: { error: true, options: { language: 'zh-CN' } },
@@ -48,6 +54,12 @@ describe('watchNetworkRestore', () => {
       put(fetchNewNovels(undefined, true)),
     );
     expect(generator.next().value).toEqual(
+      put(fetchTrendingIllustTags(undefined, true)),
+    );
+    expect(generator.next().value).toEqual(
+      put(fetchTrendingNovelTags(undefined, true)),
+    );
+    expect(generator.next().value).toEqual(
       put(fetchRanking('day', undefined, undefined, true)),
     );
     expect(generator.next().value).toEqual(
@@ -59,6 +71,51 @@ describe('watchNetworkRestore', () => {
           true,
         ),
       ),
+    );
+    expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
+  });
+
+  it('continues with the page that failed in lists that are already loaded', () => {
+    const generator = watchNetworkRestore();
+
+    nextConnectionChange(generator, false);
+    generator.next({ payload: true });
+
+    const failedPage = { error: true, loaded: true, nextUrl: 'page-2' };
+    const state = {
+      recommendedIllusts: failedPage,
+      newNovels: failedPage,
+      ranking: { week: { ...failedPage, options: { date: '2026-01-01' } } },
+    };
+
+    expect(generator.next(state).value).toEqual(
+      put(fetchRecommendedIllusts(undefined, 'page-2', false)),
+    );
+    expect(generator.next().value).toEqual(
+      put(fetchNewNovels('page-2', false)),
+    );
+    expect(generator.next().value).toEqual(
+      put(fetchRanking('week', { date: '2026-01-01' }, 'page-2', false)),
+    );
+    expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
+  });
+
+  it('keeps the visibility filter of the followed feeds', () => {
+    const generator = watchNetworkRestore();
+
+    nextConnectionChange(generator, false);
+    generator.next({ payload: true });
+
+    const state = {
+      followingUserIllusts: { error: true, options: { restrict: 'private' } },
+      followingUserNovels: { error: true, options: { restrict: 'public' } },
+    };
+
+    expect(generator.next(state).value).toEqual(
+      put(fetchFollowingUserIllusts({ restrict: 'private' }, undefined, true)),
+    );
+    expect(generator.next().value).toEqual(
+      put(fetchFollowingUserNovels({ restrict: 'public' }, undefined, true)),
     );
     expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
   });

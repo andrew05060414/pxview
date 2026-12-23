@@ -26,20 +26,23 @@ const FollowingUserIllusts = (props) => {
   useScrollToTop(active ? scrollableRef : dummyRef);
 
   useEffect(() => {
+    // A refresh resets `loaded` too, but has already sent its request.
     if (
-      !followingUserIllusts.loaded ||
-      (followingUserIllusts.loaded &&
-        prevOptions !== undefined &&
-        prevOptions !== options)
+      (!followingUserIllusts.loaded && !followingUserIllusts.loading) ||
+      (prevOptions !== undefined && prevOptions !== options)
     ) {
       dispatch(clearFollowingUserIllusts());
       dispatch(fetchFollowingUserIllusts(options));
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, followingUserIllusts.loaded, options, prevOptions]);
 
   const loadMoreItems = () => {
     if (!followingUserIllusts.loading && followingUserIllusts.nextUrl) {
-      dispatch(fetchFollowingUserIllusts(null, followingUserIllusts.nextUrl));
+      dispatch(
+        fetchFollowingUserIllusts(options, followingUserIllusts.nextUrl),
+      );
     }
   };
 

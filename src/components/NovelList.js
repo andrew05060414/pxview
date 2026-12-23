@@ -18,6 +18,9 @@ const styles = StyleSheet.create({
   footer: {
     marginBottom: 20,
   },
+  failedFooterLoader: {
+    opacity: 0,
+  },
   contentContainer: {
     flexGrow: 1,
   },
@@ -75,11 +78,14 @@ export class NovelList extends Component {
 
   renderFooter = () => {
     const {
-      data: { nextUrl, loading },
+      data: { nextUrl, loading, error },
     } = this.props;
-    return nextUrl && loading ? (
+    // A failed page keeps the footer's height: FlatList calls onEndReached
+    // again whenever the content height changes, so dropping the footer here
+    // would request the failed page in an endless loop.
+    return nextUrl && (loading || error) ? (
       <View style={styles.footer}>
-        <Loader />
+        <Loader style={loading ? null : styles.failedFooterLoader} />
       </View>
     ) : null;
   };
@@ -121,7 +127,9 @@ export class NovelList extends Component {
       theme,
       innerRef,
     } = this.props;
-    const isInitialLoading = !loaded && loading;
+    // A preview (maxItems) sits inside another list and has no refresh control
+    // of its own that could show a running refresh.
+    const isInitialLoading = !loaded && loading && (!refreshing || !!maxItems);
     return (
       <View
         style={[
@@ -152,7 +160,8 @@ export class NovelList extends Component {
             onEndReachedThreshold={onEndReachedThreshold || 0.1}
             onEndReached={loadMoreItems}
             contentContainerStyle={styles.contentContainer}
-            ListEmptyComponent={renderEmpty}
+            // a refresh empties the list before the new items arrive
+            ListEmptyComponent={loading ? null : renderEmpty}
             ListHeaderComponent={renderHeader}
             ListFooterComponent={this.renderFooter}
             ItemSeparatorComponent={this.renderSeparator}

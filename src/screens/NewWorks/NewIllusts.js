@@ -22,10 +22,13 @@ const NewIllusts = (props) => {
   useScrollToTop(active ? scrollableRef : dummyRef);
 
   useEffect(() => {
-    if (!newIllusts.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!newIllusts.loaded && !newIllusts.loading) {
       dispatch(clearNewIllusts());
       dispatch(fetchNewIllusts());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, newIllusts.loaded]);
 
   const loadMoreItems = () => {

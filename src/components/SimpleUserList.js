@@ -81,6 +81,7 @@ const SimpleUserList = ({
     ) : null;
   };
 
+  const isInitialLoading = !loaded && loading && !refreshing;
   return (
     <View
       style={[
@@ -93,11 +94,11 @@ const SimpleUserList = ({
           <Text style={styles.title}>{title}</Text>
         </View>
       )}
-      {!loaded && loading && <Loader />}
-      {items && items.length ? (
+      {isInitialLoading && <Loader />}
+      {!isInitialLoading ? (
         <FlatList
           ref={innerRef}
-          data={items}
+          data={items || []}
           keyExtractor={(item) => item.user.id.toString()}
           renderItem={renderItem}
           ItemSeparatorComponent={Separator}

@@ -28,7 +28,7 @@ class UserFollowing extends Component {
       userId,
       followingType,
     } = this.props;
-    if (userFollowing && userFollowing.nextUrl) {
+    if (userFollowing && !userFollowing.loading && userFollowing.nextUrl) {
       fetchUserFollowing(userId, followingType, userFollowing.nextUrl);
     }
   };
