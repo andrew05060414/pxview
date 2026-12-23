@@ -1,4 +1,4 @@
-import React, { Component } from 'react';
+import React, { PureComponent } from 'react';
 import {
   View,
   Text,
@@ -53,7 +53,7 @@ const styles = StyleSheet.create({
   },
 });
 
-class IllustDetailContent extends Component {
+class IllustDetailContent extends PureComponent {
   constructor(props) {
     super(props);
     const { itemIndex, currentIndex } = props;
@@ -88,54 +88,6 @@ class IllustDetailContent extends Component {
         isVisible: true,
       });
     }
-  }
-
-  shouldComponentUpdate(nextProps, nextState) {
-    const {
-      item: prevItem,
-      tags: prevTags,
-      isMuteUser: prevIsMuteUser,
-      route: prevRoute,
-      isVisible,
-      isMounted,
-      windowWidth: prevWindowWidth,
-    } = this.props;
-    const { item, tags, isMuteUser, route, windowWidth } = nextProps;
-    const {
-      isInitState: prevIsInitState,
-      isScrolling: prevIsScrolling,
-      imagePageNumber: prevImagePageNumber,
-      isOpenTagBottomSheet: prevIsOpenTagBottomSheet,
-      selectedTag: prevSelectedTag,
-      isVisible: prevIsVisible,
-      isMounted: prevIsMounted,
-    } = this.state;
-    const {
-      isInitState,
-      isScrolling,
-      imagePageNumber,
-      isOpenTagBottomSheet,
-      selectedTag,
-    } = nextState;
-    if (item.user.is_followed !== prevItem.user.is_followed) {
-      return true;
-    }
-    if (
-      isInitState !== prevIsInitState ||
-      isScrolling !== prevIsScrolling ||
-      imagePageNumber !== prevImagePageNumber ||
-      isOpenTagBottomSheet !== prevIsOpenTagBottomSheet ||
-      selectedTag !== prevSelectedTag ||
-      tags !== prevTags ||
-      isMuteUser !== prevIsMuteUser ||
-      route !== prevRoute ||
-      isVisible !== prevIsVisible ||
-      isMounted !== prevIsMounted ||
-      windowWidth !== prevWindowWidth
-    ) {
-      return true;
-    }
-    return false;
   }
 
   componentWillUnmount() {
