@@ -17,6 +17,19 @@
 static const NSUInteger PXMaxBackupBytes = 20 * 1024 * 1024;
 static NSString * const PXBackupFileName = @"backup.json";
 
+// The picker is still closing when its delegate is called, and iOS drops
+// anything presented meanwhile, like the share sheet that follows an export.
+static void PXAfterDismissal(UIViewController *picker, NSInteger attempts, dispatch_block_t block)
+{
+  if (picker.presentingViewController == nil || attempts == 0) {
+    block();
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    PXAfterDismissal(picker, attempts - 1, block);
+  });
+}
+
 RCT_EXPORT_MODULE();
 
 + (BOOL)requiresMainQueueSetup
@@ -143,9 +156,11 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 
   NSURL *url = urls.firstObject;
   if (isExporting) {
-    resolve(@{
-      @"uri": url.absoluteString ?: @"",
-      @"fileName": fileName ?: @"",
+    PXAfterDismissal(controller, 20, ^{
+      resolve(@{
+        @"uri": url.absoluteString ?: @"",
+        @"fileName": fileName ?: @"",
+      });
     });
     return;
   }
