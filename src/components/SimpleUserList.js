@@ -2,18 +2,17 @@ import React, { forwardRef } from 'react';
 import {
   View,
   StyleSheet,
-  FlatList,
   Keyboard,
   RefreshControl,
 } from 'react-native';
 import { useTheme, Text } from 'react-native-paper';
 import { useNavigation } from '@react-navigation/native';
-import BottomInset from './BottomInset';
 import PXTouchable from './PXTouchable';
 import PXThumbnail from './PXThumbnail';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
 import Loader from './Loader';
 import LoadFailedView from './LoadFailedView';
+import PagedFlatList from './PagedFlatList';
 import Separator from './Separator';
 import { globalStyles } from '../styles';
 import { SCREENS } from '../common/constants';
@@ -33,9 +32,6 @@ const styles = StyleSheet.create({
   username: {
     marginLeft: 5,
   },
-  footer: {
-    marginBottom: 20,
-  },
   titleContainer: {
     padding: 10,
   },
@@ -45,12 +41,13 @@ const styles = StyleSheet.create({
 });
 
 const SimpleUserList = ({
-  data: { items, loading, loaded, refreshing, nextUrl, error },
+  data,
   onRefresh,
   loadMoreItems,
   title,
   innerRef,
 }) => {
+  const { items, loading, loaded, refreshing, error } = data;
   const navigation = useNavigation();
   const theme = useTheme();
   const firstPageCount = useFirstPageCount(loaded);
@@ -77,19 +74,6 @@ const SimpleUserList = ({
     );
   };
 
-  const renderFooter = () => {
-    return (
-      <>
-        {nextUrl ? (
-          <View style={styles.footer}>
-            <Loader />
-          </View>
-        ) : null}
-        <BottomInset />
-      </>
-    );
-  };
-
   const renderEmpty = () =>
     error && !loading ? <LoadFailedView onRetry={onRefresh} /> : null;
 
@@ -108,18 +92,18 @@ const SimpleUserList = ({
       )}
       {isInitialLoading && <Loader />}
       {!isInitialLoading ? (
-        <FlatList
+        <PagedFlatList
           key={firstPageCount}
-          ref={innerRef}
+          innerRef={innerRef}
+          page={data}
           data={items || []}
           keyExtractor={(item) => item.user.id.toString()}
           renderItem={renderItem}
           ItemSeparatorComponent={Separator}
           keyboardShouldPersistTaps="always"
           onEndReachedThreshold={0.1}
-          onEndReached={loadMoreItems}
+          loadMoreItems={loadMoreItems}
           ListEmptyComponent={renderEmpty}
-          ListFooterComponent={renderFooter}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }

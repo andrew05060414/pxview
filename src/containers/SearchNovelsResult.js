@@ -56,9 +56,12 @@ class SearchNovelsResult extends Component {
           loadMoreItems={this.loadMoreItems}
           onRefresh={this.handleOnRefresh}
         />
-        {searchNovels && searchNovels.loaded && (!items || !items.length) && (
-          <NoResult text={i18n.noSearchResult} />
-        )}
+        {searchNovels &&
+          searchNovels.loaded &&
+          !searchNovels.nextUrl &&
+          (!items || !items.length) && (
+            <NoResult text={i18n.noSearchResult} />
+          )}
       </View>
     );
   }

@@ -2,15 +2,14 @@ import React, { Component, forwardRef } from 'react';
 import {
   StyleSheet,
   View,
-  FlatList,
   RefreshControl,
   useWindowDimensions,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Text, useTheme } from 'react-native-paper';
-import BottomInset from './BottomInset';
 import Loader from './Loader';
 import LoadFailedView from './LoadFailedView';
+import PagedFlatList from './PagedFlatList';
 import PXTouchable from './PXTouchable';
 import PXThumbnailTouchable from './PXThumbnailTouchable';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
@@ -52,9 +51,6 @@ const styles = StyleSheet.create({
     bottom: 10,
     flex: 1,
     width: AVATAR_SIZE,
-  },
-  footer: {
-    marginBottom: 20,
   },
 });
 
@@ -119,22 +115,6 @@ class UserList extends Component {
     );
   };
 
-  renderFooter = () => {
-    const {
-      userList: { nextUrl },
-    } = this.props;
-    return (
-      <>
-        {nextUrl ? (
-          <View style={styles.footer}>
-            <Loader />
-          </View>
-        ) : null}
-        <BottomInset />
-      </>
-    );
-  };
-
   renderEmpty = () => {
     const {
       userList: { loading, error },
@@ -166,7 +146,7 @@ class UserList extends Component {
 
   render() {
     const {
-      userList: { items, loading, loaded, refreshing },
+      userList,
       loadMoreItems,
       onRefresh,
       theme,
@@ -174,6 +154,7 @@ class UserList extends Component {
       windowWidth,
       firstPageCount,
     } = this.props;
+    const { items, loading, loaded, refreshing } = userList;
     const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
@@ -181,17 +162,17 @@ class UserList extends Component {
       >
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
-          <FlatList
+          <PagedFlatList
             key={firstPageCount}
-            ref={innerRef}
+            innerRef={innerRef}
+            page={userList}
             data={items || []}
             extraData={windowWidth}
             keyExtractor={(item) => item.user.id.toString()}
             renderItem={this.renderItem}
             onEndReachedThreshold={0.1}
-            onEndReached={loadMoreItems}
+            loadMoreItems={loadMoreItems}
             ListEmptyComponent={this.renderEmpty}
-            ListFooterComponent={this.renderFooter}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }

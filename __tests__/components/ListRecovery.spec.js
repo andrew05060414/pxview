@@ -31,6 +31,7 @@ jest.mock(
 );
 
 import CommentList from '../../src/components/CommentList';
+import Loader from '../../src/components/Loader';
 import IllustListContainer, {
   IllustList,
 } from '../../src/components/IllustList';
@@ -114,6 +115,37 @@ describe('failed user list recovery', () => {
       act(() => tree.unmount());
     },
   );
+});
+
+describe('footer of a user list', () => {
+  it.each([
+    ['with previews', UserList, 'userList'],
+    ['without previews', SimpleUserList, 'data'],
+  ])('%s shows the loader only during a request', (_name, List, dataProp) => {
+    const loadersOf = (change) => {
+      const data = {
+        ...failedListData,
+        items: [{ id: 1, user: { id: 1, profile_image_urls: {} } }],
+        loaded: true,
+        error: false,
+        nextUrl: 'page-2',
+        ...change,
+      };
+      let tree;
+      act(() => {
+        tree = renderer.create(<List {...{ [dataProp]: data }} />);
+      });
+      const loaders = tree.root.findAllByType(Loader);
+      const styles = loaders.map(({ props }) => StyleSheet.flatten(props.style));
+      act(() => tree.unmount());
+      return styles;
+    };
+
+    expect(loadersOf()).toEqual([]);
+    expect(loadersOf({ loading: true })).toEqual([undefined]);
+    // The list keeps its height after a failed page.
+    expect(loadersOf({ error: true })).toEqual([{ opacity: 0 }]);
+  });
 });
 
 describe('refreshing a novel list', () => {
@@ -246,9 +278,7 @@ describe('failed "load more"', () => {
 
   // Reports the layout the native side would measure: the rows plus the footer.
   const layOut = (tree) => {
-    const { data, ListFooterComponent, onContentSizeChange } =
-      tree.root.findByType(FlatList).props;
-    expect(onContentSizeChange).toBeUndefined();
+    const { data, ListFooterComponent } = tree.root.findByType(FlatList).props;
     const height = data.length * 1000 + (ListFooterComponent() ? FOOTER : 0);
     const { props } = tree.root.findByType(ScrollView);
     act(() => {

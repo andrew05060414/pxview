@@ -1,6 +1,6 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { FlatList } from 'react-native';
+import { FlatList, ScrollView } from 'react-native';
 import { Provider } from 'react-redux';
 import { applyMiddleware, createStore } from 'redux';
 
@@ -33,7 +33,9 @@ jest.mock(
 );
 
 import rootReducer from '../../src/common/reducers';
+import { addMuteUser } from '../../src/common/actions/muteUsers';
 import * as actionTypes from '../../src/common/constants/actionTypes';
+import EmptyStateView from '../../src/components/EmptyStateView';
 import UserFollowers from '../../src/screens/MyPage/MyConnection/UserFollowers';
 import UserFollowing from '../../src/screens/MyPage/MyConnection/UserFollowing';
 import UserMyPixiv from '../../src/screens/MyPage/MyConnection/UserMyPixiv';
@@ -60,10 +62,10 @@ const entitiesOf = (ids) => ({
 });
 
 describe.each([
-  ['UserFollowing', UserFollowing, actionTypes.USER_FOLLOWING],
-  ['UserFollowers', UserFollowers, actionTypes.USER_FOLLOWERS],
-  ['UserMyPixiv', UserMyPixiv, actionTypes.USER_MY_PIXIV],
-])('%s', (_name, Screen, types) => {
+  ['UserFollowing', UserFollowing, actionTypes.USER_FOLLOWING, 1],
+  ['UserFollowers', UserFollowers, actionTypes.USER_FOLLOWERS, 1],
+  ['UserMyPixiv', UserMyPixiv, actionTypes.USER_MY_PIXIV, 0],
+])('%s', (_name, Screen, types, emptyViews) => {
   const screenOf = (userId) => (
     <Screen
       userId={userId}
@@ -133,6 +135,40 @@ describe.each([
     // The pages shift when somebody is followed between two requests.
     succeed(store, 1, [12, 13]);
     expect(shownIds(tree)).toEqual([11, 12, 13]);
+    act(() => tree.unmount());
+  });
+
+  it('goes on if all users of a page are muted', () => {
+    const { store, actions } = createTestStore();
+    const requestedPages = () =>
+      actions
+        .filter(({ type }) => type === types.REQUEST)
+        .map(({ payload }) => payload.nextUrl);
+    store.dispatch({
+      type: actionTypes.MUTE_SETTINGS.SET,
+      payload: { isHideMute: true },
+    });
+    [11, 12, 13].forEach((id) => store.dispatch(addMuteUser({ id })));
+    const tree = mount(<Provider store={store}>{screenOf(1)}</Provider>);
+    actions.length = 0;
+
+    succeed(store, 1, [11, 12], 'page-2');
+    expect(tree.root.findAllByType(EmptyStateView)).toHaveLength(0);
+    const { props } = tree.root.findByType(ScrollView);
+    expect(props.refreshControl.props.onRefresh).toEqual(expect.any(Function));
+    act(() => {
+      props.onLayout({ nativeEvent: { layout: { height: 600 } } });
+      props.onContentSizeChange(390, 0);
+    });
+    expect(requestedPages()).toEqual(['page-2']);
+
+    succeed(store, 1, [13], 'page-3');
+    expect(requestedPages()).toEqual(['page-2', 'page-3']);
+    succeed(store, 1, [14], null);
+    expect(shownIds(tree)).toEqual([14]);
+
+    act(() => store.dispatch(addMuteUser({ id: 14 })));
+    expect(tree.root.findAllByType(EmptyStateView)).toHaveLength(emptyViews);
     act(() => tree.unmount());
   });
 });

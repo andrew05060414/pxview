@@ -3,7 +3,6 @@ import {
   StyleSheet,
   View,
   RefreshControl,
-  FlatList,
   Platform,
   DeviceEventEmitter,
   useWindowDimensions,
@@ -11,23 +10,17 @@ import {
 import { useSelector } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Button } from 'react-native-paper';
-import BottomInset from './BottomInset';
 import IllustItem from './IllustItem';
 import Loader from './Loader';
 import LoadFailedView from './LoadFailedView';
 import EmptyStateView from './EmptyStateView';
+import PagedFlatList from './PagedFlatList';
 import { globalStyles, globalStyleVariables } from '../styles';
 import { getResponsiveGridColumns } from '../common/helpers/gridColumns';
 import { useFirstPageCount } from '../common/hooks';
 import { SCREENS } from '../common/constants';
 
 const styles = StyleSheet.create({
-  footer: {
-    marginBottom: 20,
-  },
-  failedFooterLoader: {
-    opacity: 0,
-  },
   contentContainer: {
     flexGrow: 1,
   },
@@ -104,25 +97,6 @@ export class IllustList extends Component {
     );
   };
 
-  renderFooter = () => {
-    const {
-      data: { nextUrl, loading, error },
-    } = this.props;
-    // A failed page keeps the footer's height: FlatList calls onEndReached
-    // again whenever the content height changes, so dropping the footer here
-    // would request the failed page in an endless loop.
-    return (
-      <>
-        {nextUrl && (loading || error) ? (
-          <View style={styles.footer}>
-            <Loader style={loading ? null : styles.failedFooterLoader} />
-          </View>
-        ) : null}
-        <BottomInset />
-      </>
-    );
-  };
-
   handleOnPressItem = (item, index) => {
     const {
       data: { items },
@@ -146,7 +120,7 @@ export class IllustList extends Component {
 
   renderEmpty = () => {
     const {
-      data: { loading, error },
+      data: { nextUrl, loading, error },
       renderEmpty,
       onRefresh,
     } = this.props;
@@ -173,12 +147,13 @@ export class IllustList extends Component {
     if (error && onRefresh) {
       return <LoadFailedView onRetry={onRefresh} />;
     }
-    return renderEmpty ? renderEmpty() : null;
+    // Later pages may have items that no filter hides.
+    return renderEmpty && !nextUrl ? renderEmpty() : null;
   };
 
   render() {
     const {
-      data: { items, loading, loaded, refreshing },
+      data,
       listKey,
       onRefresh,
       renderHeader,
@@ -191,6 +166,7 @@ export class IllustList extends Component {
       innerRef,
       firstPageCount,
     } = this.props;
+    const { items, loading, loaded, refreshing } = data;
     const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
@@ -202,18 +178,20 @@ export class IllustList extends Component {
         {isInitialLoading && renderHeader && renderHeader()}
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
-          <FlatList
+          <PagedFlatList
             // remount when column count changes (fold/unfold) so cells
             // re-layout immediately instead of waiting for a manual refresh,
             // and for each first page, see useFirstPageCount
             key={`illust-grid-${this.getNumColumns()}-${firstPageCount}`}
             onLayout={this.handleOnLayout}
-            ref={(ref) => {
+            innerRef={(ref) => {
               this.illustList = ref;
               if (innerRef) {
                 innerRef.current = ref;
               }
             }}
+            page={data}
+            maxItems={maxItems}
             data={
               maxItems && items && items.length
                 ? items.slice(0, maxItems)
@@ -232,11 +210,10 @@ export class IllustList extends Component {
             removeClippedSubviews={Platform.OS === 'android'}
             initialNumToRender={5}
             onEndReachedThreshold={onEndReachedThreshold || 0.1}
-            onEndReached={loadMoreItems}
+            loadMoreItems={loadMoreItems}
             contentContainerStyle={styles.contentContainer}
             ListEmptyComponent={this.renderEmpty}
             ListHeaderComponent={renderHeader}
-            ListFooterComponent={this.renderFooter}
             onScroll={onScroll}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />

@@ -3,27 +3,20 @@ import {
   StyleSheet,
   View,
   RefreshControl,
-  FlatList,
   Platform,
   DeviceEventEmitter,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Divider } from 'react-native-paper';
-import BottomInset from './BottomInset';
 import NovelItem from './NovelItem';
 import Loader from './Loader';
 import LoadFailedView from './LoadFailedView';
+import PagedFlatList from './PagedFlatList';
 import { globalStyles } from '../styles';
 import { SCREENS } from '../common/constants';
 import { useFirstPageCount } from '../common/hooks';
 
 const styles = StyleSheet.create({
-  footer: {
-    marginBottom: 20,
-  },
-  failedFooterLoader: {
-    opacity: 0,
-  },
   contentContainer: {
     flexGrow: 1,
   },
@@ -79,27 +72,6 @@ export class NovelList extends Component {
     />
   );
 
-  renderFooter = () => {
-    const {
-      data: { nextUrl, loading, error },
-      maxItems,
-    } = this.props;
-    // A failed page keeps the footer's height: FlatList calls onEndReached
-    // again whenever the content height changes, so dropping the footer here
-    // would request the failed page in an endless loop.
-    return (
-      <>
-        {nextUrl && (loading || error) ? (
-          <View style={styles.footer}>
-            <Loader style={loading ? null : styles.failedFooterLoader} />
-          </View>
-        ) : null}
-        {/* a preview with maxItems is followed by other content */}
-        {!maxItems && <BottomInset />}
-      </>
-    );
-  };
-
   handleOnPressItem = (item, index) => {
     const {
       data: { items },
@@ -123,7 +95,7 @@ export class NovelList extends Component {
 
   renderEmpty = () => {
     const {
-      data: { loading, error },
+      data: { nextUrl, loading, error },
       renderEmpty,
       onRefresh,
     } = this.props;
@@ -134,14 +106,15 @@ export class NovelList extends Component {
     if (error && onRefresh) {
       return <LoadFailedView onRetry={onRefresh} />;
     }
-    return renderEmpty ? renderEmpty() : null;
+    // Later pages may have items that no filter hides.
+    return renderEmpty && !nextUrl ? renderEmpty() : null;
   };
 
   renderSeparator = () => <Divider />;
 
   render() {
     const {
-      data: { items, loading, loaded, refreshing },
+      data,
       onRefresh,
       renderHeader,
       loadMoreItems,
@@ -153,6 +126,7 @@ export class NovelList extends Component {
       innerRef,
       firstPageCount,
     } = this.props;
+    const { items, loading, loaded, refreshing } = data;
     // A preview (maxItems) sits inside another list and has no refresh control
     // of its own that could show a running refresh.
     const isInitialLoading = !loaded && loading && (!refreshing || !!maxItems);
@@ -166,15 +140,17 @@ export class NovelList extends Component {
         {isInitialLoading && renderHeader && renderHeader()}
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
-          <FlatList
+          <PagedFlatList
             key={firstPageCount}
             onLayout={this.handleOnLayout}
-            ref={(ref) => {
+            innerRef={(ref) => {
               this.novelList = ref;
               if (innerRef) {
                 innerRef.current = ref;
               }
             }}
+            page={data}
+            maxItems={maxItems}
             data={
               maxItems && items && items.length
                 ? items.slice(0, maxItems)
@@ -185,11 +161,10 @@ export class NovelList extends Component {
             removeClippedSubviews={Platform.OS === 'android'}
             initialNumToRender={5}
             onEndReachedThreshold={onEndReachedThreshold || 0.1}
-            onEndReached={loadMoreItems}
+            loadMoreItems={loadMoreItems}
             contentContainerStyle={styles.contentContainer}
             ListEmptyComponent={this.renderEmpty}
             ListHeaderComponent={renderHeader}
-            ListFooterComponent={this.renderFooter}
             ItemSeparatorComponent={this.renderSeparator}
             onScroll={onScroll}
             refreshControl={
