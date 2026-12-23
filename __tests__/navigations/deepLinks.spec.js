@@ -133,6 +133,11 @@ describe('links opened with the app', () => {
       [...listeners].forEach((listener) => listener({ url }));
     });
 
+  const openScreen = (name, params) =>
+    act(async () => {
+      mockRootNavigation.push(name, params);
+    });
+
   const getScreens = () =>
     mockRootNavigation
       .getState()
@@ -149,6 +154,47 @@ describe('links opened with the app', () => {
 
     it('opens a link on top of the home screen at start', async () => {
       await start({ user, initialUrl: 'https://www.pixiv.net/artworks/123' });
+
+      expect(getScreens()).toEqual([
+        [SCREENS.Main],
+        [SCREENS.Detail, { illustId: '123' }],
+      ]);
+    });
+
+    it('keeps the open screens when a link arrives', async () => {
+      await start({ user });
+      await openScreen(SCREENS.NovelReader, { novelId: 5 });
+      const openRoutes = mockRootNavigation.getState().routes;
+
+      await openLink('https://www.pixiv.net/artworks/123');
+
+      expect(getScreens()).toEqual([
+        [SCREENS.Main],
+        [SCREENS.NovelReader, { novelId: 5 }],
+        [SCREENS.Detail, { illustId: '123' }],
+      ]);
+      expect(mockRootNavigation.getState().routes.slice(0, 2)).toEqual(
+        openRoutes,
+      );
+    });
+
+    it('opens another work in a screen of its own', async () => {
+      await start({ user });
+      await openLink('https://www.pixiv.net/artworks/123');
+      await openLink('https://www.pixiv.net/artworks/456');
+
+      expect(getScreens()).toEqual([
+        [SCREENS.Main],
+        [SCREENS.Detail, { illustId: '123' }],
+        [SCREENS.Detail, { illustId: '456' }],
+      ]);
+    });
+
+    it('does not stack a link that is already showing', async () => {
+      await start({ user });
+      await openLink('https://www.pixiv.net/artworks/123');
+      await openLink('https://www.pixiv.net/artworks/123');
+      await openLink('pixiv://illusts/123');
 
       expect(getScreens()).toEqual([
         [SCREENS.Main],

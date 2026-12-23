@@ -20,8 +20,10 @@ import {
   NavigationContainer,
   DefaultTheme as NavigationDefaultTheme,
   DarkTheme as NavigationDarkTheme,
+  CommonActions,
+  StackActions,
 } from '@react-navigation/native';
-import { getStateFromPath } from '@react-navigation/core';
+import { getActionFromState, getStateFromPath } from '@react-navigation/core';
 import {
   disableFirebaseCollectionIfUnconfigured,
   logScreenView,
@@ -120,6 +122,24 @@ const App = ({ testTarget }) => {
           ...state,
           routes,
         };
+      },
+      // Only called for links that arrive while the app is open. The state
+      // above would replace every open screen, so only add the linked one.
+      getActionFromState: (state, options) => {
+        const rootState = navigationRef.current?.getRootState();
+        if (!user || !rootState) {
+          return getActionFromState(state, options);
+        }
+        const { name, params = {} } = state.routes[state.routes.length - 1];
+        const currentRoute = rootState.routes[rootState.index];
+        const isShowing =
+          currentRoute.name === name &&
+          Object.keys(params).every(
+            (key) => currentRoute.params?.[key] === params[key],
+          );
+        return isShowing
+          ? CommonActions.navigate(name, currentRoute.params)
+          : StackActions.push(name, params);
       },
     }),
     [user],
