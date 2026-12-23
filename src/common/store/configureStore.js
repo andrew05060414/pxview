@@ -485,6 +485,7 @@ export default function configureStore(options = {}) {
   // for the next start.
   let isSavingPaused = false;
   let startupReadSettled = false;
+  let onStartupReadSettled = () => {};
   // Redux PAUSE does not stop a migration that resumes after its timeout.
   const whileSaving = (mutate) => (...args) =>
     isSavingPaused
@@ -633,6 +634,7 @@ export default function configureStore(options = {}) {
       return await read(config);
     } finally {
       startupReadSettled = true;
+      onStartupReadSettled();
     }
   };
   const persistConfig = {
@@ -709,8 +711,10 @@ export default function configureStore(options = {}) {
       return;
     }
     // A timeout does not cancel the native read. Nothing may be deleted
-    // while that load still owns the storage queue.
+    // while that load still owns the storage queue. The next start may be as
+    // slow, so the reset is offered again as soon as it can be done.
     if (!startupReadSettled) {
+      onStartupReadSettled = showLoadError;
       showAlert(i18n.savedStateReset, i18n.savedStateResetError);
       return;
     }

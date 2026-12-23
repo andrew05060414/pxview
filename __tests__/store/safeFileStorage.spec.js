@@ -836,6 +836,12 @@ describe('reset of a state that can never be read again', () => {
     expect(moves).toEqual([]);
     expect(unlink).not.toHaveBeenCalled();
     expect(Array.from(files.entries())).toEqual(before);
+    // The next start can be as slow, so this one offers the reset again.
+    expect(alert).toHaveBeenLastCalledWith(
+      en.savedStateLoadError,
+      en.savedStateLoadErrorInfo,
+      expect.any(Array),
+    );
     kill();
 
     const next = await launch();
