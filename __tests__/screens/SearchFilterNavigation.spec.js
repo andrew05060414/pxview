@@ -113,6 +113,8 @@ jest.mock('../../src/components/PXTouchable', () => () => null);
 const SearchFilterModal = require('../../src/screens/Shared/SearchFilterModal').default;
 const SearchResultTabs = require('../../src/screens/Shared/SearchResultTabs').default;
 const AddIllustComment = require('../../src/screens/Shared/AddIllustComment').default;
+const PXSearchBar = require('../../src/components/PXSearchBar');
+const Search = require('../../src/containers/Search');
 const PXListItem = require('../../src/components/PXListItem');
 const SingleChoiceDialog = require('../../src/components/SingleChoiceDialog');
 const IllustsRangesDialog = require('../../src/components/SearchIllustsBookmarkRangesPickerDialog');
@@ -273,6 +275,80 @@ describe('React Navigation v7 merge+pop behavior for search filters and comments
       expect(afterBack.routes.map((r) => r.name)).toEqual([SCREENS.Main]);
     },
   );
+
+  it('applies the same filters again after switching to another search type', () => {
+    const router = StackRouter({});
+    let state = createInitialStack(router, [
+      {
+        key: 'search-1',
+        name: SCREENS.SearchResult,
+        params: { word: 'miku', searchType: SEARCH_TYPES.ILLUST },
+      },
+    ]);
+    let tree;
+    const navigation = {
+      setParams: (params) => {
+        state = router.getStateForAction(
+          state,
+          { ...CommonActions.setParams(params), source: 'search-1' },
+          routerOptions,
+        );
+      },
+      goBack: jest.fn(),
+    };
+    const render = () => (
+      <SearchResultTabs navigation={navigation} route={state.routes[0]} />
+    );
+    const applyPopularity = () => {
+      state = router.getStateForAction(
+        state,
+        CommonActions.navigate(
+          SCREENS.SearchResult,
+          { target: 'exact_match_for_tags', sort: 'popularity' },
+          { merge: true, pop: true },
+        ),
+        routerOptions,
+      );
+      act(() => tree.update(render()));
+    };
+    const submitSearch = (pillIndex, word) => {
+      act(() => tree.root.findByType(PXSearchBar).props.onFocus());
+      act(() => tree.root.findByType(Search).props.onChangePill(pillIndex));
+      act(() => {
+        tree.root.findByType(PXSearchBar).props.onSubmitSearch(word);
+        tree.update(render());
+      });
+    };
+
+    act(() => {
+      tree = renderer.create(render());
+    });
+    applyPopularity();
+    expect(
+      tree.root.findByType('SearchIllustsResult').props.options,
+    ).toMatchObject({ sort: 'popularity' });
+
+    // A new word keeps the filters of the same search type.
+    submitSearch(0, 'rin');
+    expect(tree.root.findByType('SearchIllustsResult').props).toMatchObject({
+      word: 'rin',
+      options: { sort: 'popularity' },
+    });
+
+    submitSearch(1, 'rin');
+    // Still the initial options: another object would search a second time.
+    expect(tree.root.findByType('SearchNovelsResult').props.options).toEqual(
+      {},
+    );
+
+    applyPopularity();
+    expect(
+      tree.root.findByType('SearchNovelsResult').props.options,
+    ).toMatchObject({
+      search_target: 'exact_match_for_tags',
+      sort: 'popularity',
+    });
+  });
 
   it('AddIllustComment pops and merges reload params into existing IllustComments route', () => {
     const router = StackRouter({});

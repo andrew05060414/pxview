@@ -24,6 +24,20 @@ const styles = StyleSheet.create({
   },
 });
 
+const clearedFilterParams = {
+  target: undefined,
+  period: undefined,
+  sort: undefined,
+  startDate: undefined,
+  endDate: undefined,
+  bookmarkNumMin: undefined,
+  bookmarkNumMax: undefined,
+  bookmarkCountsTag: undefined,
+  minBookmarks: undefined,
+  excludeKeywords: undefined,
+  aiType: undefined,
+};
+
 class SearchResultTabs extends Component {
   constructor(props) {
     super(props);
@@ -68,6 +82,10 @@ class SearchResultTabs extends Component {
         excludeKeywords,
         aiType,
       } = route.params;
+      if (!target) {
+        // Cleared by handleOnSubmitSearch, which has reset searchOptions too.
+        return;
+      }
       this.setState({
         searchOptions: {
           search_target: target,
@@ -162,14 +180,16 @@ class SearchResultTabs extends Component {
       isFocusSearchBar: false,
       newWord: word,
     };
+    const nextParams = { word };
     if (searchType !== newSearchType) {
       nextState.searchType = newSearchType;
       nextState.searchOptions = {};
+      // Otherwise applying the same filters again would change no param, and
+      // componentDidUpdate would not pick them up.
+      Object.assign(nextParams, clearedFilterParams);
     }
     this.setState(nextState);
-    setParams({
-      word,
-    });
+    setParams(nextParams);
     return true;
   };
 
