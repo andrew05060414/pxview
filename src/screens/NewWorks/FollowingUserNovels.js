@@ -43,7 +43,7 @@ const FollowingUserNovels = (props) => {
 
   const loadMoreItems = () => {
     if (!followingUserNovels.loading && followingUserNovels.nextUrl) {
-      dispatch(fetchFollowingUserNovels(null, followingUserNovels.nextUrl));
+      dispatch(fetchFollowingUserNovels(options, followingUserNovels.nextUrl));
     }
   };
 

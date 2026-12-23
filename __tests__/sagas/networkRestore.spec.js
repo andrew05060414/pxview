@@ -6,6 +6,8 @@ import {
 } from '../../src/common/constants/actionTypes';
 import { fetchRecommendedIllusts } from '../../src/common/actions/recommendedIllusts';
 import { fetchRecommendedUsers } from '../../src/common/actions/recommendedUsers';
+import { fetchFollowingUserIllusts } from '../../src/common/actions/followingUserIllusts';
+import { fetchFollowingUserNovels } from '../../src/common/actions/followingUserNovels';
 import { fetchNewNovels } from '../../src/common/actions/newNovels';
 import { fetchTrendingIllustTags } from '../../src/common/actions/trendingIllustTags';
 import { fetchTrendingNovelTags } from '../../src/common/actions/trendingNovelTags';
@@ -94,6 +96,26 @@ describe('watchNetworkRestore', () => {
     );
     expect(generator.next().value).toEqual(
       put(fetchRanking('week', { date: '2026-01-01' }, 'page-2', false)),
+    );
+    expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
+  });
+
+  it('keeps the visibility filter of the followed feeds', () => {
+    const generator = watchNetworkRestore();
+
+    nextConnectionChange(generator, false);
+    generator.next({ payload: true });
+
+    const state = {
+      followingUserIllusts: { error: true, options: { restrict: 'private' } },
+      followingUserNovels: { error: true, options: { restrict: 'public' } },
+    };
+
+    expect(generator.next(state).value).toEqual(
+      put(fetchFollowingUserIllusts({ restrict: 'private' }, undefined, true)),
+    );
+    expect(generator.next().value).toEqual(
+      put(fetchFollowingUserNovels({ restrict: 'public' }, undefined, true)),
     );
     expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
   });

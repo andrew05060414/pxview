@@ -193,9 +193,9 @@ describe.each([
 });
 
 describe.each([
-  ['illusts', FollowingUserIllusts, actionTypes.FOLLOWING_USER_ILLUSTS],
-  ['novels', FollowingUserNovels, actionTypes.FOLLOWING_USER_NOVELS],
-])('visibility filter of followed users\' %s', (_name, Screen, types) => {
+  ['Illusts', FollowingUserIllusts, actionTypes.FOLLOWING_USER_ILLUSTS],
+  ['Novels', FollowingUserNovels, actionTypes.FOLLOWING_USER_NOVELS],
+])('visibility filter of FollowingUser%s', (kind, Screen, types) => {
   it('sends one request per filter, also while one is running', async () => {
     const { store, actions } = createTestStore();
     const tree = await mount(store, <Screen options={{ restrict: 'all' }} />);
@@ -218,6 +218,27 @@ describe.each([
         .filter(({ type }) => type === types.REQUEST)
         .map(({ payload }) => payload.options.restrict),
     ).toEqual(['all', 'private', 'public']);
+    act(() => tree.unmount());
+  });
+
+  it('stays with the list when more is loaded', async () => {
+    const { store } = createTestStore();
+    const options = { restrict: 'private' };
+    const tree = await mount(store, <Screen options={options} />);
+    await act(async () =>
+      store.dispatch({
+        type: types.SUCCESS,
+        payload: { items: [], nextUrl: 'page-2' },
+      }),
+    );
+    await act(async () => tree.root.findByType(FlatList).props.onEndReached());
+    await act(async () => store.dispatch({ type: types.FAILURE }));
+
+    // The request that is repeated after a connection loss is built from this.
+    expect(store.getState()[`followingUser${kind}`]).toMatchObject({
+      options,
+      nextUrl: 'page-2',
+    });
     act(() => tree.unmount());
   });
 });

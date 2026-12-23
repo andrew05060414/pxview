@@ -41,7 +41,9 @@ const FollowingUserIllusts = (props) => {
 
   const loadMoreItems = () => {
     if (!followingUserIllusts.loading && followingUserIllusts.nextUrl) {
-      dispatch(fetchFollowingUserIllusts(null, followingUserIllusts.nextUrl));
+      dispatch(
+        fetchFollowingUserIllusts(options, followingUserIllusts.nextUrl),
+      );
     }
   };
 

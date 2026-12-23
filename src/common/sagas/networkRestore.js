@@ -85,10 +85,11 @@ function* handleNetworkRestore() {
       fetchRecommendedUsers(undefined, ...getRetryArgs(state.recommendedUsers)),
     );
   }
+  // The feeds of followed users keep their visibility filter (public, private).
   if (state.followingUserIllusts && state.followingUserIllusts.error) {
     yield put(
       fetchFollowingUserIllusts(
-        undefined,
+        state.followingUserIllusts.options,
         ...getRetryArgs(state.followingUserIllusts),
       ),
     );
@@ -96,7 +97,7 @@ function* handleNetworkRestore() {
   if (state.followingUserNovels && state.followingUserNovels.error) {
     yield put(
       fetchFollowingUserNovels(
-        undefined,
+        state.followingUserNovels.options,
         ...getRetryArgs(state.followingUserNovels),
       ),
     );
