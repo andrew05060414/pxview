@@ -137,12 +137,14 @@ class NovelComments extends Component {
   };
 
   renderCommentReplies = (commentId) => {
-    const { authorId, navigation } = this.props;
+    const { novelId, authorId, navigation, route } = this.props;
     return (
       <NovelCommentReplies
         commentId={commentId}
+        novelId={novelId}
         authorId={authorId}
         navigation={navigation}
+        route={route}
       />
     );
   };

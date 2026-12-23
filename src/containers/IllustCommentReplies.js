@@ -24,13 +24,11 @@ class IllustCommentReplies extends Component {
       const {
         fetchIllustCommentReplies,
         clearIllustCommentReplies,
-        illustCommentReplies,
         commentId,
       } = this.props;
-      if (!illustCommentReplies || !illustCommentReplies.items) {
-        clearIllustCommentReplies(commentId);
-        fetchIllustCommentReplies(commentId);
-      }
+      // Replies kept from an earlier view may lack one posted since then.
+      clearIllustCommentReplies(commentId);
+      fetchIllustCommentReplies(commentId);
     }
   }
 
@@ -63,24 +61,18 @@ class IllustCommentReplies extends Component {
         illustId,
         authorId,
         navigation: { navigate },
+        route,
       } = this.props;
       navigate(SCREENS.ReplyIllustComment, {
         illustId,
         authorId,
         commentItem,
-        onSubmitComment: this.handleOnSubmitComment,
+        navigateFrom: {
+          name: route.name,
+          key: route.key,
+        },
       });
     }
-  };
-
-  handleOnSubmitComment = () => {
-    const {
-      commentId,
-      fetchIllustCommentReplies,
-      clearIllustCommentReplies,
-    } = this.props;
-    clearIllustCommentReplies(commentId);
-    fetchIllustCommentReplies(commentId);
   };
 
   render() {

@@ -144,6 +144,7 @@ class SearchFilterPeriodDateModal extends Component {
         </View>
         <DateTimePicker
           isVisible={isStartDatePickerVisible}
+          date={moment(startDate).toDate()}
           cancelTextIOS={i18n.cancel}
           confirmTextIOS={i18n.ok}
           customTitleContainerIOS={<View />}
@@ -154,6 +155,7 @@ class SearchFilterPeriodDateModal extends Component {
         />
         <DateTimePicker
           isVisible={isEndDatePickerVisible}
+          date={moment(endDate).toDate()}
           onConfirm={this.handleOnConfirmEndDatePicker}
           onCancel={this.handleOnCancelEndDatePicker}
           minimumDate={moment(startDate).toDate()}

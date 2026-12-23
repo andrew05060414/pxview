@@ -43,7 +43,11 @@ const ReadingDirectionSettingsModal = ({ readingDirection, type }) => {
   return (
     <SingleChoiceDialog
       visible
-      title={i18n.readingSettingsDirectionImage}
+      title={
+        type === WORK_TYPES.NOVEL
+          ? i18n.readingSettingsDirectionNovel
+          : i18n.readingSettingsDirectionImage
+      }
       items={directionList}
       selectedItemValue={readingDirection}
       onPressOk={handleOnOkPickerDialog}
