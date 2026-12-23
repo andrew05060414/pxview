@@ -1,4 +1,8 @@
+import { combineReducers, createStore } from 'redux';
+import { persistReducer, persistStore } from 'redux-persist';
+import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
 import reducer from '../../src/common/reducers/followingInsights';
+import classifications from '../../src/common/reducers/classifications';
 import {
   syncFollowingInsightsStart,
   syncFollowingInsightsCancel,
@@ -9,6 +13,7 @@ import {
   syncFollowingInsightsFailure,
   clearFollowingInsights,
 } from '../../src/common/actions/followingInsights';
+import { classifyStart } from '../../src/common/actions/classifications';
 
 describe('followingInsights reducer', () => {
   const initial = reducer(undefined, { type: 'INIT' });
@@ -58,5 +63,50 @@ describe('followingInsights reducer', () => {
 
     state = reducer(state, clearFollowingInsights());
     expect(state).toEqual(initial);
+  });
+
+  test('a sync interrupted by an app restart can be started again', async () => {
+    const authors = { 1: { id: '1', name: 'User 1' } };
+    const persisted = {
+      followingInsights: reducer(
+        reducer({ ...initial, authors }, syncFollowingInsightsStart()),
+        syncFollowingInsightsCancel(),
+      ),
+      classifications: classifications(undefined, classifyStart()),
+    };
+    const stored = JSON.stringify(
+      Object.fromEntries(
+        Object.entries(persisted).map(([key, slice]) => [
+          key,
+          JSON.stringify(slice),
+        ]),
+      ),
+    );
+    const store = createStore(
+      persistReducer(
+        {
+          key: 'root',
+          timeout: 0,
+          stateReconciler: autoMergeLevel2,
+          storage: {
+            getItem: async () => stored,
+            setItem: async () => {},
+            removeItem: async () => {},
+          },
+        },
+        combineReducers({ followingInsights: reducer, classifications }),
+      ),
+    );
+    await new Promise((resolve) => {
+      persistStore(store, null, resolve);
+    });
+
+    const state = store.getState();
+    expect(state.followingInsights).toMatchObject({
+      syncing: false,
+      cancelRequested: false,
+      authors,
+    });
+    expect(state.classifications.classifying).toBe(false);
   });
 });
