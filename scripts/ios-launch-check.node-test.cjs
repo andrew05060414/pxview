@@ -131,7 +131,12 @@ case "$2" in
       pid="$(start_app &)"
     fi
     echo "$pid" >"$FAKE_DIR/pid"
-    echo "$5: $pid"
+    # simctl fails the first time, although the app opens the screen
+    if [ "$screen" = "$FAKE_FAILED_LAUNCH" ] && mkdir "$FAKE_DIR/failed-launch" 2>/dev/null; then
+      FAKE_STUCK=none
+    else
+      echo "$5: $pid"
+    fi
     case "$screen" in
       "$FAKE_STUCK") exit ;;
       login) route=Auth ;;
@@ -206,6 +211,7 @@ const runCheck = (
         FAKE_DIR: dir,
         FAKE_BLANK: '',
         FAKE_CRASH: 'none',
+        FAKE_FAILED_LAUNCH: 'none',
         FAKE_SCREENSHOTS: '',
         FAKE_STUCK: 'none',
         PXVIEW_IOS_SCREEN_TIMEOUT: '2',
@@ -283,6 +289,17 @@ test('fails when a screen never shows up', { skip: !hasSh }, (t) => {
   assert.equal(status, 1);
   assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
   assert.ok(artifacts.includes('login.png'));
+});
+
+test('ignores the screen of a failed launch', { skip: !hasSh }, (t) => {
+  const { status, output, summary } = runCheck(t, {
+    FAKE_FAILED_LAUNCH: 'login',
+    FAKE_STUCK: 'login',
+  });
+
+  assert.match(output, /simctl launch failed \(attempt 1\)/);
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
 });
 
 test('fails when nothing is drawn', { skip: !hasSh }, (t) => {

@@ -102,6 +102,8 @@ launch() {
   app_pid=""
   touch "$launch_marker"
   for attempt in 1 2 3; do
+    # an attempt that fails can still have opened the screen
+    rm -f "$shown_screen_file"
     # prints "<bundle id>: <pid>"; a simulated app is a normal process here
     launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$@")"
     app_pid="$(printf '%s\n' "$launched" | sed -n 's/^.*: \([0-9][0-9]*\)$/\1/p')"
@@ -135,7 +137,6 @@ check() {
   screenshot="$OUTPUT_DIR/$name.png"
   shown=""
 
-  rm -f "$shown_screen_file"
   if ! launch "$@"; then
     fail "$name: simctl could not start the app"
     return
