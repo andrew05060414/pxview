@@ -8,10 +8,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  tabStyle: {
-    width: 'auto',
+  label: {
+    marginVertical: 8,
+    marginHorizontal: 0,
   },
 });
+
+// react-native-tab-view 4 reads label styling from the options of TabView,
+// the labelStyle prop of TabBar no longer exists.
+const COMMON_OPTIONS = { labelStyle: styles.label };
 
 const PXTabView = ({
   navigationState,
@@ -39,10 +44,6 @@ const PXTabView = ({
             ? globalStyleVariables.STATUSBAR_HEIGHT
             : 0,
           backgroundColor: theme.colors.headerBackground,
-        }}
-        labelStyle={{
-          marginVertical: 8,
-          marginHorizontal: 0,
         }}
         tabStyle={[
           {
@@ -74,6 +75,7 @@ const PXTabView = ({
       onIndexChange={onIndexChange}
       initialLayout={initialLayout}
       renderTabBar={handleRenderTabBar}
+      commonOptions={COMMON_OPTIONS}
       removeClippedSubviews={Platform.OS === 'android'}
       // renderPager={(props) => (
       //   // eslint-disable-next-line react/jsx-props-no-spreading

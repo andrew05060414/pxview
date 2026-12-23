@@ -24,8 +24,7 @@ const AuthNavigator = () => {
             backgroundColor: globalStyleVariables.HEADER_BACKGROUND_COLOR,
           },
           headerTintColor: globalStyleVariables.HEADER_TINT_COLOR,
-          headerBackTitle: null,
-          headerTopInsetEnabled: false,
+          headerBackButtonDisplayMode: 'minimal',
         }}
       >
         <Stack.Screen

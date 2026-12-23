@@ -54,11 +54,7 @@ import AISettings from '../screens/MyPage/AISettings';
 import FollowingInsights from '../screens/MyPage/MyConnection/FollowingInsights';
 import CollectionStats from '../screens/MyPage/MyCollection/CollectionStats';
 import { useLocalization } from '../components/Localization';
-import {
-  globalStyles,
-  globalStyleVariables,
-  getThemedHeaderStyle,
-} from '../styles';
+import { globalStyleVariables, getThemedHeaderStyle } from '../styles';
 import { SCREENS } from '../common/constants';
 
 const Stack = createNativeStackNavigator();
@@ -68,19 +64,14 @@ const AppNavigator = ({ initialRouteName }) => {
   const theme = useTheme();
   const { i18n } = useLocalization();
   const headerStyle = getThemedHeaderStyle(theme);
-  const headerStyleWithoutShadow = {
-    ...headerStyle,
-    ...globalStyles.headerWithoutShadow,
-  };
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.headerBackground }}>
       <Stack.Navigator
         initialRouteName={SCREENS.Main}
         screenOptions={{
           headerTintColor: globalStyleVariables.HEADER_TINT_COLOR,
-          headerBackTitle: null,
-          headerTopInsetEnabled: false,
-          stackAnimation: 'fade',
+          headerBackButtonDisplayMode: 'minimal',
+          animation: 'fade',
         }}
       >
         <Stack.Screen
@@ -306,7 +297,8 @@ const AppNavigator = ({ initialRouteName }) => {
           component={MyConnection}
           options={{
             title: i18n.connection,
-            headerStyle: headerStyleWithoutShadow,
+            headerStyle,
+            headerShadowVisible: false,
           }}
         />
         <Stack.Screen
@@ -314,7 +306,8 @@ const AppNavigator = ({ initialRouteName }) => {
           component={MyCollection}
           options={{
             title: i18n.collection,
-            headerStyle: headerStyleWithoutShadow,
+            headerStyle,
+            headerShadowVisible: false,
           }}
         />
         <Stack.Screen
@@ -322,7 +315,8 @@ const AppNavigator = ({ initialRouteName }) => {
           component={MyWorks}
           options={{
             title: i18n.myWorks,
-            headerStyle: headerStyleWithoutShadow,
+            headerStyle,
+            headerShadowVisible: false,
           }}
         />
         <Stack.Screen
@@ -330,7 +324,8 @@ const AppNavigator = ({ initialRouteName }) => {
           component={BrowsingHistory}
           options={{
             title: i18n.browsingHistory,
-            headerStyle: headerStyleWithoutShadow,
+            headerStyle,
+            headerShadowVisible: false,
           }}
         />
         <Stack.Screen
@@ -482,7 +477,6 @@ const AppNavigator = ({ initialRouteName }) => {
           component={NovelRanking}
           options={{
             headerStyle: getThemedHeaderStyle(theme),
-            headerStatusBarHeight: 0,
           }}
         />
         <Stack.Screen
@@ -490,7 +484,6 @@ const AppNavigator = ({ initialRouteName }) => {
           component={Ranking}
           options={{
             headerStyle: getThemedHeaderStyle(theme),
-            headerStatusBarHeight: 0,
           }}
         />
       </Stack.Navigator>
