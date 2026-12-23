@@ -224,6 +224,7 @@
   "share": "Share",
   "sharePixivLink": "Share Pixiv Link",
   "sendToPXRead": "Send to PXRead",
+  "eventDeliveryFailed": "Some events could not be delivered and were dropped. Check the address, the token and the connection.",
   "signUp": "Sign Up",
   "signUpNickname": "Nickname",
   "signUpNicknameHelp": "You can change your nickname at any time",

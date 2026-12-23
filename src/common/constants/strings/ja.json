@@ -224,6 +224,7 @@
   "share": "共有",
   "sharePixivLink": "Pixivリンクを共有",
   "sendToPXRead": "PXReadに送る",
+  "eventDeliveryFailed": "送信できなかったイベントは破棄されました。アドレス、トークン、接続を確認してください。",
   "signUp": "新規登録",
   "signUpNickname": "ニックネーム",
   "signUpNicknameHelp": "ニックネームはいつでも変更できます",

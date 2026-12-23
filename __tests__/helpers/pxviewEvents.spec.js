@@ -165,6 +165,26 @@ it('backs off, pauses when disabled, and limits retries after foreground recover
   expect(reporter.snapshot().queue).toEqual([]);
 });
 
+it('remembers that an event was given up until the next one arrives', async () => {
+  const { reporter, dispatch } = setup();
+  await reporter.configure(true, endpoint);
+  fetch.mockResolvedValue({ ok: false });
+  dispatch(followUser(4));
+  dispatch(followUserSuccess(4));
+  await jest.advanceTimersByTimeAsync(5000);
+  expect(reporter.snapshot().failed).toBeFalsy();
+  await jest.advanceTimersByTimeAsync(300000);
+  expect(reporter.snapshot().queue).toEqual([]);
+  expect(reporter.snapshot().failed).toBe(true);
+  expect(JSON.parse(data).failed).toBe(true);
+
+  fetch.mockResolvedValue({ ok: true });
+  dispatch(followUser(4));
+  dispatch(followUserSuccess(4));
+  await settle();
+  expect(reporter.snapshot().failed).toBe(false);
+});
+
 it('keeps events through a long offline period without consuming attempts', async () => {
   const { reporter, dispatch } = setup();
   await reporter.configure(true, endpoint);

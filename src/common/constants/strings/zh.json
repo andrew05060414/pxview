@@ -224,6 +224,7 @@
   "share": "分享",
   "sharePixivLink": "分享 Pixiv 链接",
   "sendToPXRead": "发送到 PXRead",
+  "eventDeliveryFailed": "部分事件发送失败，已被丢弃。请检查地址、令牌和网络连接。",
   "signUp": "注册",
   "signUpNickname": "昵称",
   "signUpNicknameHelp": "昵称可随时变更",
