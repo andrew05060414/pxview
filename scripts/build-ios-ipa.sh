@@ -18,7 +18,9 @@ esac
 ARCHIVE="$REPO_ROOT/ios/build-device/PxViewR.xcarchive"
 APP="$ARCHIVE/Products/Applications/PxViewR.app"
 
-rm -rf "$ARCHIVE" "$OUTPUT"
+rm -rf "$ARCHIVE"
+# Not -r: this fails when the name is that of a folder.
+rm -f "$OUTPUT"
 cd "$REPO_ROOT/ios"
 "${XCODEBUILD:-xcodebuild}" \
   -workspace PxViewR.xcworkspace \

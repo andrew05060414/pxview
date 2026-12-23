@@ -57,7 +57,7 @@ Release builds default to the repository keystore so updated APKs overwrite-inst
 
 ## CI Workflows
 
-- `.github/workflows/ci.yml`: PR & `main` checks — Jest + lockfile gate (`ubuntu-latest`, Node 24), Android Release APK (`ubuntu-latest`, Node 24 + JDK 21), and unsigned iOS Simulator Release build (`macos-15`, Node 24 + CocoaPods + `xcodebuild`) followed by a launch check in a simulator (artifact `pxviewr-ios-launch-check`: screenshots, `app.log`, crash reports, `summary.txt`).
+- `.github/workflows/ci.yml`: PR & `main` checks — Jest + lockfile gate (`ubuntu-latest`, Node 24), Android Release APK (`ubuntu-latest`, Node 24 + JDK 21), and unsigned iOS Simulator Release build (`macos-15`, Node 24 + CocoaPods + `xcodebuild`) followed by a launch check in a simulator (artifact `pxviewr-ios-launch-check`: screenshots, `app.log`, crash reports, `summary.txt`), and an unsigned `.ipa` for real iPhones from `scripts/build-ios-ipa.sh` (artifact `pxviewr-ios-unsigned-ipa`).
 - `.github/workflows/android-release.yml`: Release tag / `workflow_dispatch` APK build & GitHub Release attachment.
 
 ## Output Paths
