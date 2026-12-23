@@ -77,6 +77,36 @@ describe('PixivApi (native fetch client)', () => {
     await expect(client.illustDetail(999)).rejects.toBe('Network request failed');
   });
 
+  it('ignores a token refresh that ends after a logout or a new login', async () => {
+    const answers = [];
+    global.fetch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push((payload) =>
+            resolve({ ok: true, text: async () => JSON.stringify(payload) }),
+          );
+        }),
+    );
+    const client = new PixivApi();
+
+    const refresh = client.refreshAccessToken('rt-a');
+    client.logout();
+    const login = client.tokenRequest('code', 'verifier');
+    answers[1]({ response: { access_token: 'at-b' } });
+    await login;
+    answers[0]({ response: { access_token: 'at-a' } });
+    await refresh;
+
+    expect(client.authInfo()).toEqual({ access_token: 'at-b' });
+
+    const lateRefresh = client.refreshAccessToken('rt-b');
+    client.logout();
+    answers[2]({ response: { access_token: 'at-b2' } });
+    await lateRefresh;
+
+    expect(client.authInfo()).toBeNull();
+  });
+
   describe('request timeout', () => {
     beforeEach(() => {
       jest.useFakeTimers();

@@ -70,6 +70,8 @@ function callApi(url, options) {
 
 class PixivApi {
   constructor(options) {
+    // counts logins and logouts, to recognise answers for an earlier session
+    this.session = 0;
     this.headers = {
       'App-OS': 'android',
       'Accept-Language': 'en-us',
@@ -115,7 +117,7 @@ class PixivApi {
     };
     return requestJson('https://oauth.secure.pixiv.net/auth/token', options).then(
       data => {
-        this.auth = data.response;
+        this.startSession(data.response);
         // eslint-disable-next-line no-unneeded-ternary
         this.rememberPassword = rememberPassword === false ? false : true;
         if (rememberPassword) {
@@ -146,14 +148,19 @@ class PixivApi {
     };
     return requestJson('https://oauth.secure.pixiv.net/auth/token', options).then(
       data => {
-        this.auth = data.response;
+        this.startSession(data.response);
         return data.response;
       },
     );
   }
 
+  startSession(auth) {
+    this.session += 1;
+    this.auth = auth;
+  }
+
   logout() {
-    this.auth = null;
+    this.startSession(null);
     this.username = null;
     this.password = null;
     delete this.headers.Authorization;
@@ -183,9 +190,12 @@ class PixivApi {
       }),
       data,
     };
+    const { session } = this;
     return requestJson('https://oauth.secure.pixiv.net/auth/token', options).then(
       data => {
-        this.auth = data.response;
+        if (this.session === session) {
+          this.auth = data.response;
+        }
         return data.response;
       },
     );
