@@ -93,6 +93,13 @@ test('names the reason of a crash', () => {
 });
 
 const FAKE_XCRUN = `#!/bin/sh
+# prints its pid; waits for it, else it could stay as a zombie when it dies
+start_app() {
+  sleep 20 >/dev/null 2>&1 &
+  echo $!
+  exec >/dev/null 2>&1
+  wait
+}
 echo "$*" >>"$FAKE_DIR/calls.txt"
 [ "$1" = --sdk ] && { echo 18.5; exit; }
 case "$2" in
@@ -108,6 +115,7 @@ case "$2" in
       *" $name:missing "*) exit ;;
       *" $name:error-once "*)
         [ -e "$FAKE_DIR/failed" ] || { touch "$FAKE_DIR/failed"; exit 1; } ;;
+      *" $name:app-dies "*) kill -9 "$(cat "$FAKE_DIR/pid")" ;;
     esac
     if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6"
     ;;
@@ -117,11 +125,13 @@ case "$2" in
     [ "$5" = com.utopia.pxviewr ] && screen=app
     if [ "$screen" = "$FAKE_CRASH" ]; then
       true &
+      pid=$!
       cp "$FAKE_DIR/crash.ips" "$HOME/Library/Logs/DiagnosticReports/PxViewR-1.ips"
     else
-      sleep 20 >/dev/null 2>&1 &
+      pid="$(start_app &)"
     fi
-    echo "$5: $!"
+    echo "$pid" >"$FAKE_DIR/pid"
+    echo "$5: $pid"
     case "$screen" in
       "$FAKE_STUCK") exit ;;
       login) route=Auth ;;
@@ -255,6 +265,16 @@ test('fails when the real app crashes at once', { skip: !hasSh }, (t) => {
 
   assert.equal(status, 1);
   assert.match(summary, /FAIL {2}app: the app crashed/);
+});
+
+test('fails when the app dies before its screenshot', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'app:app-dies backup:app-dies',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}app: the app crashed/);
+  assert.match(summary, /FAIL {2}backup: the app crashed/);
 });
 
 test('fails when a screen never shows up', { skip: !hasSh }, (t) => {

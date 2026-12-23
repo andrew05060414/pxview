@@ -153,6 +153,11 @@ check() {
   # a crash is often a little later than the first picture
   sleep "$SETTLE_SECONDS"
 
+  # simctl is known to fail at this now and then
+  captured=yes
+  take_screenshot "$screenshot" || { sleep 2 && take_screenshot "$screenshot"; } || captured=""
+
+  # after the screenshot: it shows the app only if that was still running
   if ! is_alive; then
     fail "$name: the app crashed"
     # macOS writes the report some seconds later
@@ -165,9 +170,6 @@ check() {
     print_log_errors
     return
   fi
-  # simctl is known to fail at this now and then
-  captured=yes
-  take_screenshot "$screenshot" || { sleep 2 && take_screenshot "$screenshot"; } || captured=""
 
   if [ "${shown%%/*}" != "$expected" ]; then
     fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"
