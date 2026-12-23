@@ -1327,7 +1327,11 @@ class NovelPage extends PureComponent {
         !Number.isFinite(y) || !(this.containerHeight > 0)) return;
     motion.travel += y - motion.lastY;
     motion.lastY = y;
-    if (Math.abs(motion.travel) >= this.containerHeight) {
+    // A page can be too short to ever scroll by a whole screen.
+    if (
+      Math.abs(motion.travel) >=
+      Math.min(this.containerHeight, this.getScrollable() / 2)
+    ) {
       this.unconfirmedPlace = null;
     }
   }
@@ -1415,7 +1419,7 @@ class NovelPage extends PureComponent {
     const motion = this.recoveryMotion;
     const y = e?.nativeEvent?.contentOffset?.y;
     motion.momentumEligible = this.isDragging && Number.isFinite(y) &&
-      motion.dragY !== null && Math.abs(y - motion.dragY) > ANCHOR_TOLERANCE;
+      motion.dragY !== null && y !== motion.dragY;
     motion.dragY = null;
     this.isDragging = false;
     this.readScrollY(e);

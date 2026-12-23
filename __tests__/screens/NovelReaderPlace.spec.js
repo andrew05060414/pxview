@@ -403,13 +403,13 @@ const openReader = (store) => {
       await move(page, dy);
       await send(page, 'onScrollEndDrag');
     },
-    fling: async (dy) => {
+    fling: async (dy, momentum = (dy * 3) / 4) => {
       const page = getPage();
       await send(page, 'onScrollBeginDrag');
       await move(page, dy / 4);
       await send(page, 'onScrollEndDrag');
       await send(page, 'onMomentumScrollBegin');
-      await move(page, (dy * 3) / 4, 20);
+      await move(page, momentum, 20);
       await send(page, 'onMomentumScrollEnd');
     },
     tap: () =>
@@ -966,14 +966,18 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     },
   );
 
-  const openIgnoringNativeRestore = () => {
-    const progress = { [NOVEL_ID]: { page: 0, block: 25, offset: 0.4 } };
-    const store = makeStore({ text: makeText(60000), progress });
+  const openIgnoringNativeRestore = ({
+    text = makeText(60000),
+    place = { page: 0, block: 25, offset: 0.4 },
+  } = {}) => {
+    const progress = { [NOVEL_ID]: place };
+    const store = makeStore({ text, progress });
     const reader = openReader(store);
     const nativeScroll = reader.device.scrollNative.bind(reader.device);
     const ignored = jest.fn();
     reader.device.scrollNative = (page, list, y, isCommand) => {
-      if (isCommand) ignored(y);
+      // Android runs a command that came before the content later on.
+      if (isCommand || list.pendingY) ignored(y);
       else nativeScroll(page, list, y);
     };
     return { progress, store, reader, ignored, nativeScroll };
@@ -1031,6 +1035,37 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       expectSaved(store, place);
     },
   );
+
+  test('saves reading on a page shorter than two screens after a failed restore', async () => {
+    const { progress, store, reader } = openIgnoringNativeRestore({
+      text: makeText(800),
+      place: { page: 0, block: 0, offset: 0.1 },
+    });
+    await reader.run(RESTORE_TIME_LIMIT + 1000);
+    const { contentHeight, containerHeight } = reader.device.getList(reader.getPage());
+    expect(contentHeight - containerHeight).toBeGreaterThan(100);
+    expect(contentHeight - containerHeight).toBeLessThan(containerHeight);
+    await reader.drag(8);
+    await reader.run(300);
+    expect(store.getState().readingProgress).toEqual(progress);
+    // To the end, which is less than one screen away.
+    await reader.drag(contentHeight);
+    await reader.run(300);
+    expectSaved(store, reader.getPlace());
+    expect(getSaved(store)).not.toEqual(progress[NOVEL_ID]);
+    await reader.close();
+  });
+
+  test('saves a fling whose finger moved less than two pixels', async () => {
+    const { store, reader } = openIgnoringNativeRestore();
+    await reader.run(RESTORE_TIME_LIMIT + 1000);
+    await reader.fling(6, 2000);
+    await reader.run(300);
+    const place = reader.getPlace();
+    expect(place.block).toBeGreaterThan(0);
+    expectSaved(store, place);
+    await reader.close();
+  });
 
   test('accepts a late restore acknowledgement before the reader takes over', async () => {
     const { store, reader, ignored, nativeScroll } = openIgnoringNativeRestore();
