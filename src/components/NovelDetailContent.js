@@ -53,7 +53,8 @@ class NovelDetailContent extends Component {
     if (
       !isVisible &&
       currentIndex !== prevCurrentIndex &&
-      currentIndex - 1 <= itemIndex <= currentIndex + 1
+      currentIndex - 1 <= itemIndex &&
+      itemIndex <= currentIndex + 1
     ) {
       // eslint-disable-next-line react/no-did-update-set-state
       this.setState({
