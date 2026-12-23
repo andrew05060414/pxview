@@ -1,0 +1,183 @@
+name: PX-3425 native check
+
+# Lives on this branch only. Not meant to be merged.
+on:
+  push:
+    branches: [verify/px-3425-native-e2e]
+
+concurrency:
+  group: verify-px-3425
+  cancel-in-progress: true
+
+env:
+  OLD_REF: 6913e14cabb4a19c6d324820d33da024718903ee
+  NEW_REF: dd5d65c800fc4e599a0011b35d6fde33bdeccf5b
+
+jobs:
+  certs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: certs
+          key: certs-${{ hashFiles('verify/overlay/**') }}
+          enableCrossOsArchive: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash verify/overlay/certs.sh certs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: certs
+          path: certs
+          retention-days: 7
+
+  android-build:
+    needs: certs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        version: [old, new]
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out
+          key: android-${{ matrix.version }}-${{ matrix.version == 'old' && env.OLD_REF || env.NEW_REF }}-${{ hashFiles('verify/overlay/**') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.version == 'old' && env.OLD_REF || env.NEW_REF }}
+          path: app
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: certs
+          path: certs
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          bash verify/overlay/apply.sh app certs/ca.pem
+          cd app && npm ci
+          cd android && chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PpxviewExp=true -PreactNativeArchitectures=x86_64
+          mkdir -p ../../out
+          cp app/build/outputs/apk/release/app-x86_64-release.apk ../../out/${{ matrix.version }}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.version }}
+          path: out
+          retention-days: 7
+
+  android-check:
+    needs: android-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 verify/drive.py android in/android-old/old.apk in/android-new/new.apk in/certs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screens
+          path: '*.png'
+          if-no-files-found: ignore
+
+  ios-build:
+    needs: certs
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        version: [old, new]
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out
+          key: ios-${{ matrix.version }}-${{ matrix.version == 'old' && env.OLD_REF || env.NEW_REF }}-${{ hashFiles('verify/overlay/**') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.version == 'old' && env.OLD_REF || env.NEW_REF }}
+          path: app
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: certs
+          path: certs
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # Signed to run locally: without a signature the simulator has no keychain.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          LANG: en_US.UTF-8
+        run: |
+          bash verify/overlay/apply.sh app certs/ca.pem
+          cd app && npm ci
+          cd ios && pod install
+          xcodebuild -quiet -workspace PxViewR.xcworkspace -scheme PxViewR -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES build
+          mkdir -p ../../out
+          tar cf ../../out/${{ matrix.version }}.tar -C build-sim/Build/Products/Release-iphonesimulator PxViewR.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-${{ matrix.version }}
+          path: out
+          retention-days: 7
+
+  ios-check:
+    needs: ios-build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+      - name: Drive the app in the simulator
+        run: |
+          for v in old new; do mkdir -p apps/$v && tar xf in/ios-$v/$v.tar -C apps/$v; done
+          device=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          found = [d['udid'] for runtime, ds in json.load(sys.stdin)['devices'].items()
+                   if 'iOS' in runtime for d in ds if d['name'].startswith('iPhone')]
+          print(found[-1])")
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl keychain booted add-root-cert in/certs/ca.pem
+          python3 verify/drive.py ios apps/old/PxViewR.app apps/new/PxViewR.app in/certs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screens
+          path: '*.png'
+          if-no-files-found: ignore
