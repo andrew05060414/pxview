@@ -34,7 +34,7 @@ const styles = StyleSheet.create({
     right: 0,
     // no height: on iOS SafeAreaView adds the status bar on top of the row
     zIndex: 100,
-    backgroundColor: 'rgba(0, 0, 0, .3)',
+    backgroundColor: 'rgba(0, 0, 0, .5)',
   },
   subContainer: {
     // ...Platform.select({
