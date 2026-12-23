@@ -6,6 +6,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { connect } from 'react-redux';
+import { useIsFocused } from '@react-navigation/native';
 import RNFetchBlob from 'react-native-blob-util';
 import { unzip } from 'react-native-zip-archive';
 import UgoiraView from './UgoiraView';
@@ -152,7 +153,8 @@ class UgoiraViewTouchable extends Component {
   };
 
   render() {
-    const { item, ugoiraMeta, windowWidth } = this.props;
+    const { item, ugoiraMeta, windowWidth, isFocused, isCurrentPage } =
+      this.props;
     const { ugoiraPath, isDownloadingZip, isStartPlaying, paused } = this.state;
     const winW = windowWidth || globalStyleVariables.getWindowWidth();
     const width = item.width > winW ? winW : item.width;
@@ -180,7 +182,7 @@ class UgoiraViewTouchable extends Component {
                     : `${ugoiraPath}/${frame.file}`,
                 delay: frame.delay,
               }))}
-              paused={paused}
+              paused={paused || !isFocused || !isCurrentPage}
               width={width}
               height={height}
               resizeMode="contain"
@@ -203,7 +205,7 @@ class UgoiraViewTouchable extends Component {
   }
 }
 
-export default withWindowWidth(
+const UgoiraViewTouchableContainer = withWindowWidth(
   connect((state, props) => {
     const { ugoiraMeta } = state;
     const { item } = props;
@@ -212,3 +214,14 @@ export default withWindowWidth(
     };
   }, ugoiraMetaActionCreators)(UgoiraViewTouchable),
 );
+
+export default (props) => {
+  const isFocused = useIsFocused();
+  return (
+    <UgoiraViewTouchableContainer
+      // eslint-disable-next-line react/jsx-props-no-spreading
+      {...props}
+      isFocused={isFocused}
+    />
+  );
+};
