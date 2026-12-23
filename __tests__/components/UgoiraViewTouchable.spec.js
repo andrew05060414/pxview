@@ -71,6 +71,7 @@ describe('UgoiraViewTouchable', () => {
     unzip.mockReset().mockResolvedValue('/done');
     RNFetchBlob.fs.ls = jest.fn(() => Promise.reject(new Error('missing')));
     RNFetchBlob.fs.unlink = jest.fn(() => Promise.resolve());
+    RNFetchBlob.fs.lstat = jest.fn(() => Promise.resolve([]));
     respondWith(200);
     store = createStore(combineReducers({ ugoiraMeta: ugoiraMetaReducer }));
     await settle(() => {
@@ -147,5 +148,33 @@ describe('UgoiraViewTouchable', () => {
     expect(isPaused()).toBe(true);
     await press();
     expect(isPaused()).toBe(false);
+  });
+
+  test('deletes the oldest frames beyond the limit, never its own', async () => {
+    const path = (id) => `/cache/ugoira/${id}`;
+    // oldest first; Android reports the time as a string
+    const ids = [item.id, ...Array.from({ length: 32 }, (_, i) => 100 + i)];
+    RNFetchBlob.fs.lstat.mockResolvedValue(
+      ids.map((id, i) => ({
+        filename: `${id}`,
+        path: path(id),
+        lastModified: `${999 + i}`,
+      })),
+    );
+    await press();
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
+    const deleted = RNFetchBlob.fs.unlink.mock.calls
+      .map(([deletedPath]) => deletedPath)
+      .filter((deletedPath) => deletedPath.startsWith('/cache/ugoira/'));
+    expect(deleted.sort()).toEqual([path(100), path(101)]);
+    expect(tree.root.findAllByType(UgoiraView)).toHaveLength(1);
+  });
+
+  test('still plays when the old frames cannot be deleted', async () => {
+    RNFetchBlob.fs.lstat.mockRejectedValue(new Error('failed'));
+    await press();
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
+    expect(RNFetchBlob.fs.lstat).toHaveBeenCalled();
+    expect(tree.root.findAllByType(UgoiraView)).toHaveLength(1);
   });
 });

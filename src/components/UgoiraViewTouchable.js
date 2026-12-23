@@ -28,6 +28,26 @@ const styles = StyleSheet.create({
   },
 });
 
+const MAX_EXTRACTED_UGOIRA = 30;
+const mountedIds = new Set();
+
+const deleteOldFrames = async () => {
+  const { fs } = RNFetchBlob;
+  try {
+    const directories = await fs.lstat(`${fs.dirs.CacheDir}/pxviewr/ugoira`);
+    await Promise.all(
+      directories
+        .sort((a, b) => b.lastModified - a.lastModified)
+        .slice(MAX_EXTRACTED_UGOIRA)
+        // Pages further down the navigation stack still show their frames.
+        .filter(({ filename }) => !mountedIds.has(filename))
+        .map(({ path }) => fs.unlink(path)),
+    );
+  } catch (err) {
+    // tried again after the next extraction
+  }
+};
+
 class UgoiraViewTouchable extends Component {
   constructor(props) {
     super(props);
@@ -36,6 +56,10 @@ class UgoiraViewTouchable extends Component {
       isDownloadingZip: false,
       isStartPlaying: false,
     };
+  }
+
+  componentDidMount() {
+    mountedIds.add(this.props.item.id.toString());
   }
 
   componentDidUpdate(prevProps) {
@@ -102,6 +126,7 @@ class UgoiraViewTouchable extends Component {
             return;
           }
           await unzip(res.path(), ugoiraPath);
+          deleteOldFrames();
         } finally {
           // the zip is not needed once extracted, and useless when it failed
           res.flush();
@@ -120,6 +145,7 @@ class UgoiraViewTouchable extends Component {
 
   componentWillUnmount() {
     this.unmounting = true;
+    mountedIds.delete(this.props.item.id.toString());
     if (this.task) {
       this.task.cancel();
     }
