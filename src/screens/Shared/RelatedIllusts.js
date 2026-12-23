@@ -7,6 +7,7 @@ import IllustItem from '../../components/IllustItem';
 import NoResult from '../../components/NoResult';
 import ViewMoreButton from '../../components/ViewMoreButton';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import withWindowWidth from '../../components/withWindowWidth';
 import { getResponsiveGridColumns } from '../../common/helpers/gridColumns';
 import * as relatedIllustsActionCreators from '../../common/actions/relatedIllusts';
@@ -38,7 +39,11 @@ class RelatedIllusts extends Component {
     } = this.props;
     // will render blank unless scrolled
     // https://github.com/facebook/react-native/issues/10142
-    if (!relatedIllusts || !relatedIllusts.items) {
+    if (
+      !relatedIllusts ||
+      !relatedIllusts.items ||
+      (relatedIllusts.error && !relatedIllusts.loaded)
+    ) {
       clearRelatedIllusts(illustId);
       fetchRelatedIllusts(illustId);
     }
@@ -89,8 +94,14 @@ class RelatedIllusts extends Component {
       listKey,
     } = this.props;
     if (isFeatureInDetailPage) {
-      if (!isDetailPageReady) {
+      if (
+        !isDetailPageReady ||
+        (relatedIllusts?.loading && !relatedIllusts.loaded)
+      ) {
         return <Loader />;
+      }
+      if (relatedIllusts?.error && !relatedIllusts.loaded) {
+        return <LoadFailedView onRetry={this.handleOnRefresh} />;
       }
       if (relatedIllusts?.loaded && items?.length) {
         const { windowWidth } = this.props;

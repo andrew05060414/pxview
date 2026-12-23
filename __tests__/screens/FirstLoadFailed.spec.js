@@ -19,6 +19,7 @@ jest.mock('../../src/common/helpers/apiClient', () => ({
   illustCommentsV3: jest.fn(),
   illustCommentRepliesV2: jest.fn(),
   illustFollow: jest.fn(),
+  illustRelated: jest.fn(),
   novelCommentsV3: jest.fn(),
   novelCommentRepliesV2: jest.fn(),
   novelFollow: jest.fn(),
@@ -42,8 +43,10 @@ import { watchFetchNovelComments } from '../../src/common/sagas/novelComments';
 import { watchFetchNovelCommentReplies } from '../../src/common/sagas/novelCommentReplies';
 import { watchFetchFollowingUserIllusts } from '../../src/common/sagas/followingUserIllusts';
 import { watchFetchFollowingUserNovels } from '../../src/common/sagas/followingUserNovels';
+import { watchFetchRelatedIllusts } from '../../src/common/sagas/relatedIllusts';
 import { LocalizationContext } from '../../src/components/Localization/LocalizationProvider';
 import LoadFailedView from '../../src/components/LoadFailedView';
+import Loader from '../../src/components/Loader';
 import NoResult from '../../src/components/NoResult';
 import IllustCommentReplies from '../../src/containers/IllustCommentReplies';
 import NovelCommentReplies from '../../src/containers/NovelCommentReplies';
@@ -51,6 +54,7 @@ import FollowingUserIllusts from '../../src/screens/NewWorks/FollowingUserIllust
 import FollowingUserNovels from '../../src/screens/NewWorks/FollowingUserNovels';
 import IllustComments from '../../src/screens/Shared/IllustComments';
 import NovelComments from '../../src/screens/Shared/NovelComments';
+import RelatedIllusts from '../../src/screens/Shared/RelatedIllusts';
 
 const section = {
   isFeatureInDetailPage: true,
@@ -65,8 +69,50 @@ const settle = (fn) =>
     await new Promise((resolve) => setImmediate(resolve));
   });
 
+let task;
+
+const startApp = (api) => {
+  const requests = [];
+  pixiv[api].mockImplementation(
+    () =>
+      new Promise((resolve, reject) => {
+        requests.push({ resolve, reject });
+      }),
+  );
+  const sagaMiddleware = createSagaMiddleware();
+  const store = createStore(rootReducer, applyMiddleware(sagaMiddleware));
+  task = sagaMiddleware.run(function* watchLists() {
+    yield all([
+      watchFetchIllustComments(),
+      watchFetchIllustCommentReplies(),
+      watchFetchNovelComments(),
+      watchFetchNovelCommentReplies(),
+      watchFetchFollowingUserIllusts(),
+      watchFetchFollowingUserNovels(),
+      watchFetchRelatedIllusts(),
+    ]);
+  });
+  return { store, requests };
+};
+
+const mount = async (store, element) => {
+  let tree;
+  await settle(() => {
+    tree = renderer.create(
+      <Provider store={store}>
+        <LocalizationContext.Provider value={{ i18n: en, lang: 'en' }}>
+          {React.cloneElement(element, { navigation: {}, route: {} })}
+        </LocalizationContext.Provider>
+      </Provider>,
+    );
+  });
+  return tree;
+};
+
 const showReplies = (tree) =>
   settle(() => tree.root.findByType('ViewRepliesButton').props.onPress());
+
+afterEach(() => task.cancel());
 
 describe.each([
   {
@@ -119,37 +165,16 @@ describe.each([
     api: 'novelFollow',
     empty: { novels: [], next_url: null },
   },
+  {
+    name: 'related illusts on the detail page',
+    element: <RelatedIllusts illustId={1} listKey="related" {...section} />,
+    api: 'illustRelated',
+    empty: { illusts: [], next_url: null },
+  },
 ])('$name', ({ element, open, api, empty }) => {
   it('offers a retry instead of saying that there is nothing', async () => {
-    const requests = [];
-    pixiv[api].mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          requests.push({ resolve, reject });
-        }),
-    );
-    const sagaMiddleware = createSagaMiddleware();
-    const store = createStore(rootReducer, applyMiddleware(sagaMiddleware));
-    const task = sagaMiddleware.run(function* watchLists() {
-      yield all([
-        watchFetchIllustComments(),
-        watchFetchIllustCommentReplies(),
-        watchFetchNovelComments(),
-        watchFetchNovelCommentReplies(),
-        watchFetchFollowingUserIllusts(),
-        watchFetchFollowingUserNovels(),
-      ]);
-    });
-    let tree;
-    await settle(() => {
-      tree = renderer.create(
-        <Provider store={store}>
-          <LocalizationContext.Provider value={{ i18n: en, lang: 'en' }}>
-            {React.cloneElement(element, { navigation: {}, route: {} })}
-          </LocalizationContext.Provider>
-        </Provider>,
-      );
-    });
+    const { store, requests } = startApp(api);
+    const tree = await mount(store, element);
     if (open) await open(tree);
     const shown = () =>
       [NoResult, LoadFailedView].filter(
@@ -169,8 +194,35 @@ describe.each([
 
     await settle(() => requests[1].resolve(empty));
     expect(shown()).toEqual([NoResult]);
-
     act(() => tree.unmount());
-    task.cancel();
+  });
+});
+
+describe('opening a work again', () => {
+  const element = (
+    <RelatedIllusts illustId={1} listKey="related" {...section} />
+  );
+
+  it('requests the related illusts that failed to load', async () => {
+    const { store, requests } = startApp('illustRelated');
+    let tree = await mount(store, element);
+    await settle(() => requests[0].reject(new Error('offline')));
+    act(() => tree.unmount());
+
+    tree = await mount(store, element);
+    expect(requests).toHaveLength(2);
+    expect(tree.root.findAllByType(Loader)).toHaveLength(1);
+    await settle(() =>
+      requests[1].resolve({
+        illusts: [{ id: 2, visible: true, tags: [], user: { id: 9 } }],
+        next_url: null,
+      }),
+    );
+    expect(tree.root.findAllByType('IllustItem')).toHaveLength(1);
+    act(() => tree.unmount());
+
+    tree = await mount(store, element);
+    expect(requests).toHaveLength(2);
+    act(() => tree.unmount());
   });
 });
