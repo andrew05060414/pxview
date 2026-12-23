@@ -1,5 +1,9 @@
-import { takeEvery, call, put, select, delay } from 'redux-saga/effects';
-import { CLASSIFICATIONS } from '../constants/actionTypes';
+import { take, call, race, put, select, delay } from 'redux-saga/effects';
+import {
+  AUTH_LOGIN,
+  AUTH_LOGOUT,
+  CLASSIFICATIONS,
+} from '../constants/actionTypes';
 import {
   classifyProgress,
   classifyBatch,
@@ -136,5 +140,16 @@ export function* handleClassifyBookmarks() {
 }
 
 export function* watchAiClassify() {
-  yield takeEvery(CLASSIFICATIONS.CLASSIFY_START, handleClassifyBookmarks);
+  while (true) {
+    yield take(CLASSIFICATIONS.CLASSIFY_START);
+    // Losing the race also drops the answer to the request in flight.
+    yield race({
+      classify: call(handleClassifyBookmarks),
+      stop: take([
+        CLASSIFICATIONS.CLASSIFY_STOP,
+        AUTH_LOGOUT.SUCCESS,
+        AUTH_LOGIN.SUCCESS,
+      ]),
+    });
+  }
 }

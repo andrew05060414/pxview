@@ -13,6 +13,7 @@ import {
 import classifications from '../../src/common/reducers/classifications';
 import {
   classifyStart,
+  classifyStop,
   classifyBatch,
   classifyProgress,
   classifyFailure,
@@ -21,6 +22,7 @@ import {
   sendChatRequest,
   buildClassificationMessages,
 } from '../../src/common/helpers/llmClient';
+import { AUTH_LOGIN, AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
 describe('aiClassify saga', () => {
   const validAiSettings = {
@@ -239,4 +241,47 @@ describe('aiClassify watcher', () => {
     expect(progress).toEqual({ done: 200, total: 200 });
     expect(classifying).toBe(false);
   });
+
+  test.each([
+    ['Stop', classifyStop(), 2],
+    ['logout', { type: AUTH_LOGOUT.SUCCESS }, 0],
+    ['login as another user', { type: AUTH_LOGIN.SUCCESS }, 0],
+  ])(
+    '%s ends the paid requests and allows a clean restart',
+    async (_name, stopAction, keptItems) => {
+      const store = setup({ count: 6, maxBatchSize: 2 });
+      store.dispatch(classifyStart());
+      await jest.advanceTimersByTimeAsync(0);
+
+      // The second request is still waiting for its answer when stopped.
+      let answer;
+      RNFetchBlob.fetch.mockImplementationOnce(
+        (...args) =>
+          new Promise((resolve) => {
+            answer = () => resolve(classifyAll(...args));
+          }),
+      );
+      await jest.advanceTimersByTimeAsync(300);
+      expect(RNFetchBlob.fetch).toHaveBeenCalledTimes(2);
+      store.dispatch(stopAction);
+      const stopped = store.getState().classifications;
+      answer();
+      await jest.advanceTimersByTimeAsync(10000);
+
+      expect(RNFetchBlob.fetch).toHaveBeenCalledTimes(2);
+      expect(store.getState().classifications).toBe(stopped);
+      expect(stopped.classifying).toBe(false);
+      expect(Object.keys(stopped.items)).toHaveLength(keptItems);
+
+      const remaining = 6 - keptItems;
+      store.dispatch(classifyStart());
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(RNFetchBlob.fetch).toHaveBeenCalledTimes(2 + remaining / 2);
+      expect(Object.keys(store.getState().classifications.items)).toHaveLength(6);
+      expect(store.getState().classifications).toMatchObject({
+        classifying: false,
+        progress: { done: remaining, total: remaining },
+      });
+    },
+  );
 });
