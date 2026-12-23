@@ -263,6 +263,7 @@
   "aiSettings": "AI 設定",
   "aiSettingsApiKey": "API キー",
   "aiSettingsBaseUrl": "API ベースURL",
+  "aiSettingsHttpsRequired": "API ベースURL は https:// で始まるアドレスにしてください。http:// では API キーが暗号化されずに送信されます。",
   "aiSettingsMaxBatchSize": "バッチサイズ",
   "aiSettingsModel": "モデル",
   "aiSettingsTestConnection": "接続テスト",
