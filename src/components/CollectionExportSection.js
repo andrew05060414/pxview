@@ -17,7 +17,7 @@ import {
 } from '../common/helpers/bookmarkExport';
 import { globalStyleVariables } from '../styles';
 
-const { dirs, isDir, mkdir, writeFile } = RNFetchBlob.fs;
+const { dirs, isDir, mkdir, writeFile, unlink } = RNFetchBlob.fs;
 
 const styles = {
   container: {
@@ -33,8 +33,7 @@ const CollectionExportSection = ({ i18n }) => {
   const isEmpty = !items || !Object.keys(items).length;
 
   const shareExportedCopy = async (fileName, data, mimeType) => {
-    const cacheBaseDir =
-      Platform.OS === 'android' ? dirs.CacheDir : dirs.DocumentDir;
+    const cacheBaseDir = dirs.CacheDir;
     if (!cacheBaseDir) {
       return;
     }
@@ -44,15 +43,25 @@ const CollectionExportSection = ({ i18n }) => {
     }
     const sharePath = `${shareDir}/${fileName}`;
     await writeFile(sharePath, data, 'utf8');
-    // react-native-share's Android FileProvider exposes cache-path cleanly.
-    Share.open({
-      title: 'PXView',
-      url: `file://${sharePath}`,
-      filename: fileName,
-      type: mimeType,
-    }).catch(() => {
+    try {
+      // react-native-share's Android FileProvider exposes cache-path cleanly.
+      await Share.open({
+        title: 'PXView',
+        url: `file://${sharePath}`,
+        filename: fileName,
+        type: mimeType,
+      });
+    } catch (_shareErr) {
       // user dismissed the share sheet
-    });
+    } finally {
+      if (Platform.OS === 'ios') {
+        try {
+          await unlink(sharePath);
+        } catch (_cleanupErr) {
+          // The share copy is best-effort and must not hide a successful export.
+        }
+      }
+    }
   };
 
   const handleOnPressExport = async (format) => {

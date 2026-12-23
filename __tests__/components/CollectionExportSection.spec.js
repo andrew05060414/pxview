@@ -10,6 +10,7 @@ import {
 const mockIsDir = jest.fn(() => Promise.resolve(true));
 const mockMkdir = jest.fn(() => Promise.resolve());
 const mockWriteFile = jest.fn(() => Promise.resolve());
+const mockUnlink = jest.fn(() => Promise.resolve());
 const mockShareOpen = jest.fn(() => Promise.resolve({ success: true }));
 
 const defaultMockItems = {
@@ -57,6 +58,7 @@ jest.mock('react-native-blob-util', () => ({
       isDir: (...args) => mockIsDir(...args),
       mkdir: (...args) => mockMkdir(...args),
       writeFile: (...args) => mockWriteFile(...args),
+      unlink: (...args) => mockUnlink(...args),
     },
   },
 }));
@@ -162,9 +164,33 @@ describe('CollectionExportSection (SAF save picker & share)', () => {
         type: 'application/json',
       }),
     );
+    expect(mockUnlink).not.toHaveBeenCalled();
     expect(emitSpy).toHaveBeenCalledWith(
       'showToast',
       expect.stringMatching(/^Exported:content:\/\/doc\/.*\.csv$/),
+    );
+  });
+
+  it('uses iOS CacheDir and removes the share copy after cancellation', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    mockShareOpen.mockRejectedValueOnce(new Error('cancelled'));
+    NativeModules.PXFilePicker = {
+      saveTextFile: jest.fn(() => Promise.resolve({ uri: 'file:///saved.json' })),
+    };
+
+    const buttons = renderButtons();
+    await act(async () => {
+      await buttons[1].props.onPress();
+    });
+
+    expect(mockWriteFile).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.json$/),
+      expect.any(String),
+      'utf8',
+    );
+    expect(mockShareOpen).toHaveBeenCalledTimes(1);
+    expect(mockUnlink).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/data\/user\/0\/com\.utopia\.pxviewr\/cache\/pxviewr_export\/.*\.json$/),
     );
   });
 

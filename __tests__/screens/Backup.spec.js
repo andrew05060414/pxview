@@ -8,6 +8,13 @@ import {
   Platform,
 } from 'react-native';
 
+jest.mock('moment', () => {
+  const actual = jest.requireActual('moment');
+  const mocked = jest.fn(() => actual('2026-01-01T00:00:00.000Z'));
+  Object.assign(mocked, actual);
+  return mocked;
+});
+
 const mockDispatch = jest.fn();
 
 const mockState = {
@@ -67,7 +74,11 @@ jest.mock('../../src/components/PXListItem', () => {
   return (props) => ReactLib.createElement('PXListItem', props);
 });
 
-const Backup = require('../../src/screens/MyPage/Backup').default;
+const {
+  default: Backup,
+  MAX_BACKUP_BYTES,
+  utf8ByteLength,
+} = require('../../src/screens/MyPage/Backup');
 
 const flushMicrotasks = async () => {
   await Promise.resolve();
@@ -266,6 +277,91 @@ describe('Backup screen (SAF document picker without SDCardDir or legacy storage
       expect(mockDispatch).not.toHaveBeenCalled();
     }
   });
+
+it('enforces backup size on the real save flow with UTF-8 boundaries', async () => {
+  const originalSearchHistory = mockState.searchHistory;
+  const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+  const mockSave = jest.fn(() => Promise.resolve({ uri: 'content://backup' }));
+  NativeModules.PXFilePicker = { saveTextFile: mockSave };
+  jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+    buttons.find((b) => b.text === 'ok')?.onPress?.();
+  });
+
+  try {
+    mockState.searchHistory = { items: [''] };
+    const initialItems = renderBackup();
+    await act(async () => {
+      initialItems[0].props.onPress();
+      await flushMicrotasks();
+    });
+    const basePayload = mockSave.mock.calls[0][1];
+    const token = '"searchHistory":{"items":[""]}';
+    expect(basePayload).toContain(token);
+    const baseBytes = utf8ByteLength(basePayload);
+
+    const runAt = async (targetBytes) => {
+      const delta = targetBytes - baseBytes;
+      const value =
+        '界'.repeat(Math.floor(delta / 3)) + 'a'.repeat(delta % 3);
+      mockState.searchHistory = { items: [value] };
+      mockSave.mockClear();
+      const items = renderBackup();
+      await act(async () => {
+        items[0].props.onPress();
+        await flushMicrotasks();
+      });
+      return { payload: mockSave.mock.calls[0]?.[1], value };
+    };
+
+    const before = await runAt(MAX_BACKUP_BYTES - 1);
+    expect(before.payload).toBeDefined();
+    expect(utf8ByteLength(before.payload)).toBe(MAX_BACKUP_BYTES - 1);
+
+    const exact = await runAt(MAX_BACKUP_BYTES);
+    expect(exact.payload).toBeDefined();
+    expect(utf8ByteLength(exact.payload)).toBe(MAX_BACKUP_BYTES);
+
+    const over = await runAt(MAX_BACKUP_BYTES + 1);
+    expect(over.payload).toBeUndefined();
+    expect(emitSpy).toHaveBeenCalledWith(
+      'showToast',
+      '备份文件超过 20 MiB，无法保存。',
+    );
+  } finally {
+    mockState.searchHistory = originalSearchHistory;
+  }
+});
+
+it('shows the explicit size error when the native save rejects', async () => {
+  const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+  NativeModules.PXFilePicker = {
+    saveTextFile: jest.fn(() => Promise.reject({ code: 'E_FILE_TOO_LARGE' })),
+  };
+  jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+    buttons.find((b) => b.text === 'ok')?.onPress?.();
+  });
+
+  const items = renderBackup();
+  await act(async () => {
+    items[0].props.onPress();
+    await flushMicrotasks();
+  });
+
+  expect(emitSpy).toHaveBeenCalledWith(
+    'showToast',
+    '备份文件超过 20 MiB，无法保存。',
+  );
+});
+
+it('checks the 20 MiB UTF-8 boundary with multibyte content', () => {
+  const before = `a`.repeat(MAX_BACKUP_BYTES - 4) + '界';
+  const exact = `a`.repeat(MAX_BACKUP_BYTES - 3) + '界';
+  const over = `a`.repeat(MAX_BACKUP_BYTES - 2) + '界';
+
+  expect(utf8ByteLength(before)).toBe(MAX_BACKUP_BYTES - 1);
+  expect(utf8ByteLength(exact)).toBe(MAX_BACKUP_BYTES);
+  expect(utf8ByteLength(over)).toBe(MAX_BACKUP_BYTES + 1);
+});
 });
 
 it('enables PXRead from Backup and retries a pending event manually', async () => {

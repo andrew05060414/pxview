@@ -30,6 +30,18 @@ import {
   restoreTheme,
 } from '../../common/actions/dataBackup';
 
+export const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
+
+export const utf8ByteLength = (value) => {
+  let bytes = 0;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0);
+    bytes +=
+      codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+};
+
 const RESTORE_ACTION_MAP = {
   readingSettings: restoreReadingSettings,
   saveImageSettings: restoreSaveImageSettings,
@@ -136,6 +148,10 @@ const Backup = () => {
           searchHistory,
         },
       });
+      if (utf8ByteLength(backupSettings) > MAX_BACKUP_BYTES) {
+        showToast('备份文件超过 20 MiB，无法保存。');
+        return null;
+      }
       const saved = await picker.saveTextFile(
         'backup.json',
         backupSettings,
@@ -146,8 +162,12 @@ const Backup = () => {
       }
       showToast(i18n.formatString(i18n.backupSuccessfully, saved.uri));
       return null;
-    } catch (_err) {
-      showToast(i18n.backupError);
+    } catch (err) {
+      showToast(
+        err?.code === 'E_FILE_TOO_LARGE'
+          ? '备份文件超过 20 MiB，无法保存。'
+          : i18n.backupError,
+      );
       return null;
     }
   };

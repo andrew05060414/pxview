@@ -14,6 +14,9 @@
 
 @implementation PXFilePicker
 
+static const NSUInteger PXMaxBackupBytes = 20 * 1024 * 1024;
+static NSString * const PXBackupFileName = @"backup.json";
+
 RCT_EXPORT_MODULE();
 
 + (BOOL)requiresMainQueueSetup
@@ -83,6 +86,11 @@ RCT_EXPORT_METHOD(saveTextFile:(NSString *)fileName
 
     NSString *trimmedName = [fileName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *safeFileName = (trimmedName.length > 0) ? [trimmedName lastPathComponent] : @"export.txt";
+    if ([safeFileName caseInsensitiveCompare:PXBackupFileName] == NSOrderedSame
+        && [content lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > PXMaxBackupBytes) {
+      reject(@"E_FILE_TOO_LARGE", @"Backup file exceeds size limit", nil);
+      return;
+    }
     NSURL *tempDir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]] isDirectory:YES];
     NSError *dirError = nil;
     if (![[NSFileManager defaultManager] createDirectoryAtURL:tempDir withIntermediateDirectories:YES attributes:nil error:&dirError]) {
