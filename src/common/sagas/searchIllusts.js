@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put, select } from 'redux-saga/effects';
+import { apply, put, select } from 'redux-saga/effects';
 import {
   fetchSearchIllustsSuccess,
   fetchSearchIllustsFailure,
@@ -16,6 +16,7 @@ import {
   stripLocalSearchOptions,
   mergeSearchResponses,
 } from '../helpers/searchOptions';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchSearchIllusts(action) {
   const { navigationStateKey, word, options, nextUrl } = action.payload;
@@ -117,5 +118,9 @@ export function* handleFetchSearchIllusts(action) {
 }
 
 export function* watchFetchSearchIllusts() {
-  yield takeEvery(SEARCH_ILLUSTS.REQUEST, handleFetchSearchIllusts);
+  yield takeLatestPerList(
+    SEARCH_ILLUSTS.REQUEST,
+    handleFetchSearchIllusts,
+    ({ navigationStateKey }) => navigationStateKey,
+  );
 }

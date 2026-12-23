@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put, select } from 'redux-saga/effects';
+import { apply, put, select } from 'redux-saga/effects';
 import {
   fetchSearchNovelsSuccess,
   fetchSearchNovelsFailure,
@@ -16,6 +16,7 @@ import {
   stripLocalSearchOptions,
   mergeSearchResponses,
 } from '../helpers/searchOptions';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchSearchNovels(action) {
   const { navigationStateKey, word, options, nextUrl } = action.payload;
@@ -112,5 +113,9 @@ export function* handleFetchSearchNovels(action) {
 }
 
 export function* watchFetchSearchNovels() {
-  yield takeEvery(SEARCH_NOVELS.REQUEST, handleFetchSearchNovels);
+  yield takeLatestPerList(
+    SEARCH_NOVELS.REQUEST,
+    handleFetchSearchNovels,
+    ({ navigationStateKey }) => navigationStateKey,
+  );
 }
