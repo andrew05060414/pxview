@@ -460,6 +460,20 @@ const filterVerifiedBaselinePatch = (patch, verification) => {
   return { slices, v5Keys, v5Written, v4HistoryWritten };
 };
 
+// React Native on Android never shows an alert that it got in the background.
+const showAlert = (...args) => {
+  if (AppState.currentState !== 'background') {
+    Alert.alert(...args);
+    return;
+  }
+  const subscription = AppState.addEventListener('change', (nextAppState) => {
+    if (nextAppState === 'active') {
+      subscription.remove();
+      Alert.alert(...args);
+    }
+  });
+};
+
 export default function configureStore(options = {}) {
   const legacyStorage = options.legacyStorage || AsyncStorage;
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
@@ -666,7 +680,7 @@ export default function configureStore(options = {}) {
   const verifyAndClearLegacyStorage = async () => {
     try {
       if (isSavingPaused) {
-        Alert.alert(i18n.savedStateLoadError, i18n.savedStateLoadErrorInfo);
+        showAlert(i18n.savedStateLoadError, i18n.savedStateLoadErrorInfo);
         return false;
       }
       const pendingKeys = migrationResult.pendingKeys || [];

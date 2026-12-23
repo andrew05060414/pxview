@@ -45,6 +45,7 @@ const WRITE_MS = 40;
 
 const originalPlatform = Platform.OS;
 const originalFs = { ...RNFetchBlob.fs };
+const originalAppState = AppState.currentState;
 
 let files;
 let writes;
@@ -197,6 +198,7 @@ afterEach(() => {
   delete RNFetchBlob.fs.stat;
   Object.assign(RNFetchBlob.fs, originalFs);
   Platform.OS = originalPlatform;
+  AppState.currentState = originalAppState;
 });
 
 describe('app state file on Android', () => {
@@ -380,6 +382,21 @@ describe('app state file on Android', () => {
       expect(alert).toHaveBeenCalledTimes(1);
     },
   );
+
+  test('the notice waits until the app is in the foreground, where Android shows it', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await launchLoggedIn();
+    kill();
+    failReads(ROOT);
+    AppState.currentState = 'background';
+
+    await launch();
+    expect(alert).not.toHaveBeenCalled();
+    emitAppState('active');
+    expect(alert.mock.calls).toEqual([
+      [en.savedStateLoadError, en.savedStateLoadErrorInfo],
+    ]);
+  });
 
   // The state is in memory only after `ms`, as on a device that is very slow.
   const slowReads = (ms) => {
