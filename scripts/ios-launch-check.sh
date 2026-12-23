@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
-# Checks that a Release simulator build really runs on an iPhone.
+# Checks release-process liveness and .exp test routes in an iPhone simulator.
 #
 #   scripts/ios-launch-check.sh path/to/PxViewR.app [output-dir]
 #
 # It creates its own simulator, starts the app, opens the test screens that
 # need no login, and deletes the simulator again. It fails when the app
 # crashes, or when a screen does not show up. Screenshots, the app's log,
-# crash reports and summary.txt end up in output-dir.
+# crash reports and summary.txt go in a new run-* subdirectory of output-dir.
 #
 # PXVIEW_IOS_SIMULATOR="iPhone 15" picks another device type.
 set -u
@@ -151,28 +151,50 @@ check() {
     print_log_errors
     return
   fi
-  with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$screenshot" >/dev/null 2>&1 ||
-    say "WARN  $name: no screenshot"
+  # A job may reuse its output directory. Only this run's capture is evidence.
+  capture="$work_dir/$name.png"
+  if ! with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$capture" >/dev/null 2>&1 ||
+    [ ! -f "$capture" ] || [ ! -s "$capture" ] ||
+    [ -e "$screenshot" ] || [ -L "$screenshot" ] ||
+    ! mv "$capture" "$screenshot" || [ ! -f "$screenshot" ] || [ ! -s "$screenshot" ]; then
+    fail "$name: could not capture a nonempty screenshot"
+    return
+  fi
 
+  if [ -z "$expected" ]; then
+    say "ok    $name: process alive; release screen not verified"
+    return
+  fi
   if [ "${shown%%/*}" != "$expected" ]; then
     fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"
     print_log_errors
-  elif [ -n "$expected" ] && [ -n "$previous_screenshot" ] && cmp -s "$previous_screenshot" "$screenshot"; then
-    fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn"
-  else
-    say "ok    $name"
+    return
   fi
-  [ -n "$expected" ] && previous_screenshot="$screenshot"
+  if [ -n "$previous_screenshot" ]; then
+    cmp -s "$previous_screenshot" "$screenshot"
+    case $? in
+      0) fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn"; return ;;
+      1) ;;  # different
+      *) fail "$name: could not compare screenshots"; return ;;
+    esac
+  fi
+  say "ok    $name"
+  previous_screenshot="$screenshot"
 }
 
 if [ -z "$APP_PATH" ]; then
   echo "Usage: $0 path/to/PxViewR.app [output-dir]" >&2
   exit 2
 fi
-mkdir -p "$OUTPUT_DIR"
-OUTPUT_DIR="$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)"
-: >"$OUTPUT_DIR/summary.txt"
-work_dir="$(mktemp -d)"
+mkdir -p "$OUTPUT_DIR" || exit 1
+output_root="$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)" || exit 1
+# Never reuse/clean an older run. Upload only this unique evidence directory.
+OUTPUT_DIR="$(mktemp -d "$output_root/run-XXXXXXXX")" || exit 1
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  printf 'evidence_dir=%s\n' "${OUTPUT_DIR##*/}" >>"$GITHUB_OUTPUT" || exit 1
+fi
+say "Evidence directory: $OUTPUT_DIR"
+work_dir="$(mktemp -d)" || exit 1
 launch_marker="$work_dir/launched"
 start_marker="$work_dir/started"
 touch "$start_marker"
@@ -251,4 +273,4 @@ if [ "$failures" -gt 0 ]; then
   say "$failures failed, see $OUTPUT_DIR"
   exit 1
 fi
-say "All screens work"
+say "Release process alive; .exp test routes verified (release UI unverified)"

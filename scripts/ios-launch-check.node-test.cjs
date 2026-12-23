@@ -100,7 +100,15 @@ case "$2" in
   create) echo FAKE-UDID ;;
   get_app_container) echo "$FAKE_DIR/container" ;;
   spawn) echo "PxViewR: some error" ;;
-  io) if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6" ;;
+  io)
+    if [ "\${6##*/}" = login.png ]; then
+      case "$FAKE_CAPTURE" in
+        error) exit 1 ;;
+        empty) : >"$6"; exit 0 ;;
+        missing) exit 0 ;;
+      esac
+    fi
+    if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6" ;;
   launch)
     echo x >>"$FAKE_DIR/launches.txt"
     screen="\${7:-login}"
@@ -147,12 +155,16 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
   const fake = (name, script) =>
     fs.writeFileSync(at('bin', name), script, { mode: 0o755 });
   fake('xcrun', FAKE_XCRUN);
+  if (env.FAKE_COMPARE_ERROR) fake('cmp', '#!/bin/sh\nexit 2\n');
   fake(
     'plutil',
     '#!/bin/sh\necho "plutil $*" >>"$FAKE_DIR/calls.txt"\n[ "$1" = -extract ] && echo com.utopia.pxviewr\nexit 0\n',
   );
   fake('codesign', '#!/bin/sh\necho "codesign $*" >>"$FAKE_DIR/calls.txt"\n');
   fake('xattr', '#!/bin/sh\n');
+
+  fs.mkdirSync(at('out'));
+  fs.writeFileSync(at('out', 'login.png'), 'stale screenshot from earlier run');
 
   const result = spawnSync(
     'sh',
@@ -163,8 +175,10 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
         ...process.env,
         PATH: `${at('bin')}${path.delimiter}${process.env.PATH}`,
         HOME: at('home'),
+        GITHUB_OUTPUT: at('workflow-outputs'),
         FAKE_DIR: dir,
         FAKE_BLANK: '',
+        FAKE_CAPTURE: '',
         FAKE_CRASH: 'none',
         FAKE_STUCK: 'none',
         PXVIEW_IOS_SCREEN_TIMEOUT: '2',
@@ -174,11 +188,15 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
       },
     },
   );
+  const declared = fs.readFileSync(at('workflow-outputs'), 'utf8').trim();
+  assert.match(declared, /^evidence_dir=run-[A-Za-z0-9]+$/);
+  const evidenceDir = declared.split('=')[1];
+  assert.equal(fs.readFileSync(at('out', 'login.png'), 'utf8'), 'stale screenshot from earlier run');
   return {
     status: result.status,
     output: result.stdout + result.stderr,
-    artifacts: fs.readdirSync(at('out')).sort(),
-    summary: fs.readFileSync(at('out', 'summary.txt'), 'utf8'),
+    artifacts: fs.readdirSync(at('out', evidenceDir)).sort(),
+    summary: fs.readFileSync(at('out', evidenceDir, 'summary.txt'), 'utf8'),
     calls: fs.existsSync(at('calls.txt'))
       ? fs.readFileSync(at('calls.txt'), 'utf8')
       : '',
@@ -186,9 +204,10 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
 };
 
 test('passes when every screen shows up', { skip: !hasSh }, (t) => {
-  const { status, output, artifacts, calls } = runCheck(t);
+  const { status, output, artifacts, calls, summary } = runCheck(t);
 
   assert.equal(status, 0, output);
+  assert.match(summary, /ok {4}app: process alive; release screen not verified/);
   assert.deepEqual(artifacts, [
     'app.log',
     'app.png',
@@ -210,6 +229,26 @@ test('passes when every screen shows up', { skip: !hasSh }, (t) => {
   assert.match(signed[0], /React\.framework$/);
   assert.match(signed[1], /PxViewR\.app$/);
   assert.match(calls, /simctl delete FAKE-UDID/);
+});
+
+for (const failure of ['error', 'empty', 'missing']) {
+  test(
+    `rejects ${failure} capture despite a stale output file`,
+    { skip: !hasSh },
+    (t) => {
+      const { status, summary, artifacts } = runCheck(t, { FAKE_CAPTURE: failure });
+      assert.ok(!artifacts.includes('login.png'));
+      assert.equal(status, 1);
+      assert.match(summary, /FAIL {2}login: could not capture a nonempty screenshot/);
+      assert.doesNotMatch(summary, /ok {4}login/);
+    },
+  );
+}
+
+test('fails if images cannot be compared', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, { FAKE_COMPARE_ERROR: 'yes' });
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}home: could not compare screenshots/);
 });
 
 test('fails with the reason when the app crashes', { skip: !hasSh }, (t) => {
@@ -248,7 +287,8 @@ test('fails when nothing is drawn', { skip: !hasSh }, (t) => {
 });
 
 test('refuses an app without its JavaScript', { skip: !hasSh }, (t) => {
-  const { status, summary } = runCheck(t, {}, { withBundle: false });
+  const { status, summary, artifacts } = runCheck(t, {}, { withBundle: false });
+  assert.deepEqual(artifacts, ['summary.txt']);
 
   assert.equal(status, 1);
   assert.match(summary, /no main\.jsbundle/);

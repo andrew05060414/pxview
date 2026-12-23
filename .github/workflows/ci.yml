@@ -204,9 +204,9 @@ jobs:
           ios-launch-check
 
       - name: Upload screenshots, app log and crash reports
-        if: ${{ !cancelled() && steps.launch_check.conclusion != 'skipped' }}
+        if: ${{ !cancelled() && steps.launch_check.outputs.evidence_dir != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: pxviewr-ios-launch-check
-          path: ios-launch-check/
+          path: ios-launch-check/${{ steps.launch_check.outputs.evidence_dir }}/
           if-no-files-found: error
