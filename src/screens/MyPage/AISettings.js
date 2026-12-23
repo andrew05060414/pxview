@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ScrollView, View, Alert, StyleSheet } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { Button, TextInput, useTheme } from 'react-native-paper';
+import BottomInset from '../../components/BottomInset';
 import { connectLocalization } from '../../components/Localization';
 import { setAiSettings } from '../../common/actions/aiSettings';
 import { sendChatRequest } from '../../common/helpers/llmClient';
@@ -67,6 +68,7 @@ const AISettings = ({ i18n }) => {
 
   return (
     <ScrollView
+      automaticallyAdjustKeyboardInsets
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <TextInput
@@ -121,6 +123,7 @@ const AISettings = ({ i18n }) => {
           {i18n.save}
         </Button>
       </View>
+      <BottomInset />
     </ScrollView>
   );
 };

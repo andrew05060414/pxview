@@ -11,6 +11,7 @@ import {
 import { useSelector } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Button } from 'react-native-paper';
+import BottomInset from './BottomInset';
 import IllustItem from './IllustItem';
 import Loader from './Loader';
 import LoadFailedView from './LoadFailedView';
@@ -109,11 +110,16 @@ export class IllustList extends Component {
     // A failed page keeps the footer's height: FlatList calls onEndReached
     // again whenever the content height changes, so dropping the footer here
     // would request the failed page in an endless loop.
-    return nextUrl && (loading || error) ? (
-      <View style={styles.footer}>
-        <Loader style={loading ? null : styles.failedFooterLoader} />
-      </View>
-    ) : null;
+    return (
+      <>
+        {nextUrl && (loading || error) ? (
+          <View style={styles.footer}>
+            <Loader style={loading ? null : styles.failedFooterLoader} />
+          </View>
+        ) : null}
+        <BottomInset />
+      </>
+    );
   };
 
   handleOnPressItem = (item, index) => {

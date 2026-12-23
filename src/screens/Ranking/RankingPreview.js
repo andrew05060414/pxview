@@ -56,6 +56,7 @@ const RankingPreview = () => {
   };
   return (
     <SafeAreaView
+      edges={['top', 'left', 'right']}
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <FlatList

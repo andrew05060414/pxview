@@ -25,6 +25,7 @@ jest.mock('../../src/common/helpers/apiClient', () => ({
   novelFollow: jest.fn(),
 }));
 jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({ push: jest.fn() }),
   useNavigationState: (selector) => selector({ key: 'tabs' }),
   useScrollToTop: () => {},

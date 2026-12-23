@@ -786,7 +786,7 @@ export const makeGetUserItem = () =>
     const userId = props.userId || props.route.params.userId;
     return (
       denormalize(userId, Schemas.USER, entities) ||
-      denormalize(userId, Schemas.USER_PROFILE, entities)
+      denormalize(userId, Schemas.USER_PROFILE, entities)?.user
     );
   });
 

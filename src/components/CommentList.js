@@ -5,6 +5,7 @@ import { withTheme, Text } from 'react-native-paper';
 import Color from 'color';
 import moment from 'moment';
 import { connectLocalization } from './Localization';
+import BottomInset from './BottomInset';
 import NoResult from './NoResult';
 import LoadFailedView from './LoadFailedView';
 import Loader from './Loader';
@@ -157,13 +158,20 @@ class CommentList extends Component {
   renderFooter = () => {
     const {
       data: { nextUrl, loading, error },
+      renderCommentReplies,
     } = this.props;
     // A failed page keeps the footer's height, see IllustList.
-    return nextUrl && (loading || error) ? (
-      <View style={styles.footer}>
-        <Loader style={loading ? null : styles.failedFooterLoader} />
-      </View>
-    ) : null;
+    return (
+      <>
+        {nextUrl && (loading || error) ? (
+          <View style={styles.footer}>
+            <Loader style={loading ? null : styles.failedFooterLoader} />
+          </View>
+        ) : null}
+        {/* the list of replies inside a comment has no replies itself */}
+        {renderCommentReplies && <BottomInset />}
+      </>
+    );
   };
 
   renderList = () => {

@@ -254,18 +254,20 @@ describe('aiClassify watcher', () => {
       await jest.advanceTimersByTimeAsync(0);
 
       // The second request is still waiting for its answer when stopped.
-      let answer;
-      RNFetchBlob.fetch.mockImplementationOnce(
-        (...args) =>
-          new Promise((resolve) => {
-            answer = () => resolve(classifyAll(...args));
-          }),
-      );
+      let cancel;
+      RNFetchBlob.fetch.mockImplementationOnce(() => {
+        const request = new Promise((resolve, reject) => {
+          cancel = jest.fn(() => reject(new Error('canceled')));
+        });
+        request.cancel = cancel;
+        return request;
+      });
       await jest.advanceTimersByTimeAsync(300);
       expect(RNFetchBlob.fetch).toHaveBeenCalledTimes(2);
+      expect(cancel).not.toHaveBeenCalled();
       store.dispatch(stopAction);
+      expect(cancel).toHaveBeenCalledTimes(1);
       const stopped = store.getState().classifications;
-      answer();
       await jest.advanceTimersByTimeAsync(10000);
 
       expect(RNFetchBlob.fetch).toHaveBeenCalledTimes(2);

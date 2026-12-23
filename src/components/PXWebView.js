@@ -3,6 +3,7 @@ import { View, Linking } from 'react-native';
 import WebView from 'react-native-webview';
 import ProgressBar from 'react-native-progress/Bar';
 import { withTheme } from 'react-native-paper';
+import BottomInset from './BottomInset';
 import { globalStyles } from '../styles';
 
 // The web view handles any other scheme itself, without asking this component.
@@ -131,6 +132,7 @@ class PXWebView extends Component {
           startInLoadingState
           {...otherProps}
         />
+        <BottomInset />
       </View>
     );
   }

@@ -7,6 +7,7 @@ import {
   Animated,
 } from 'react-native';
 import { withTheme } from 'react-native-paper';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { globalStyleVariables } from '../styles';
 
 const styles = StyleSheet.create({
@@ -19,9 +20,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
+  content: {
+    flexShrink: 1,
+  },
 });
 
 class PXBottomSheet extends Component {
+  static contextType = SafeAreaInsetsContext;
+
   static defaultProps = {
     duration: 300,
     height: null,
@@ -53,7 +59,7 @@ class PXBottomSheet extends Component {
           ? height
           : globalStyleVariables.getWindowHeight() -
             globalStyleVariables.APPBAR_HEIGHT -
-            globalStyleVariables.STATUSBAR_HEIGHT;
+            globalStyleVariables.getStatusBarHeight(this.context);
       Animated.timing(animatedHeight, {
         toValue: resolvedHeight,
         duration,
@@ -71,7 +77,14 @@ class PXBottomSheet extends Component {
   };
 
   handleOnCloseModal = () => {
-    this.setModalVisible(false);
+    const { onCancel } = this.props;
+    // The parent owns `visible`; closing behind its back would leave it true
+    // and the next open would change nothing.
+    if (onCancel) {
+      onCancel();
+    } else {
+      this.setModalVisible(false);
+    }
   };
 
   render() {
@@ -97,13 +110,15 @@ class PXBottomSheet extends Component {
               style={[
                 styles.innerContainer,
                 {
+                  // A Modal draws under the navigation bar and home indicator
+                  paddingBottom: 8 + (this.context?.bottom || 0),
                   maxHeight: animatedHeight,
                   backgroundColor: theme.colors.background,
                 },
               ]}
             >
               <TouchableWithoutFeedback>
-                <View>{children}</View>
+                <View style={styles.content}>{children}</View>
               </TouchableWithoutFeedback>
             </Animated.View>
           </View>

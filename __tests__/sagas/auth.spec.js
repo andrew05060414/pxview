@@ -34,6 +34,7 @@ import {
 import { setLanguage } from '../../src/common/actions/i18n';
 import { addError } from '../../src/common/actions/error';
 import pixiv from '../../src/common/helpers/apiClient';
+import i18n from '../../src/common/helpers/i18n';
 import {
   watchLoginRequest,
   watchRefreshAccessTokenRequest,
@@ -236,6 +237,12 @@ describe('watchLoginRequestTask', () => {
           ? mockError.errors.system.message
           : '';
       expect(data.generator2.next().value).toEqual(put(addError(errMessage)));
+      expect(data.generator2.next().value).toEqual(
+        apply(DeviceEventEmitter, DeviceEventEmitter.emit, [
+          'showToast',
+          i18n.loginError,
+        ]),
+      );
       expect(data.generator2.next().value).toEqual(take(AUTH_LOGIN.REQUEST));
     });
   });

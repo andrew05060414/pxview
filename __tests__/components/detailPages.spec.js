@@ -1,142 +1,234 @@
 import React, { Component } from 'react';
-import { Platform } from 'react-native';
+import { Dimensions, FlatList, Platform, ScrollView } from 'react-native';
+import ViewPager from 'react-native-pager-view';
 import renderer, { act } from 'react-test-renderer';
+import { Provider } from 'react-redux';
+import { createStore } from 'redux';
 import IllustDetailContent from '../../src/components/IllustDetailContent';
 import NovelDetailContent from '../../src/components/NovelDetailContent';
 import PXViewPager from '../../src/components/PXViewPager';
+import IllustComments from '../../src/screens/Shared/IllustComments';
+import rootReducer from '../../src/common/reducers';
+import { fetchIllustCommentsSuccess } from '../../src/common/actions/illustComments';
+import { fetchRelatedIllustsSuccess } from '../../src/common/actions/relatedIllusts';
 
-jest.mock('react-redux', () => ({
-  connect: (createMapState) => (Content) => {
+jest.mock('react-native-offline', () => ({ reducer: (state = {}) => state }));
+jest.mock('../../src/common/helpers/i18n', () => ({ getLanguage: () => 'en' }));
+jest.mock('../../src/components/Localization', () => ({
+  connectLocalization: (Content) => (props) => {
     const ReactLib = require('react');
-    // The real connect() skips renders with equal props too.
-    return ReactLib.memo((props) => {
-      const [mapState] = ReactLib.useState(createMapState);
-      return ReactLib.createElement(Content, {
-        ...props,
-        ...mapState(mockState, props),
-      });
-    });
+    return ReactLib.createElement(Content, { ...props, i18n: {} });
   },
 }));
-jest.mock('react-native-paper', () => ({
-  withTheme: (Content) => (props) => {
-    const ReactLib = require('react');
-    return ReactLib.createElement(Content, { ...props, theme: mockTheme });
-  },
-}));
-jest.mock('react-native-pager-view', () => 'ViewPager');
-jest.mock('../../src/common/selectors', () => ({
-  makeGetTagsWithStatus: () => () => mockTags,
-}));
-jest.mock('../../src/components/DetailFooter', () => 'DetailFooter');
+// The parts of a page that send no requests.
+jest.mock('../../src/components/HOC/enhancePostComment', () => (Content) => (
+  props,
+) => {
+  const ReactLib = require('react');
+  return ReactLib.createElement(Content, { ...props, verificationEmail: {} });
+});
+jest.mock('../../src/components/CommentList', () => 'CommentList');
+jest.mock('../../src/components/IllustItem', () => 'IllustItem');
+jest.mock('../../src/components/NovelItem', () => 'NovelItem');
+jest.mock('../../src/components/IllustList', () => 'IllustList');
+jest.mock('../../src/components/NovelList', () => 'NovelList');
+jest.mock('../../src/components/NoResult', () => 'NoResult');
 jest.mock('../../src/components/Loader', () => 'Loader');
-jest.mock('../../src/components/OverlayMutedIndicator', () => 'Muted');
-jest.mock('../../src/components/OverlayNovelPages', () => 'NovelPages');
 jest.mock('../../src/components/PXCacheImageTouchable', () => 'CacheImage');
+jest.mock('../../src/components/PXThumbnail', () => 'PXThumbnail');
 jest.mock('../../src/components/TagBottomSheet', () => 'TagBottomSheet');
+jest.mock('../../src/components/Tags', () => 'Tags');
 jest.mock('../../src/components/UgoiraViewTouchable', () => 'Ugoira');
+jest.mock('../../src/containers/FollowButtonContainer', () => 'Follow');
+jest.mock('../../src/containers/IllustCommentReplies', () => 'Replies');
+jest.mock('../../src/containers/NovelCommentReplies', () => 'Replies');
+jest.mock('react-native-htmlview', () => 'HtmlView');
+jest.mock('react-native-loading-spinner-overlay', () => 'Spinner');
 
-const mockTags = [];
-const mockTheme = { colors: {} };
-const mockState = {
-  highlightTags: { items: [] },
-  muteTags: { items: [] },
-  muteUsers: { items: [] },
-};
+const { width: WIDTH } = Dimensions.get('window');
 
-const items = Array.from({ length: 10 }, (_, id) => ({
-  id,
-  page_count: 1,
-  user: { id: 1 },
-  image_urls: { medium: `m${id}`, large: `l${id}` },
+// The page at index 5 shows the work 15, and so on.
+const makeItems = (extra) =>
+  Array.from({ length: 10 }, (_, index) => index + 10).map((id) => ({
+    id,
+    page_count: 1,
+    tags: [],
+    user: { id: 1, name: 'U', profile_image_urls: {} },
+    image_urls: { medium: `m${id}`, large: `l${id}` },
+    ...extra(id),
+  }));
+
+const illusts = makeItems(() => ({}));
+const novels = makeItems((id) => ({
+  text_length: 100,
+  series: { id: id + 100, title: 'S' },
 }));
 
-// Renders its pages like the detail screens do.
+// Renders and changes its pages like the detail screens do.
 class Screen extends Component {
+  state = { index: this.props.index };
+
+  handleOnPageSelected = (index) => {
+    this.setState({ index });
+  };
+
   renderContent = ({ item, index: itemIndex }) => {
-    const { Content, index } = this.props;
+    const { Content } = this.props;
     return (
       <Content
         key={item.id}
         item={item}
         itemIndex={itemIndex}
-        currentIndex={index}
+        currentIndex={this.state.index}
+        navigation={{ setOptions: () => {} }}
+        route={{ key: 'Detail-1', params: {} }}
       />
     );
   };
 
   render() {
-    const { index } = this.props;
+    const { index = 0 } = this.state;
     return (
       <PXViewPager
-        items={items}
+        items={this.props.items}
         keyExtractor={(item) => item.id.toString()}
-        index={index ?? 0}
+        index={index}
         renderContent={this.renderContent}
+        onPageSelected={this.handleOnPageSelected}
       />
     );
   }
 }
 
-describe.each([
-  ['illust', IllustDetailContent],
-  ['novel', NovelDetailContent],
-])('comments and related works of %s pages', (_type, Content) => {
+describe.each(['android', 'ios'])('the pages of the detail view on %s', (os) => {
+  let requests;
+  let store;
   let tree;
 
-  const open = (index) => {
+  const layOutPager = (index) => {
+    if (os === 'android') {
+      return;
+    }
+    // Without a layout the list keeps the pages of its first render.
+    const layout = { width: WIDTH, height: 800 };
+    const contentSize = { width: WIDTH * 10, height: 800 };
+    const nativeEvent = {
+      contentOffset: { x: WIDTH * index, y: 0 },
+      contentSize,
+      layoutMeasurement: layout,
+    };
+    const { props } = tree.root.findByType(FlatList).findByType(ScrollView);
     act(() => {
-      tree = renderer.create(<Screen Content={Content} index={index} />);
+      props.onLayout({ nativeEvent: { layout } });
+      props.onContentSizeChange(contentSize.width, contentSize.height);
+      props.onScroll({ nativeEvent, timeStamp: index });
     });
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+  };
+
+  const open = (Content, items, index) => {
+    requests = [];
+    store = createStore((state, action) => {
+      if (action.type.endsWith('REQUEST')) {
+        const { illustId, novelId, seriesId } = action.payload;
+        requests.push(
+          `${action.type.slice(6, -8)} ${illustId ?? novelId ?? seriesId}`,
+        );
+      }
+      return rootReducer(state, action);
+    });
+    act(() => {
+      tree = renderer.create(
+        <Provider store={store}>
+          <Screen Content={Content} items={items} index={index} />
+        </Provider>,
+      );
+    });
+    layOutPager(index ?? 0);
   };
 
   const swipeTo = (index) => {
+    requests.length = 0;
+    layOutPager(index);
     act(() => {
-      tree.update(<Screen Content={Content} index={index} />);
+      if (os === 'android') {
+        tree.root
+          .findByType(ViewPager)
+          .props.onPageSelected({ nativeEvent: { position: index } });
+      } else {
+        tree.root.findByType(FlatList).props.onMomentumScrollEnd({
+          nativeEvent: {
+            contentOffset: { x: WIDTH * index },
+            layoutMeasurement: { width: WIDTH },
+          },
+        });
+      }
     });
   };
 
-  const getReadyPages = () =>
-    tree.root
-      .findAllByType('DetailFooter')
-      .filter(({ props }) => props.isDetailPageReady)
-      .map(({ props }) => props.item.id);
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.replaceProperty(Platform, 'OS', os);
+  });
 
   afterEach(() => {
     act(() => {
       tree.unmount();
     });
     jest.restoreAllMocks();
+    jest.useRealTimers();
   });
 
-  describe.each(['android', 'ios'])('on %s', (os) => {
-    beforeEach(() => {
-      jest.replaceProperty(Platform, 'OS', os);
-    });
+  const ofIllust = (id) => [`ILLUST_COMMENTS ${id}`, `RELATED_ILLUSTS ${id}`];
+  const ofNovel = (id) => [`NOVEL_COMMENTS ${id}`, `NOVEL_SERIES ${id + 100}`];
 
-    it('show on the page that is opened', () => {
-      open(0);
-      expect(getReadyPages()).toEqual([0]);
-    });
+  it.each([
+    ['illust', IllustDetailContent, illusts, ofIllust],
+    ['novel', NovelDetailContent, novels, ofNovel],
+  ])(
+    '%s: only the page that is shown loads its sections',
+    (_type, Content, items, requestsOf) => {
+      open(Content, items, 5);
+      expect(requests).toEqual(requestsOf(15));
+      swipeTo(6);
+      expect(requests).toEqual(requestsOf(16));
+    },
+  );
 
-    it('show on a page opened from a link', () => {
-      open(undefined);
-      expect(getReadyPages()).toContain(0);
-    });
+  it.each([
+    ['illust', IllustDetailContent, illusts, ofIllust],
+    ['novel', NovelDetailContent, novels, ofNovel],
+  ])(
+    '%s: a work opened from a link has no index and loads at once',
+    (_type, Content, items, requestsOf) => {
+      open(Content, items.slice(0, 1), undefined);
+      expect(requests).toEqual(requestsOf(10));
+    },
+  );
 
-    it('show on a page that is swiped to', () => {
-      open(0);
-      swipeTo(1);
-      expect(getReadyPages()).toContain(1);
-      swipeTo(2);
-      expect(getReadyPages()).toContain(2);
+  it('swiping back to a page that was shown loads nothing again', () => {
+    open(IllustDetailContent, illusts, 5);
+    act(() => {
+      store.dispatch(fetchIllustCommentsSuccess({}, [], 15, null));
+      store.dispatch(fetchRelatedIllustsSuccess({}, [], 15, null));
     });
+    const getPagesWithSections = () =>
+      tree.root
+        .findAllByType(IllustComments)
+        .map(({ props }) => props.illustId);
+    expect(getPagesWithSections()).toEqual([15]);
 
-    it('stay hidden on pages further away', () => {
-      open(5);
-      swipeTo(4);
-      const farPages = getReadyPages().filter((id) => Math.abs(id - 4) > 1);
-      expect(farPages).toEqual([]);
-    });
+    swipeTo(6);
+    expect(getPagesWithSections()).toEqual([15, 16]);
+    swipeTo(5);
+    expect(getPagesWithSections()).toEqual([15, 16]);
+    expect(requests).toEqual([]);
+
+    // far enough for the page to be unmounted
+    [6, 7, 8, 7, 6, 5].forEach(swipeTo);
+    expect(getPagesWithSections()).toContain(15);
+    expect(requests).toEqual([]);
   });
 });

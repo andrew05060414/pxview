@@ -19,7 +19,10 @@ jest.mock('react-redux', () => ({
     ),
 }));
 
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({}) }));
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
+  useNavigation: () => ({}),
+}));
 
 jest.mock('react-native-paper', () => ({
   useTheme: () => ({ colors: {} }),

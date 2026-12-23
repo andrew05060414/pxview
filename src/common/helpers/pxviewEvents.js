@@ -28,8 +28,12 @@ export const eventMiddleware =
       const id = payload[field];
       const key = type + ':' + id;
       if (action.type === types.REQUEST) {
-        const item = getState().entities?.[collection]?.[id];
         const follow = types === FOLLOW_USER;
+        const { entities } = getState();
+        // An author opened from a link is only known from the profile.
+        const item =
+          entities?.[collection]?.[id] ??
+          (follow ? entities?.userProfiles?.[id]?.user : undefined);
         const author = follow ? id : item?.user?.id ?? item?.user;
         if (author && !(follow ? item?.is_followed : item?.is_bookmarked)) {
           const tags = payload.tags?.length ? payload.tags : item?.tags;
@@ -127,14 +131,17 @@ export function createReporter() {
           )
             return;
           const queue = state.queue.filter((row) => row !== entry);
+          let failed = !ok && state.failed;
           if (!ok && entry.attempts < 5) {
             queue.push({
               ...entry,
               attempts: entry.attempts + 1,
               due: Date.now() + 5000 * 2 ** entry.attempts,
             });
+          } else if (!ok) {
+            failed = true; // given up, the settings page tells the user
           }
-          await persist({ ...state, queue });
+          await persist({ ...state, queue, failed });
         }),
       )
       .then(() => {
