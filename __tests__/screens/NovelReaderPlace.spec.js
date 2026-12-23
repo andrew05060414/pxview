@@ -1,0 +1,1063 @@
+// Leaving a novel and opening it again shows the text where the reader stopped.
+// These specs run the real reader, viewer, list and reducers on a simulated
+// device, which lays out the rendered text, scrolls and sends the native events.
+import React from 'react';
+import renderer, { act } from 'react-test-renderer';
+import {
+  AppState,
+  Dimensions,
+  FlatList,
+  Platform,
+  ScrollView,
+  StyleSheet,
+} from 'react-native';
+import { applyMiddleware, combineReducers, createStore } from 'redux';
+import { Provider } from 'react-redux';
+import novelSettings from '../../src/common/reducers/novelSettings';
+import novelText from '../../src/common/reducers/novelText';
+import readingProgress from '../../src/common/reducers/readingProgress';
+import readingSettings from '../../src/common/reducers/readingSettings';
+import {
+  fetchNovelTextFailure,
+  fetchNovelTextSuccess,
+} from '../../src/common/actions/novelText';
+import { READING_DIRECTION_TYPES } from '../../src/common/constants';
+import {
+  NOVEL_SETTINGS,
+  READING_PROGRESS,
+} from '../../src/common/constants/actionTypes';
+import NovelReader from '../../src/screens/Shared/NovelReader';
+import NovelViewer, {
+  RESTORE_TIME_LIMIT,
+} from '../../src/components/NovelViewer';
+
+jest.mock('../../src/common/helpers/apiClient', () => ({
+  __esModule: true,
+  default: { illustDetail: () => Promise.resolve({}) },
+}));
+jest.mock('../../src/components/Localization', () => ({
+  connectLocalization: (Comp) => (props) => <Comp {...props} i18n={{}} />,
+}));
+jest.mock('../../src/components/PXImage', () => 'PXImage');
+jest.mock('../../src/components/PXHeader', () => 'PXHeader');
+jest.mock('../../src/components/HeaderTextTitle', () => 'HeaderTextTitle');
+jest.mock('../../src/components/HeaderSettingsButton', () => () => null);
+jest.mock('../../src/components/BookmarkNovelButton', () => () => null);
+jest.mock('../../src/components/Loader', () => 'Loader');
+
+const { LEFT_TO_RIGHT, RIGHT_TO_LEFT } = READING_DIRECTION_TYPES;
+const NOVEL_ID = 101;
+const FRAME = 16;
+const WINDOW = { width: 360, height: 700, scale: 3, fontScale: 1 };
+
+// --- Device ---
+
+const isHost = (type) => (node) => node.type === type;
+
+const textOf = (node) =>
+  node.children
+    .map((child) => (typeof child === 'string' ? child : textOf(child)))
+    .join('');
+
+class Device {
+  imageHeights = {};
+  lists = new Map();
+  isLayoutBlocked = false;
+  now = 0;
+
+  constructor(tree) {
+    this.tree = tree;
+  }
+
+  getPages() {
+    return this.tree.root.findAll(
+      (node) =>
+        node.instance && typeof node.instance.getScrollable === 'function',
+    );
+  }
+
+  getList(page) {
+    const { instance } = page.findByType(ScrollView);
+    if (!this.lists.has(instance)) {
+      this.lists.set(instance, {
+        scrollY: 0,
+        contentHeight: 0,
+        containerHeight: 0,
+        rows: [],
+        sent: new Map(),
+        commands: [],
+        pendingY: null,
+        lastEventAt: -Infinity,
+      });
+    }
+    return this.lists.get(instance);
+  }
+
+  getRowHeight(row) {
+    const { item, style } = row.props;
+    if (!item) {
+      // A spacer of the list, which can be negative for a moment, or its footer.
+      return Math.max(0, (StyleSheet.flatten(style) || {}).height || 0);
+    }
+    if (item.type === 'image') {
+      return this.imageHeights[item.imageId] || 240;
+    }
+    const isText = isHost('Text');
+    return row
+      .findAll((node) => isText(node), { deep: false })
+      .reduce((total, node) => {
+        const { fontSize, lineHeight } = StyleSheet.flatten(node.props.style);
+        const width = Dimensions.get('window').width - 20;
+        const lineLength = Math.floor(width / fontSize);
+        const lineCount = textOf(node)
+          .split('\n')
+          .reduce(
+            (count, line) =>
+              count + Math.max(1, Math.ceil(line.length / lineLength)),
+            0,
+          );
+        return total + lineCount * lineHeight;
+      }, 0);
+  }
+
+  measure(page) {
+    const host = page.findByType('RCTScrollView');
+    const [content] = host.findAll(
+      (node) => node.type === 'View' && node.parent.parent === host,
+    );
+    let y = 10;
+    const rows = content.children.map((row) => {
+      const height = this.getRowHeight(row);
+      const result = { index: row.props.index, y, height, row };
+      y += height;
+      return result;
+    });
+    return { rows, contentHeight: y + 36 };
+  }
+
+  sendLayout(page, list, { rows, contentHeight }) {
+    const host = page.findByType('RCTScrollView');
+    const send = (key, layout, handler) => {
+      const last = list.sent.get(key);
+      if (!last || last.y !== layout.y || last.height !== layout.height) {
+        list.sent.set(key, layout);
+        handler({ nativeEvent: { layout: { x: 0, width: 340, ...layout } } });
+      }
+    };
+    const { height } = Dimensions.get('window');
+    send('container', { y: 0, height }, host.props.onLayout);
+    const mounted = new Set(['container', 'content']);
+    rows.forEach(({ index, y, height: rowHeight, row }) => {
+      if (index === undefined) {
+        return;
+      }
+      mounted.add(row.props.cellKey);
+      const [cell] = row.findAll(
+        (node) => node.type === 'View' && node.props.onLayout,
+        { deep: false },
+      );
+      send(row.props.cellKey, { y, height: rowHeight }, cell.props.onLayout);
+    });
+    send('content', { y: 0, height: contentHeight }, () =>
+      host.props.onContentSizeChange(340, contentHeight),
+    );
+    Array.from(list.sent.keys())
+      .filter((key) => !mounted.has(key))
+      .forEach((key) => list.sent.delete(key));
+  }
+
+  getEvent(list) {
+    return {
+      timeStamp: this.now,
+      nativeEvent: {
+        contentOffset: { x: 0, y: list.scrollY },
+        contentSize: { width: 340, height: list.contentHeight },
+        layoutMeasurement: { width: 360, height: list.containerHeight },
+        zoomScale: 1,
+      },
+    };
+  }
+
+  scrollNative(page, list, y, isCommand = false) {
+    const max = Math.max(0, list.contentHeight - list.containerHeight);
+    const scrollY = Math.min(Math.max(y, 0), max);
+    if (Math.abs(scrollY - list.scrollY) < 0.01) {
+      return;
+    }
+    list.scrollY = scrollY;
+    const { props } = page.findByType('RCTScrollView');
+    if (Platform.OS === 'ios' && isCommand) {
+      props.onScroll(this.getEvent(list));
+      props.onMomentumScrollEnd(this.getEvent(list));
+      return;
+    }
+    // Android and iOS leave out events that follow another one closely.
+    if (this.now - list.lastEventAt > props.scrollEventThrottle) {
+      list.lastEventAt = this.now;
+      props.onScroll(this.getEvent(list));
+    }
+  }
+
+  runCommands(page) {
+    const list = this.getList(page);
+    list.commands.splice(0).forEach((y) => {
+      if (Platform.OS === 'android' && !list.contentHeight) {
+        list.pendingY = y;
+      } else {
+        this.scrollNative(page, list, y, true);
+      }
+    });
+  }
+
+  mount(page, layout) {
+    const list = this.getList(page);
+    list.rows = layout.rows;
+    list.contentHeight = layout.contentHeight;
+    list.containerHeight = Dimensions.get('window').height;
+    // Limits the offset to a content that became shorter.
+    this.scrollNative(page, list, list.pendingY || list.scrollY);
+    list.pendingY = null;
+  }
+
+  async drawPages() {
+    const pages = this.getPages();
+    const layouts = pages.map((page) => this.measure(page));
+    const sendLayouts = () =>
+      pages.forEach((page, i) =>
+        this.sendLayout(page, this.getList(page), layouts[i]),
+      );
+    const mountPages = () =>
+      pages.forEach((page, i) => this.mount(page, layouts[i]));
+    const runCommands = () => pages.forEach((page) => this.runCommands(page));
+    // On Android JS can answer a layout before it is mounted, and the commands
+    // of the answer then run first.
+    const steps =
+      Platform.OS === 'android'
+        ? [sendLayouts, runCommands, mountPages]
+        : [mountPages, sendLayouts, runCommands];
+    for (let i = 0; i < steps.length; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => steps[i]());
+    }
+  }
+
+  async frame() {
+    this.now += FRAME;
+    if (!this.isLayoutBlocked) {
+      await this.drawPages();
+    }
+    await act(async () => {
+      jest.advanceTimersByTime(FRAME);
+    });
+  }
+
+  // What the reader sees at the top edge of the shown page, null while the text
+  // is hidden.
+  getPlace() {
+    if (!this.tree.root.findAllByType(NovelViewer).length) {
+      return null;
+    }
+    const { index } = this.tree.root.findByType(NovelViewer).props;
+    const page = this.getPages().find(
+      ({ props }) => props.sceneIndex === index,
+    );
+    const { style } = page.findByType(FlatList).props;
+    if (StyleSheet.flatten(style).opacity === 0) {
+      return null;
+    }
+    const { rows, scrollY } = this.getList(page);
+    const row = rows.find(
+      ({ y, height }) => scrollY < y + height && height > 0,
+    );
+    if (!row) {
+      return null;
+    }
+    return {
+      page: index,
+      block: row.index,
+      offset: Math.max(0, (scrollY - row.y) / row.height),
+      height: row.height,
+    };
+  }
+}
+
+ScrollView.prototype.scrollTo = function scrollTo({ y }) {
+  current.device.lists.get(this).commands.push(y);
+};
+
+// --- App ---
+
+const current = {};
+const openTrees = [];
+
+const makeStore = ({
+  text,
+  direction = LEFT_TO_RIGHT,
+  progress = {},
+  isTextLoaded = true,
+}) => {
+  const saves = [];
+  const store = createStore(
+    combineReducers({
+      novelSettings,
+      novelText,
+      readingProgress,
+      readingSettings,
+      entities: (state = { novels: { [NOVEL_ID]: { id: NOVEL_ID } } }) => state,
+    }),
+    {
+      novelSettings: { fontSize: 16, lineHeight: 1.5 },
+      novelText: isTextLoaded ? { [NOVEL_ID]: { loaded: true, text } } : {},
+      readingProgress: progress,
+      readingSettings: { novelReadingDirection: direction },
+    },
+    applyMiddleware(() => (next) => (action) => {
+      if (action.type === READING_PROGRESS.SET) {
+        saves.push(action.payload);
+      }
+      return next(action);
+    }),
+  );
+  return { ...store, saves };
+};
+
+const getSaved = (store) => store.getState().readingProgress[NOVEL_ID];
+
+const openReader = (store) => {
+  let tree;
+  act(() => {
+    tree = renderer.create(
+      <Provider store={store}>
+        <NovelReader novelId={NOVEL_ID} />
+      </Provider>,
+    );
+  });
+  const device = new Device(tree);
+  current.device = device;
+  openTrees.push(tree);
+  const shown = [];
+
+  const run = async (ms) => {
+    const end = device.now + ms;
+    while (device.now < end) {
+      // eslint-disable-next-line no-await-in-loop
+      await device.frame();
+      const place = device.getPlace();
+      if (place) {
+        shown.push(place);
+      }
+    }
+  };
+  const getPage = () => {
+    const { index } = tree.root.findByType(NovelViewer).props;
+    return device.getPages().find(({ props }) => props.sceneIndex === index);
+  };
+  const send = (page, name) =>
+    act(async () => {
+      page
+        .findByType('RCTScrollView')
+        .props[name](device.getEvent(device.getList(page)));
+    });
+  const move = async (page, dy, steps = 5) => {
+    for (let step = 0; step < steps; step += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => {
+        const list = device.getList(page);
+        device.scrollNative(page, list, list.scrollY + dy / steps);
+      });
+      // eslint-disable-next-line no-await-in-loop
+      await device.frame();
+    }
+  };
+
+  return {
+    tree,
+    device,
+    shown,
+    run,
+    getPage,
+    getPlace: () => device.getPlace(),
+    isLoading: () => tree.root.findAllByType('Loader').length > 0,
+    isIndicatorShown: () =>
+      tree.root.findAll(
+        (node) =>
+          node.type === 'View' &&
+          node.props.testID === 'novel-scroll-indicator',
+      ).length > 0,
+    getMountedBlockCount: () =>
+      getPage().findAll((node) => node.props.item !== undefined, {
+        deep: false,
+      }).length,
+    beginDrag: () => send(getPage(), 'onScrollBeginDrag'),
+    move: (dy, steps) => move(getPage(), dy, steps),
+    drag: async (dy) => {
+      const page = getPage();
+      await send(page, 'onScrollBeginDrag');
+      await move(page, dy);
+      await send(page, 'onScrollEndDrag');
+    },
+    fling: async (dy) => {
+      const page = getPage();
+      await send(page, 'onScrollBeginDrag');
+      await move(page, dy / 4);
+      await send(page, 'onScrollEndDrag');
+      await send(page, 'onMomentumScrollBegin');
+      await move(page, (dy * 3) / 4, 20);
+      await send(page, 'onMomentumScrollEnd');
+    },
+    tap: () =>
+      act(async () => {
+        const touch = { nativeEvent: { pageX: 100, pageY: 300 } };
+        // The loader covers the text while it is there.
+        const [loader] = tree.root.findAllByType('Loader');
+        const target = loader
+          ? loader.parent
+          : getPage().findByType('RCTScrollView');
+        target.props.onTouchStart(touch);
+        target.props.onTouchEnd(touch);
+      }),
+    swipeTo: (index) =>
+      act(async () => {
+        tree.root.findByType(NovelViewer).props.onIndexChange(index);
+      }),
+    close: () => act(async () => tree.unmount()),
+  };
+};
+
+const setSettings = (store, settings) =>
+  act(async () => {
+    store.dispatch({ type: NOVEL_SETTINGS.SET, payload: settings });
+  });
+
+const setWindow = (size) =>
+  act(async () => {
+    Dimensions.set({ window: { ...WINDOW, ...size }, screen: WINDOW });
+  });
+
+const emitAppState = (state) =>
+  act(async () => {
+    AppState.addEventListener.mock.calls
+      .filter(([event]) => event === 'change')
+      .forEach(([, listener]) => listener(state));
+  });
+
+// What a restart leaves: the state on disk, without the text.
+const restart = (store, text) =>
+  makeStore({
+    text,
+    direction: store.getState().readingSettings.novelReadingDirection,
+    progress: JSON.parse(JSON.stringify(store.getState().readingProgress)),
+    isTextLoaded: false,
+  });
+
+const loadText = (store, text) =>
+  act(async () => {
+    store.dispatch(fetchNovelTextSuccess(text, NOVEL_ID));
+  });
+
+// --- Texts ---
+
+const makeText = (length, name = '') => {
+  const lines = [];
+  for (let total = 0; total < length; ) {
+    const line = `${name}${lines.length}`.padEnd(
+      lines.length % 3 ? 60 : 15,
+      '文',
+    );
+    lines.push(line);
+    total += line.length + 1;
+  }
+  return lines.join('\n');
+};
+
+const LONG_PAGE = makeText(20000);
+const pagesOf = (...names) =>
+  names.map((name) => makeText(9000, name)).join('[newpage]');
+
+// A few pixels are the difference between two neighbouring blocks at most.
+const getDistance = (a, b) => {
+  if (a.block === b.block) {
+    return Math.abs(a.offset - b.offset) * b.height;
+  }
+  const [upper, lower] = a.block < b.block ? [a, b] : [b, a];
+  return lower.block - upper.block > 1
+    ? Infinity
+    : (1 - upper.offset) * upper.height + lower.offset * lower.height;
+};
+
+const expectSamePlace = (place, expected) => {
+  expect(place.page).toBe(expected.page);
+  expect(getDistance(place, expected)).toBeLessThanOrEqual(3);
+};
+
+const expectSaved = (store, place) => {
+  const { page, block = 0, offset = 0 } = getSaved(store);
+  expectSamePlace({ page, block, offset, height: place.height }, place);
+};
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  // The list tells there that a test let much time pass between two scrolls.
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  AppState.addEventListener.mockClear();
+  Dimensions.set({ window: WINDOW, screen: WINDOW });
+});
+
+afterEach(() => {
+  act(() => openTrees.splice(0).forEach((tree) => tree.unmount()));
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
+  beforeEach(() => {
+    jest.replaceProperty(Platform, 'OS', os);
+  });
+
+  // Reads on for a while in a novel that is opened for the first time.
+  const readOn = async (store, dy = 5000) => {
+    const reader = openReader(store);
+    await reader.run(300);
+    await reader.fling(dy / 2);
+    await reader.drag(dy / 2);
+    await reader.run(300);
+    return reader;
+  };
+
+  test('is shown again after closing the novel, at once', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = await readOn(store);
+    const place = reader.getPlace();
+    expect(place.block).toBeGreaterThan(1);
+    await reader.close();
+
+    const reopened = openReader(store);
+    expect(reopened.isLoading()).toBe(true);
+    await reopened.run(3000);
+    expect(reopened.isLoading()).toBe(false);
+    expect(reopened.shown.length).toBeGreaterThan(150);
+    reopened.shown.forEach((shown) => expectSamePlace(shown, place));
+    expect(reopened.isIndicatorShown()).toBe(false);
+    await reopened.close();
+    // Once for the fling and once for the drag.
+    expect(store.saves).toHaveLength(2);
+  });
+
+  test('is shown again after a restart, when the text is loaded', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = await readOn(store);
+    const place = reader.getPlace();
+    await reader.close();
+
+    const restarted = restart(store, LONG_PAGE);
+    const reopened = openReader(restarted);
+    await reopened.run(500);
+    expect(reopened.isLoading()).toBe(true);
+    await loadText(restarted, LONG_PAGE);
+    expect(reopened.isLoading()).toBe(true);
+    await reopened.run(2000);
+    expect(reopened.shown.length).toBeGreaterThan(100);
+    reopened.shown.forEach((shown) => expectSamePlace(shown, place));
+    expect(restarted.saves).toHaveLength(0);
+    // The text goes on in both directions from here.
+    await reopened.drag(-900);
+    await reopened.run(300);
+    expect(getSaved(restarted)).not.toEqual(getSaved(store));
+    await reopened.drag(900);
+    await reopened.run(300);
+    expectSamePlace(reopened.getPlace(), place);
+    await reopened.close();
+  });
+
+  test('is saved when the reader leaves while the text moves', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = openReader(store);
+    await reader.run(300);
+    await reader.beginDrag();
+    await reader.move(3000);
+    await reader.run(100);
+    await reader.move(20, 1);
+    expect(store.saves).toHaveLength(0);
+    const place = reader.getPlace();
+    await reader.close();
+    expect(store.saves).toHaveLength(1);
+    expectSaved(store, place);
+  });
+
+  test('is saved when the app leaves the screen', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = openReader(store);
+    await reader.run(300);
+    await emitAppState('background');
+    expect(store.saves).toHaveLength(0);
+    await emitAppState('active');
+    await reader.beginDrag();
+    await reader.move(3000);
+    await reader.run(100);
+    await reader.move(20, 1);
+    await emitAppState('inactive');
+    expect(store.saves).toHaveLength(1);
+    expectSaved(store, reader.getPlace());
+    await emitAppState('background');
+    expect(store.saves).toHaveLength(1);
+    await reader.close();
+  });
+
+  test('is saved once per scroll, and not at all without one', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = openReader(store);
+    await reader.run(1000);
+    await reader.tap();
+    await reader.run(300);
+    expect(store.saves).toHaveLength(0);
+    await reader.fling(4000);
+    expect(store.saves).toHaveLength(1);
+    expectSaved(store, reader.getPlace());
+    await reader.run(1000);
+    await reader.drag(500);
+    expect(store.saves).toHaveLength(1);
+    await reader.run(1000);
+    expect(store.saves).toHaveLength(2);
+    expectSaved(store, reader.getPlace());
+    // Back to where it was.
+    await reader.drag(300);
+    await reader.drag(-300);
+    await reader.run(1000);
+    await reader.close();
+    expect(store.saves).toHaveLength(2);
+  });
+
+  test('is the same text after the font size was changed elsewhere', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = await readOn(store);
+    const place = reader.getPlace();
+    await reader.close();
+
+    await setSettings(store, { fontSize: 26, lineHeight: 2 });
+    const reopened = openReader(store);
+    await reopened.run(2000);
+    expect(reopened.shown[0].height).toBeGreaterThan(place.height * 1.5);
+    reopened.shown.forEach((shown) => {
+      expect(shown.block).toBe(place.block);
+      expect(shown.offset).toBeCloseTo(place.offset, 2);
+    });
+    await reopened.close();
+  });
+
+  test.each([
+    ['larger text', () => ({ fontSize: 24, lineHeight: 1.8 }), null],
+    ['smaller text', () => ({ fontSize: 10, lineHeight: 1.2 }), null],
+    ['unfolding', null, { width: 700, height: 740 }],
+    ['rotation', null, { width: 700, height: 360 }],
+  ])(
+    'stays at the top edge while reading: %s, and back',
+    async (_name, settings, size) => {
+      const store = makeStore({ text: LONG_PAGE });
+      const reader = await readOn(store, 14000);
+      const place = reader.getPlace();
+      const { saves } = store;
+      expect(saves).toHaveLength(2);
+      await reader.tap();
+      await (settings ? setSettings(store, settings()) : setWindow(size));
+      await reader.run(1000);
+      const changed = reader.getPlace();
+      expect(changed.height).not.toBe(place.height);
+      expect(changed.block).toBe(place.block);
+      expect(changed.offset).toBeCloseTo(place.offset, 2);
+
+      await (settings
+        ? setSettings(store, { fontSize: 16, lineHeight: 1.5 })
+        : setWindow({}));
+      await reader.run(1000);
+      expectSamePlace(reader.getPlace(), place);
+      await reader.close();
+      expect(saves).toHaveLength(2);
+    },
+  );
+
+  test('does not move when a picture above it gets its size late', async () => {
+    const text = `${makeText(4000)}[uploadedimage:1]${makeText(
+      4000,
+    )}[uploadedimage:2]${makeText(9000)}`;
+    const store = makeStore({ text });
+    const reader = await readOn(store, 8000);
+    const place = reader.getPlace();
+    await reader.close();
+
+    const reopened = openReader(store);
+    reopened.device.imageHeights = { 1: 20, 2: 20 };
+    await reopened.run(200);
+    expectSamePlace(reopened.getPlace(), place);
+    reopened.device.imageHeights = { 1: 20, 2: 900 };
+    await reopened.run(200);
+    expectSamePlace(reopened.getPlace(), place);
+    reopened.device.imageHeights = { 1: 700, 2: 900 };
+    await reopened.run(1000);
+    expectSamePlace(reopened.getPlace(), place);
+    // A tap is no reason to let go of it.
+    await reopened.tap();
+    reopened.device.imageHeights = { 1: 700, 2: 100 };
+    await reopened.run(1000);
+    expectSamePlace(reopened.getPlace(), place);
+    expect(reopened.isIndicatorShown()).toBe(false);
+
+    // The finger decides from here on, then the new place is kept.
+    await reopened.drag(700);
+    expect(reopened.isIndicatorShown()).toBe(true);
+    await reopened.run(300);
+    const next = reopened.getPlace();
+    expect(next).not.toEqual(place);
+    reopened.device.imageHeights = { 1: 700, 2: 500 };
+    await reopened.run(1000);
+    expectSamePlace(reopened.getPlace(), next);
+    await reopened.close();
+    expectSaved(store, next);
+  });
+
+  test('close to the end is as far down as the text goes', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = openReader(store);
+    await reader.run(300);
+    for (let i = 0; i < 12; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await reader.fling(4000);
+      // eslint-disable-next-line no-await-in-loop
+      await reader.run(300);
+    }
+    const place = reader.getPlace();
+    expect(place.block).toBe(reader.getPage().props.blocks.length - 1);
+    await reader.close();
+
+    const reopened = openReader(store);
+    await reopened.run(1000);
+    reopened.shown.forEach((shown) => expectSamePlace(shown, place));
+    await reopened.close();
+
+    // More of the end fits on the screen now, so its last line stays there.
+    await setSettings(store, { fontSize: 10 });
+    const smaller = openReader(store);
+    await smaller.run(1000);
+    const list = smaller.device.getList(smaller.getPage());
+    expect(smaller.isLoading()).toBe(false);
+    expect(list.scrollY).toBeCloseTo(list.contentHeight - 700, 0);
+    await smaller.close();
+    const { length } = store.saves;
+
+    await setSettings(store, { fontSize: 16 });
+    const larger = openReader(store);
+    await larger.run(1000);
+    expectSamePlace(larger.getPlace(), place);
+    await larger.close();
+    expect(store.saves).toHaveLength(length);
+  });
+
+  test('of a shortened novel is the nearest text that is left', async () => {
+    const store = makeStore({
+      text: makeText(6000),
+      progress: { [NOVEL_ID]: { page: 0, block: 40, offset: 0.4 } },
+    });
+    const reader = openReader(store);
+    await reader.run(1000);
+    expect(reader.isLoading()).toBe(false);
+    const list = reader.device.getList(reader.getPage());
+    expect(list.scrollY).toBeCloseTo(list.contentHeight - 700, 0);
+    await reader.close();
+
+    const fewerPages = makeStore({
+      text: pagesOf('一', '二'),
+      progress: { [NOVEL_ID]: { page: 5, block: 4, offset: 0.4 } },
+    });
+    const other = openReader(fewerPages);
+    await other.run(1000);
+    expect(other.getPlace()).toMatchObject({ page: 1, block: 0, offset: 0 });
+    await other.close();
+    expect([...store.saves, ...fewerPages.saves]).toEqual([]);
+  });
+
+  test('is not lost when the reader leaves before it is shown', async () => {
+    const progress = { [NOVEL_ID]: { page: 0, block: 4, offset: 0.4 } };
+    const store = makeStore({ text: LONG_PAGE, progress, isTextLoaded: false });
+    const waiting = openReader(store);
+    await waiting.run(100);
+    await emitAppState('background');
+    await waiting.close();
+
+    const failed = openReader(store);
+    await act(async () => {
+      store.dispatch(fetchNovelTextFailure(NOVEL_ID));
+    });
+    await failed.run(100);
+    await failed.close();
+
+    await loadText(store, LONG_PAGE);
+    const unmeasured = openReader(store);
+    await unmeasured.close();
+    const unplaced = openReader(store);
+    unplaced.device.isLayoutBlocked = true;
+    await unplaced.run(100);
+    await emitAppState('background');
+    expect(unplaced.isLoading()).toBe(true);
+    await unplaced.close();
+
+    expect(store.saves).toEqual([]);
+    expect(store.getState().readingProgress).toEqual(progress);
+    const reopened = openReader(store);
+    await reopened.run(1000);
+    expect(reopened.shown[0].block).toBe(4);
+    expect(reopened.shown[0].offset).toBeCloseTo(0.4, 2);
+    await reopened.close();
+  });
+
+  test('that is never measured does not hide the text for good', async () => {
+    const progress = { [NOVEL_ID]: { page: 0, block: 4, offset: 0.4 } };
+    const store = makeStore({ text: LONG_PAGE, progress });
+    const reader = openReader(store);
+    reader.device.isLayoutBlocked = true;
+    await reader.run(RESTORE_TIME_LIMIT - 100);
+    expect(reader.isLoading()).toBe(true);
+    await reader.run(200);
+    expect(reader.isLoading()).toBe(false);
+    await emitAppState('background');
+    expect(store.saves).toEqual([]);
+
+    reader.device.isLayoutBlocked = false;
+    await reader.run(1000);
+    expect(reader.getPlace().block).toBe(4);
+    await reader.close();
+    expect(store.saves).toEqual([]);
+  });
+
+  test('is reached step by step in a very long novel', async () => {
+    const text = makeText(300000);
+    const progress = { [NOVEL_ID]: { page: 0, block: 180, offset: 0.7 } };
+    const store = makeStore({ text, progress });
+    const reader = openReader(store);
+    let mounted = reader.getMountedBlockCount();
+    expect(mounted).toBeLessThanOrEqual(20);
+    while (reader.isLoading()) {
+      // eslint-disable-next-line no-await-in-loop
+      await reader.run(FRAME);
+      const count = reader.getMountedBlockCount();
+      expect(count - mounted).toBeLessThanOrEqual(25);
+      mounted = count;
+    }
+    expect(reader.device.now).toBeLessThan(RESTORE_TIME_LIMIT / 2);
+    await reader.run(2000);
+    expect(reader.shown.length).toBeGreaterThan(100);
+    reader.shown.forEach(({ block, offset }) => {
+      expect(block).toBe(180);
+      expect(offset).toBeCloseTo(0.7, 2);
+    });
+    // The blocks above are only kept until then.
+    expect(reader.getMountedBlockCount()).toBeLessThan(25);
+    await reader.drag(-3000);
+    await reader.run(300);
+    await reader.drag(3000);
+    await reader.run(300);
+    expect(reader.getPlace().block).toBe(180);
+    expect(reader.getPlace().offset).toBeCloseTo(0.7, 2);
+    await reader.close();
+  });
+
+  test('a tap still toggles the header while the place is looked for', async () => {
+    const store = makeStore({
+      text: LONG_PAGE,
+      progress: { [NOVEL_ID]: { page: 0, block: 4, offset: 0.4 } },
+    });
+    const reader = openReader(store);
+    await reader.tap();
+    expect(reader.tree.root.findAllByType('PXHeader')).toHaveLength(1);
+    await reader.run(500);
+    expect(reader.getPlace().block).toBe(4);
+    await reader.tap();
+    expect(reader.tree.root.findAllByType('PXHeader')).toHaveLength(0);
+    await reader.close();
+  });
+
+  test.each([
+    ['page', { page: 1 }, 1],
+    ['list index', { pageIndex: 1 }, 1],
+  ])(
+    'saved by an older version as a %s is the top of that page',
+    async (_name, entry, index) => {
+      const progress = { [NOVEL_ID]: entry };
+      const store = makeStore({ text: pagesOf('一', '二', '三'), progress });
+      const reader = openReader(store);
+      await reader.run(500);
+      expect(reader.shown.length).toBeGreaterThan(25);
+      reader.shown.forEach((shown) =>
+        expect(shown).toMatchObject({ page: index, block: 0, offset: 0 }),
+      );
+      await emitAppState('background');
+      expect(store.getState().readingProgress).toEqual(progress);
+      await reader.drag(3000);
+      await reader.run(300);
+      const place = reader.getPlace();
+      await reader.close();
+      expectSaved(store, place);
+
+      const reopened = openReader(store);
+      await reopened.run(500);
+      reopened.shown.forEach((shown) => expectSamePlace(shown, place));
+      await reopened.close();
+    },
+  );
+
+  describe.each([LEFT_TO_RIGHT, RIGHT_TO_LEFT])('with pages in %s', (dir) => {
+    const text = pagesOf('一', '二', '三', '四', '五');
+    // Pages in reading order, whatever the order in the list is.
+    const toIndex = (page) => (dir === RIGHT_TO_LEFT ? 4 - page : page);
+
+    test('is kept for each page, and saved for the shown one', async () => {
+      const store = makeStore({ text, direction: dir });
+      const reader = openReader(store);
+      await reader.run(300);
+      expect(reader.getPlace()).toMatchObject({ page: toIndex(0), block: 0 });
+      await reader.drag(2500);
+      await reader.run(300);
+      const first = reader.getPlace();
+      expectSaved(store, { ...first, page: 0 });
+
+      await reader.swipeTo(toIndex(1));
+      await reader.run(300);
+      expect(getSaved(store)).toEqual({ page: 1 });
+      await reader.drag(4000);
+      await reader.run(300);
+      const second = reader.getPlace();
+      expect(second.page).toBe(toIndex(1));
+      expectSaved(store, { ...second, page: 1 });
+
+      await reader.swipeTo(toIndex(0));
+      await reader.run(300);
+      expectSamePlace(reader.getPlace(), first);
+      expectSaved(store, { ...first, page: 0 });
+      await reader.swipeTo(toIndex(1));
+      await reader.run(300);
+      expectSamePlace(reader.getPlace(), second);
+      await reader.close();
+      expectSaved(store, { ...second, page: 1 });
+
+      const restarted = restart(store, text);
+      const reopened = openReader(restarted);
+      await loadText(restarted, text);
+      await reopened.run(1000);
+      expect(reopened.shown.length).toBeGreaterThan(50);
+      reopened.shown.forEach((shown) => expectSamePlace(shown, second));
+      // Only this page and its neighbours were needed.
+      expect(reopened.device.getPages()).toHaveLength(3);
+      // The page before it starts at its top, and this one stays as it is.
+      await reopened.swipeTo(toIndex(0));
+      await reopened.run(300);
+      expect(reopened.getPlace()).toMatchObject({ block: 0, offset: 0 });
+      expect(getSaved(restarted)).toEqual({ page: 0 });
+      await reopened.swipeTo(toIndex(1));
+      await reopened.run(300);
+      expectSamePlace(reopened.getPlace(), second);
+      await reopened.close();
+      expectSaved(restarted, { ...second, page: 1 });
+    });
+
+    test('of a page that still moves does not replace the shown one', async () => {
+      const store = makeStore({ text, direction: dir });
+      const reader = openReader(store);
+      await reader.run(300);
+      await reader.drag(2500);
+      // Before the scroll counts as ended.
+      await reader.swipeTo(toIndex(1));
+      await reader.run(1000);
+      expect(getSaved(store)).toEqual({ page: 1 });
+      await emitAppState('background');
+      await reader.close();
+      expect(getSaved(store)).toEqual({ page: 1 });
+    });
+
+    test('is the top of the page that a page link leads to', async () => {
+      const store = makeStore({ text, direction: dir });
+      const reader = openReader(store);
+      const follow = (page) =>
+        act(async () => {
+          reader.tree.root
+            .findByType(NovelViewer)
+            .props.onPressPageLink(String(page + 1));
+        });
+      await reader.run(300);
+      await reader.swipeTo(toIndex(1));
+      await reader.drag(4000);
+      await reader.run(300);
+      const second = reader.getPlace();
+      await reader.swipeTo(toIndex(2));
+      await reader.drag(3000);
+      await reader.run(300);
+      const third = reader.getPlace();
+
+      await follow(1);
+      await reader.run(300);
+      expect(reader.getPlace()).toMatchObject({
+        page: toIndex(1),
+        block: 0,
+        offset: 0,
+      });
+      expect(getSaved(store)).toEqual({ page: 1 });
+      await reader.swipeTo(toIndex(2));
+      await reader.run(300);
+      expectSamePlace(reader.getPlace(), third);
+
+      // The same for the page that was opened at its place.
+      await reader.close();
+      const reopened = openReader(store);
+      await reopened.run(500);
+      expectSamePlace(reopened.getPlace(), third);
+      await act(async () => {
+        reopened.tree.root.findByType(NovelViewer).props.onPressPageLink('2');
+      });
+      await reopened.run(300);
+      expect(second.block).toBeGreaterThan(0);
+      expect(reopened.getPlace()).toMatchObject({ block: 0, offset: 0 });
+      await reopened.swipeTo(toIndex(2));
+      await reopened.run(300);
+      expectSamePlace(reopened.getPlace(), third);
+      expectSaved(store, { ...third, page: 2 });
+      await reopened.close();
+    });
+  });
+
+  test.each([
+    ['in the rendered text', LONG_PAGE, 0.3],
+    ['far below the rendered text', makeText(120000), 0.6],
+  ])('is saved when the slider is released %s', async (_name, text, ratio) => {
+    const store = makeStore({ text });
+    const reader = openReader(store);
+    await reader.run(500);
+    const { instance } = reader.getPage();
+    await act(async () => instance.openModal());
+    const trackHeight = Dimensions.get('window').height - 200 - 60;
+    const at = (y) => ({ nativeEvent: { pageY: 100 + y } });
+    await act(async () => instance.handleModalGrant(at(0)));
+    for (let step = 1; step <= 10; step += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () =>
+        instance.handleModalMove(at((trackHeight * ratio * step) / 10)),
+      );
+      // eslint-disable-next-line no-await-in-loop
+      await reader.run(FRAME);
+    }
+    expect(store.saves).toHaveLength(0);
+    await act(async () => instance.handleModalRelease());
+    await act(async () => instance.closeModal());
+    expect(store.saves).toHaveLength(1);
+    await reader.run(3000);
+    const place = reader.getPlace();
+    const { length } = reader.getPage().props.blocks;
+    expect(Math.abs(place.block / length - ratio)).toBeLessThan(0.1);
+    expectSaved(store, place);
+    // Finding the place does not count as another scroll.
+    await reader.close();
+    expect(store.saves).toHaveLength(1);
+
+    const reopened = openReader(store);
+    await reopened.run(3000);
+    reopened.shown.forEach((shown) => expectSamePlace(shown, place));
+    await reopened.close();
+  });
+});
