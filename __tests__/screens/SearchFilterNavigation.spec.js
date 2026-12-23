@@ -10,7 +10,7 @@ jest.mock('react-redux', () => {
       const stateProps = mapState
         ? mapState(
             {
-              auth: { user: { id: 1 } },
+              auth: { user: props.user || { id: 1 } },
               addIllustComment: props.result || { loading: false, success: false },
             },
             props,
@@ -113,6 +113,8 @@ jest.mock('../../src/components/PXTouchable', () => () => null);
 const SearchFilterModal = require('../../src/screens/Shared/SearchFilterModal').default;
 const SearchResultTabs = require('../../src/screens/Shared/SearchResultTabs').default;
 const AddIllustComment = require('../../src/screens/Shared/AddIllustComment').default;
+const PXListItem = require('../../src/components/PXListItem');
+const SingleChoiceDialog = require('../../src/components/SingleChoiceDialog');
 
 const routerOptions = {
   routeNames: [
@@ -327,5 +329,91 @@ describe('React Navigation v7 merge+pop behavior for search filters and comments
       reload: true,
       fromId: 888,
     });
+  });
+});
+
+describe('SearchFilterModal options', () => {
+  const openFilter = (searchFilter, props) => {
+    const navigate = jest.fn();
+    let tree;
+    act(() => {
+      tree = renderer.create(
+        <SearchFilterModal
+          navigation={{ navigate, goBack: jest.fn() }}
+          route={{
+            key: 'filter-1',
+            params: { word: 'miku', searchType: SEARCH_TYPES.ILLUST, searchFilter },
+          }}
+          {...props}
+        />,
+      );
+    });
+    const openRow = (title) =>
+      act(() => {
+        tree.root
+          .findAllByType(PXListItem)
+          .find((row) => row.props.title === title)
+          .props.onPress();
+      });
+    return {
+      tree,
+      openRow,
+      dialog: () => tree.root.findByType(SingleChoiceDialog).props,
+      choose: (title, value) => {
+        openRow(title);
+        act(() => {
+          tree.root.findByType(SingleChoiceDialog).props.onPressOk(value);
+        });
+      },
+      description: (title) =>
+        tree.root
+          .findAllByType(PXListItem)
+          .find((row) => row.props.title === title).props.description,
+      apply: () => {
+        act(() => {
+          tree.root.findByType('PaperButton').props.onPress();
+        });
+        return navigate.mock.calls.at(-1)[1];
+      },
+    };
+  };
+
+  const customRange = {
+    period: 'CUSTOM_DATE',
+    start_date: '2024-01-01',
+    end_date: '2024-01-02',
+  };
+
+  it('keeps the custom dates when the selected custom range is confirmed again', () => {
+    const filter = openFilter(customRange);
+    filter.openRow('Period');
+    filter.choose('Period', filter.dialog().selectedItemValue);
+
+    const applied = filter.apply();
+    expect(applied).toMatchObject({
+      period: 'CUSTOM_DATE',
+      startDate: '2024-01-01',
+      endDate: '2024-01-02',
+    });
+    const reopened = openFilter({
+      period: applied.period,
+      start_date: applied.startDate,
+      end_date: applied.endDate,
+    });
+    expect(reopened.description('Period')).toBe('2024-01-01 - 2024-01-02');
+  });
+
+  it('no longer offers the custom range after another period is chosen', () => {
+    const filter = openFilter(customRange);
+    filter.choose('Period', 'LAST_WEEK');
+    expect(filter.apply()).toMatchObject({
+      period: 'LAST_WEEK',
+      startDate: null,
+      endDate: null,
+    });
+    filter.openRow('Period');
+    expect(filter.dialog().items.map((item) => item.value)).not.toContain(
+      'CUSTOM_DATE',
+    );
   });
 });

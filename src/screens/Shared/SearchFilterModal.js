@@ -386,7 +386,10 @@ class SearchFilterModal extends Component {
 
   handleOnOkPickerDialog = (value) => {
     const { selectedFilterType, startDate, endDate } = this.state;
-    if (selectedFilterType === 'period') {
+    if (
+      selectedFilterType === 'period' &&
+      value !== SEARCH_PERIOD_TYPES.CUSTOM_DATE
+    ) {
       if (value === SEARCH_PERIOD_TYPES.DATE) {
         const { navigate } = this.props.navigation;
         navigate(SCREENS.SearchFilterPeriodDateModal, {
@@ -398,13 +401,19 @@ class SearchFilterModal extends Component {
           selectedFilterType: null,
         });
       } else {
-        this.setState({
-          [selectedFilterType]: value,
-          selectedPickerValue: value,
-          selectedFilterType: null,
-          startDate: null,
-          endDate: null,
-        });
+        this.setState(
+          {
+            [selectedFilterType]: value,
+            selectedPickerValue: value,
+            selectedFilterType: null,
+            startDate: null,
+            endDate: null,
+          },
+          () => {
+            // The custom range is gone, so it must not be offered any more.
+            this.setState({ filterList: this.getFilterList() });
+          },
+        );
       }
     } else {
       const newState = {
