@@ -2,14 +2,21 @@
 param(
     [string]$Apk,
     [string]$Package = "com.utopia.pxviewr.exp",
-    [string]$Device = "127.0.0.1:16384"
+    [string]$Device = "emulator-5570"
 )
 
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "ExpDevice.ps1")
+
 # Safety guard: NEVER touch production package
-if ($Package -eq "com.utopia.pxviewr") {
-    Write-Error "Safety guard triggered: refusing to run against production package $Package"
+try {
+    Assert-ExpPackageName -Package $Package
+    # Installs, clears logcat and launches: only on a dedicated test AVD.
+    $avd = Assert-DedicatedEmulator -Device $Device
+    Write-Host "Dedicated emulator verified: $Device (AVD $avd)"
+} catch {
+    Write-Host "$_" -ForegroundColor Red
     exit 2
 }
 
@@ -30,10 +37,15 @@ Write-Host "OutputDir: $smokeDir"
 
 # 1. Install APK if provided
 if ($Apk) {
-    if (-not (Test-Path $Apk)) {
-        Write-Error "APK file not found: $Apk"
-        exit 1
+    # The APK's real applicationId must be exactly $Package, otherwise `install -r`
+    # could upgrade the production app if someone passed the wrong APK.
+    try {
+        $apkPackage = Assert-ExpApk -Apk $Apk -Package $Package
+    } catch {
+        Write-Host "$_" -ForegroundColor Red
+        exit 2
     }
+    Write-Host "APK applicationId verified: $apkPackage"
     Write-Host "[1/6] Installing APK..."
     adb -s $Device install -r $Apk
     if ($LASTEXITCODE -ne 0) {
