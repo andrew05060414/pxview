@@ -3,15 +3,20 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { useTheme } from 'react-native-paper';
-import Recommended from '../screens/Recommended/Recommended';
-import RankingPreview from '../screens/Ranking/RankingPreview';
-import Trending from '../screens/Trending/Trending';
-import NewWorks from '../screens/NewWorks/NewWorks';
-import MyPage from '../screens/MyPage/MyPage';
 import { SCREENS } from '../common/constants';
 import { useLocalization } from '../components/Localization';
 
 const Tab = createBottomTabNavigator();
+
+// A tab is evaluated when it is opened for the first time. The start tab is a
+// setting of the user, so it cannot be a fixed import.
+const screens = {
+  Recommended: () => require('../screens/Recommended/Recommended').default,
+  RankingPreview: () => require('../screens/Ranking/RankingPreview').default,
+  Trending: () => require('../screens/Trending/Trending').default,
+  NewWorks: () => require('../screens/NewWorks/NewWorks').default,
+  MyPage: () => require('../screens/MyPage/MyPage').default,
+};
 
 const TabBarIcon = ({ color, name, iconType }) => {
   const IconComponent = iconType === 'material' ? MaterialIcons : FontAwesome;
@@ -37,7 +42,7 @@ const AppTabNavigator = ({ initialRouteName }) => {
     >
       <Tab.Screen
         name={SCREENS.Recommended}
-        component={Recommended}
+        getComponent={screens.Recommended}
         options={{
           tabBarLabel: i18n.recommended,
           tabBarIcon: ({ color, focused }) => (
@@ -47,7 +52,7 @@ const AppTabNavigator = ({ initialRouteName }) => {
       />
       <Tab.Screen
         name={SCREENS.RankingPreview}
-        component={RankingPreview}
+        getComponent={screens.RankingPreview}
         options={{
           tabBarLabel: i18n.ranking,
           tabBarIcon: ({ color, focused }) => (
@@ -57,7 +62,7 @@ const AppTabNavigator = ({ initialRouteName }) => {
       />
       <Tab.Screen
         name={SCREENS.Trending}
-        component={Trending}
+        getComponent={screens.Trending}
         options={{
           tabBarLabel: i18n.search,
           tabBarIcon: ({ color, focused }) => (
@@ -67,7 +72,7 @@ const AppTabNavigator = ({ initialRouteName }) => {
       />
       <Tab.Screen
         name={SCREENS.NewWorks}
-        component={NewWorks}
+        getComponent={screens.NewWorks}
         options={{
           tabBarLabel: i18n.newest,
           tabBarIcon: ({ color, focused }) => (
@@ -82,7 +87,7 @@ const AppTabNavigator = ({ initialRouteName }) => {
       />
       <Tab.Screen
         name={SCREENS.MyPageTab}
-        component={MyPage}
+        getComponent={screens.MyPage}
         options={{
           tabBarLabel: i18n.myPage,
           tabBarIcon: ({ color, focused }) => (
