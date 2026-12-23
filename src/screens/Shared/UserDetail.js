@@ -4,7 +4,6 @@ import {
   View,
   SafeAreaView,
   ScrollView,
-  Linking,
   RefreshControl,
   Platform,
   } from 'react-native';
@@ -40,6 +39,7 @@ import * as userBookmarkIllustsActionCreators from '../../common/actions/userBoo
 import * as userBookmarkNovelsActionCreators from '../../common/actions/userBookmarkNovels';
 import * as muteUsersActionCreators from '../../common/actions/muteUsers';
 import { makeGetUserDetailPageItems } from '../../common/selectors';
+import openLink from '../../common/helpers/openLink';
 import { SCREENS, FOLLOWING_TYPES } from '../../common/constants';
 import { globalStyleVariables } from '../../styles';
 
@@ -189,14 +189,7 @@ class UserDetail extends Component {
   };
 
   handleOnLinkPress = (url) => {
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (!supported) {
-          return null;
-        }
-        return Linking.openURL(url);
-      })
-      .catch((err) => err);
+    openLink(url);
   };
 
   handleOnRefresh = () => {

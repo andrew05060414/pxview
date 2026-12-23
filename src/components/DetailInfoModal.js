@@ -5,7 +5,6 @@ import {
   TouchableWithoutFeedback,
   Animated,
   ScrollView,
-  Linking,
 } from 'react-native';
 import { connect } from 'react-redux';
 import { withTheme, Text } from 'react-native-paper';
@@ -25,6 +24,7 @@ import TagBottomSheet from './TagBottomSheet';
 import withWindowWidth from './withWindowWidth';
 import * as searchHistoryActionCreators from '../common/actions/searchHistory';
 import { makeGetTagsWithStatus } from '../common/selectors';
+import openLink from '../common/helpers/openLink';
 import { SEARCH_TYPES, SCREENS } from '../common/constants';
 import { globalStyleVariables } from '../styles';
 
@@ -168,14 +168,7 @@ class DetailInfoModal extends Component {
   };
 
   handleOnPressLink = (url) => {
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (!supported) {
-          return null;
-        }
-        return Linking.openURL(url);
-      })
-      .catch((err) => err);
+    openLink(url);
   };
 
   handleOnPressTag = (tag) => {

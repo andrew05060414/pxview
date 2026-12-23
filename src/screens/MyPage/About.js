@@ -1,10 +1,11 @@
 ﻿import React, { Component } from 'react';
-import { View, StyleSheet, Image, Platform, Linking } from 'react-native';
+import { View, StyleSheet, Image, Platform } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import { withTheme, Text } from 'react-native-paper';
 import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import { connectLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
+import openLink from '../../common/helpers/openLink';
 import { globalStyles } from '../../styles';
 
 const appStoreUrl = '';
@@ -80,14 +81,7 @@ class About extends Component {
   };
 
   openUrl = (url) => {
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (!supported) {
-          return null;
-        }
-        return Linking.openURL(url);
-      })
-      .catch((err) => err);
+    openLink(url);
   };
 
   render() {
