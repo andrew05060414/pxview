@@ -34,6 +34,7 @@ jest.mock('../../src/common/helpers/apiClient', () => ({
     logout: jest.fn(),
     illustFollow: jest.fn(),
     illustNew: jest.fn(),
+    illustWalkthrough: jest.fn(),
     bookmarkIllust: jest.fn(),
   },
 }));
@@ -50,6 +51,7 @@ import { unfollowUser } from '../../src/common/actions/followUser';
 import { openModal } from '../../src/common/actions/modal';
 import { fetchNewIllusts } from '../../src/common/actions/newIllusts';
 import { MODAL_TYPES } from '../../src/common/constants';
+import { fetchWalkthroughIllusts } from '../../src/common/actions/walkthroughIllusts';
 import { FOLLOWING_USER_ILLUSTS } from '../../src/common/constants/actionTypes';
 import pixiv from '../../src/common/helpers/apiClient';
 import rootReducer from '../../src/common/reducers';
@@ -326,6 +328,23 @@ describe('switching accounts in the running app', () => {
     pixiv.refreshAccessToken.mockRejectedValueOnce({ error: 'invalid_grant' });
     await act(async () => store.dispatch(refreshAccessToken('refresh-1')));
     expect(store.getState().auth.user).toBeNull();
+
+    pixiv.illustFollow.mockResolvedValueOnce(feed([103]));
+    await logIn(1);
+    const { illusts } = store.getState().entities;
+    expect(illusts[101].is_bookmarked).toBe(true);
+    expect(illusts[102].is_bookmarked).toBe(false);
+  });
+
+  it('keeps the likes of works that the login screen shows too', async () => {
+    pixiv.illustFollow.mockResolvedValueOnce(feed([101]));
+    pixiv.bookmarkIllust.mockResolvedValueOnce({});
+    await logIn(1);
+    await act(async () => store.dispatch(bookmarkIllust(101)));
+    await logOut();
+    pixiv.illustWalkthrough.mockResolvedValueOnce(feed([101, 102]));
+    await act(async () => store.dispatch(fetchWalkthroughIllusts()));
+    expect(store.getState().walkthroughIllusts.items).toEqual([101, 102]);
 
     pixiv.illustFollow.mockResolvedValueOnce(feed([103]));
     await logIn(1);

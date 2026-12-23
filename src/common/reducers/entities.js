@@ -7,6 +7,7 @@ import {
   FOLLOW_USER,
   UNFOLLOW_USER,
   AUTH_LOGOUT,
+  WALKTHROUGH_ILLUSTS,
 } from '../constants/actionTypes';
 
 const FLAGS = {
@@ -162,6 +163,9 @@ export default function entities(
       newState[type] = {
         ...newState[type],
         ...entity,
+        // The login screen loads them without an account, so Pixiv does not
+        // tell what the last user, who may log in again, likes and follows.
+        ...(action.type === WALKTHROUGH_ILLUSTS.SUCCESS && state[type]),
       };
     });
     Object.keys(state.pendingFlags).forEach((key) => {
