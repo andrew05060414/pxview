@@ -455,7 +455,9 @@ const SCROLL_SETTLE_DELAY = 150;
 const ANCHOR_TOLERANCE = 2;
 // Longer than the scrollEventThrottle, so that the retry sends a scroll event.
 const ANCHOR_RETRY_DELAY = 80;
-const ANCHOR_MAX_RETRIES = 3;
+// About as long as RESTORE_TIME_LIMIT. The UI thread of a slow Android device
+// can be that far behind while it mounts many blocks.
+const ANCHOR_MAX_RETRIES = 61;
 
 export const estimateBlockHeight = (
   block,

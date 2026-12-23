@@ -63,6 +63,9 @@ class Device {
   imageHeights = {};
   lists = new Map();
   isLayoutBlocked = false;
+  // For how many frames the UI thread still mounts blocks. Commands and newer
+  // layouts wait, but JS goes on.
+  busyFrames = 0;
   now = 0;
 
   constructor(tree) {
@@ -231,10 +234,14 @@ class Device {
     const runCommands = () => pages.forEach((page) => this.runCommands(page));
     // On Android JS can answer a layout before it is mounted, and the commands
     // of the answer then run first.
-    const steps =
+    let steps =
       Platform.OS === 'android'
         ? [sendLayouts, runCommands, mountPages]
         : [mountPages, sendLayouts, runCommands];
+    if (this.busyFrames) {
+      this.busyFrames -= 1;
+      steps = [sendLayouts];
+    }
     for (let i = 0; i < steps.length; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       await act(async () => steps[i]());
@@ -917,6 +924,25 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     expect(reader.getPlace().offset).toBeCloseTo(0.7, 2);
     await reader.close();
   });
+
+  test.each([200, 500, 1500])(
+    'is reached on a device that needs %i ms to mount the blocks',
+    async (time) => {
+      const progress = { [NOVEL_ID]: { page: 0, block: 25, offset: 0.4 } };
+      const store = makeStore({ text: makeText(60000), progress });
+      const reader = openReader(store);
+      await reader.run(FRAME);
+      reader.device.busyFrames = Math.floor(time / FRAME);
+      await reader.run(3000);
+      expect(reader.shown.length).toBeGreaterThan(50);
+      reader.shown.forEach(({ block, offset }) => {
+        expect(block).toBe(25);
+        expect(offset).toBeCloseTo(0.4, 2);
+      });
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    },
+  );
 
   test('a tap still toggles the header while the place is looked for', async () => {
     const store = makeStore({
