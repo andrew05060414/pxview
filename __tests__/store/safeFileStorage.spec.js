@@ -2,7 +2,7 @@
 // redux-persist-filesystem-storage on a fake native file system that behaves
 // as react-native-blob-util does on Android: a write empties the file first,
 // writes may overlap, and a move deletes its target before the rename.
-import { AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import RNFetchBlob from 'react-native-blob-util';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import createSafeFileStorage from '../../src/common/store/safeFileStorage';
@@ -180,6 +180,47 @@ afterEach(() => {
 });
 
 describe('app state file on Android', () => {
+  test.each([false, true])(
+    'an unreadable root stays read-only until restart (residual temp: %s)',
+    async (withTemp) => {
+      await launchLoggedIn();
+      kill();
+      const original = files.get(ROOT);
+      const stale = JSON.stringify({ searchHistory: '{"items":["older"]}' });
+      if (withTemp) files.set(ROOT_TEMP, stale);
+      const read = RNFetchBlob.fs.readFile;
+      let failOnce = true;
+      RNFetchBlob.fs.readFile = async (path, ...args) => {
+        if (path === ROOT && failOnce) {
+          failOnce = false;
+          throw new Error('EIO');
+        }
+        return read(path, ...args);
+      };
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      writes = [];
+      moves = [];
+
+      const app = await launch();
+      expect(alert).toHaveBeenCalledTimes(1);
+      app.store.dispatch(addSearchHistory('not saved during recovery'));
+      emitAppState('background');
+      await tick(5000);
+      expect(writes).toEqual([]);
+      expect(moves).toEqual([]);
+      expect(files.get(ROOT)).toBe(original);
+      expect(files.get(ROOT_TEMP)).toBe(withTemp ? stale : undefined);
+
+      kill();
+      const next = await launch();
+      expect(history(next)).toEqual(['first']);
+      expect(next.store.getState().auth.user.id).toBe('7');
+      next.store.dispatch(addSearchHistory('after recovery'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['after recovery', 'first']);
+    },
+  );
+
   test('overlapping saves do not corrupt it', async () => {
     const { store } = await launchLoggedIn();
     writes = [];
@@ -200,6 +241,32 @@ describe('app state file on Android', () => {
     const next = await launch();
     expect(next.store.getState().auth.user.id).toBe('7');
     expect(history(next)).toEqual(['latest']);
+  });
+
+  test('a root read that finishes after the rehydration timeout does not enable saves', async () => {
+    await launchLoggedIn();
+    kill();
+    const original = files.get(ROOT);
+    const read = RNFetchBlob.fs.readFile;
+    let resume;
+    const wait = new Promise((resolve) => { resume = resolve; });
+    RNFetchBlob.fs.readFile = async (path, ...args) => {
+      if (path === ROOT) await wait;
+      return read(path, ...args);
+    };
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    writes = [];
+    moves = [];
+    const app = await launch();
+    expect(alert).toHaveBeenCalledTimes(1);
+    resume();
+    app.store.dispatch(addSearchHistory('after timeout'));
+    await tick(5000);
+    expect(writes).toEqual([]);
+    expect(moves).toEqual([]);
+    expect(files.get(ROOT)).toBe(original);
+    kill();
+    expect(history(await launch())).toEqual(['first']);
   });
 
   test('an app killed while saving keeps the state saved before', async () => {
@@ -351,6 +418,34 @@ describe('safe file storage', () => {
     await tick(5000);
     return result;
   };
+
+  test.each([
+    ['"newer"', 'record'],
+    ['{broken', 'record.tmp'],
+  ])('a failed recovery read preserves both copies: %s, %s', async (formal, badKey) => {
+    const storage = create();
+    files.set('/persistStore/record', formal);
+    files.set('/persistStore/record.tmp', '"older"');
+    const read = RNFetchBlob.fs.readFile;
+    let failOnce = true;
+    RNFetchBlob.fs.readFile = async (path, ...args) => {
+      if (path === `/persistStore/${badKey}` && failOnce) {
+        failOnce = false;
+        throw new Error('EIO');
+      }
+      return read(path, ...args);
+    };
+    failWrites = true;
+    expect(await settle(storage.setItem('record', '"requested"'))).toBe('EIO');
+    expect(writes).toEqual([]);
+    expect(moves).toEqual([]);
+    expect(files.get('/persistStore/record')).toBe(formal);
+    expect(files.get('/persistStore/record.tmp')).toBe('"older"');
+
+    failWrites = false;
+    expect(await settle(storage.setItem('record', '"requested"'))).toBe('written');
+    expect(files.get('/persistStore/record')).toBe('"requested"');
+  });
 
   test('keeps one write in flight and settles every caller by the write that covers its value', async () => {
     const storage = create();

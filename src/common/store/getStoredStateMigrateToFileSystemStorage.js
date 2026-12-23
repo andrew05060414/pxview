@@ -1223,17 +1223,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
       return merged;
     };
 
-    let fileStoreExists = false;
-    try {
-      const documentDir = fileSystem?.dirs?.DocumentDir;
-      if (documentDir != null && typeof fileSystem.exists === 'function') {
-        fileStoreExists = await fileSystem.exists(
-          `${documentDir}/persistStore`,
-        );
-      }
-    } catch (_err) {
-      fileStoreExists = false;
-    }
+    // A failed directory probe is not evidence of a first install.
+    const documentDir = fileSystem?.dirs?.DocumentDir;
+    const fileStoreExists =
+      documentDir != null && typeof fileSystem.exists === 'function'
+        ? await fileSystem.exists(`${documentDir}/persistStore`)
+        : false;
 
     try {
       previousPending = await readPendingLegacyKeys(markerStorage);
@@ -1286,8 +1281,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
           const state = await retryPending(fileState);
           return finish('filesystem', state);
         }
-      } catch (_err) {
-        // Fall back to legacy AsyncStorage stores when file storage is unreadable.
+      } catch (err) {
+        // Never replace a possibly intact but unreadable root with legacy data.
+        if (options.isStartupBlocked && options.isStartupBlocked()) throw err;
+        // A confirmed malformed payload can still use the existing fallback.
       }
     }
 

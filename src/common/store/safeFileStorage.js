@@ -38,6 +38,44 @@ const isSameJson = (a, b) => {
   );
 };
 
+// redux-persist can rehydrate defaults after a failed read or timeout. Those
+// defaults are usable in memory but must never replace this session's disk data.
+export function guardStartupStorage(storage, rootKey) {
+  let pending = true;
+  let blocked = false;
+  const writable = (method) => (key, ...args) => {
+    if (blocked || (pending && key === rootKey)) {
+      return Promise.reject(new Error('Persistence paused until restart'));
+    }
+    return storage[method](key, ...args);
+  };
+  return {
+    isBlocked: () => blocked,
+    // Only the root REHYDRATE action can finish startup. A successful probe
+    // or a late result after redux-persist's timeout cannot enable writes.
+    finish(error) {
+      if (pending) {
+        blocked = blocked || Boolean(error);
+        pending = false;
+      }
+    },
+    storage: {
+      ...storage,
+      async getItem(key) {
+        try {
+          return await storage.getItem(key);
+        } catch (err) {
+          // The adapter returns null for verified absence; rejection is not absence.
+          if (pending && key === rootKey) blocked = true;
+          throw err;
+        }
+      },
+      setItem: writable('setItem'),
+      removeItem: writable('removeItem'),
+    },
+  };
+}
+
 // Wraps redux-persist-filesystem-storage so that a stored file is always
 // complete, whenever the app is killed.
 //
@@ -79,14 +117,6 @@ export default function createSafeFileStorage(storage, fileSystem) {
   const moveTempInPlace = (key) =>
     fileSystem.mv(pathOf(`${key}${TEMP_SUFFIX}`), pathOf(key));
 
-  const readOrNull = async (key) => {
-    try {
-      return await storage.getItem(key);
-    } catch (_err) {
-      return null;
-    }
-  };
-
   // Without a callback the library resolves even when the write failed.
   const writeText = (key, text) =>
     new Promise((resolve, reject) => {
@@ -102,9 +132,9 @@ export default function createSafeFileStorage(storage, fileSystem) {
     const tempKey = `${entry.key}${TEMP_SUFFIX}`;
     if (
       (await fileSystem.exists(pathOf(tempKey))) &&
-      !isCompleteJson(await readOrNull(entry.key))
+      !isCompleteJson(await storage.getItem(entry.key))
     ) {
-      const text = await readOrNull(tempKey);
+      const text = await storage.getItem(tempKey);
       if (isCompleteJson(text)) {
         return text;
       }

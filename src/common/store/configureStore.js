@@ -1,5 +1,5 @@
 import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import { createNetworkMiddleware } from 'react-native-offline';
@@ -15,7 +15,7 @@ import {
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
 import getStoredStateMigrateV4 from 'redux-persist/lib/integration/getStoredStateMigrateV4';
 import applyAppStateListener from './appStateEnhancer';
-import createSafeFileStorage from './safeFileStorage';
+import createSafeFileStorage, { guardStartupStorage } from './safeFileStorage';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
@@ -461,10 +461,19 @@ const filterVerifiedBaselinePatch = (patch, verification) => {
 export default function configureStore(options = {}) {
   const legacyStorage = options.legacyStorage || AsyncStorage;
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
-  const fileStorage = createSafeFileStorage(
+  const safeStorage = createSafeFileStorage(
     options.fileStorage || FileSystemStorage,
     fileSystem,
   );
+  const startup = guardStartupStorage(safeStorage, 'persist:root');
+  const fileStorage = startup.storage;
+  const watchRehydrate = () => (next) => (action) => {
+    const result = next(action);
+    if (action.type === REHYDRATE && action.key === 'root') {
+      startup.finish(action.err);
+    }
+    return result;
+  };
   const runSagas = options.runSagas !== false;
 
   let enhancer;
@@ -476,13 +485,13 @@ export default function configureStore(options = {}) {
       window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ || compose;
     enhancer = composeEnhancers(
       applyAppStateListener(),
-      applyMiddleware(invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(watchRehydrate, invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
       // devTools(),
     );
   } else {
     enhancer = compose(
       applyAppStateListener(),
-      applyMiddleware(networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(watchRehydrate, networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
     );
   }
 
@@ -624,6 +633,7 @@ export default function configureStore(options = {}) {
       v4Config,
       {
         fileSystem,
+        isStartupBlocked: startup.isBlocked,
         toPersistedForm: (state) => toPersistedForm(persistConfig, state),
         onResult: (result) => {
           migrationResult = result || { source: 'empty', state: undefined };
@@ -648,6 +658,13 @@ export default function configureStore(options = {}) {
 
   const verifyAndClearLegacyStorage = async () => {
     try {
+      if (startup.isBlocked()) {
+        Alert.alert(
+          'Saved data could not be loaded',
+          'Saving is paused to protect your data. Changes in this session will not be saved. Close and reopen the app to try again.',
+        );
+        return false;
+      }
       const pendingKeys = migrationResult.pendingKeys || [];
       const markerKeys = migrationResult.markerKeys || [];
       const migratedKeys = migrationResult.migratedKeys || [];
