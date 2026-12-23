@@ -63,6 +63,31 @@ describe('watchNetworkRestore', () => {
     expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
   });
 
+  it('continues with the page that failed in lists that are already loaded', () => {
+    const generator = watchNetworkRestore();
+
+    nextConnectionChange(generator, false);
+    generator.next({ payload: true });
+
+    const failedPage = { error: true, loaded: true, nextUrl: 'page-2' };
+    const state = {
+      recommendedIllusts: failedPage,
+      newNovels: failedPage,
+      ranking: { week: { ...failedPage, options: { date: '2026-01-01' } } },
+    };
+
+    expect(generator.next(state).value).toEqual(
+      put(fetchRecommendedIllusts(undefined, 'page-2', false)),
+    );
+    expect(generator.next().value).toEqual(
+      put(fetchNewNovels('page-2', false)),
+    );
+    expect(generator.next().value).toEqual(
+      put(fetchRanking('week', { date: '2026-01-01' }, 'page-2', false)),
+    );
+    expect(generator.next().value).toEqual(take(CONNECTION_CHANGE));
+  });
+
   it('does not refresh when the connection remains online', () => {
     const generator = watchNetworkRestore();
 

@@ -18,6 +18,9 @@ const styles = StyleSheet.create({
   footer: {
     marginBottom: 20,
   },
+  failedFooterLoader: {
+    opacity: 0,
+  },
   contentContainer: {
     flexGrow: 1,
   },
@@ -75,11 +78,14 @@ export class NovelList extends Component {
 
   renderFooter = () => {
     const {
-      data: { nextUrl, loading },
+      data: { nextUrl, loading, error },
     } = this.props;
-    return nextUrl && loading ? (
+    // A failed page keeps the footer's height: FlatList calls onEndReached
+    // again whenever the content height changes, so dropping the footer here
+    // would request the failed page in an endless loop.
+    return nextUrl && (loading || error) ? (
       <View style={styles.footer}>
-        <Loader />
+        <Loader style={loading ? null : styles.failedFooterLoader} />
       </View>
     ) : null;
   };
