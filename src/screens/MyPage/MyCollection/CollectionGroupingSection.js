@@ -18,6 +18,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tabScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
     padding: 10,
   },
   chip: {

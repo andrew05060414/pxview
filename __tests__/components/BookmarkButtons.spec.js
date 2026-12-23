@@ -25,6 +25,7 @@ import bookmarkNovel from '../../src/common/reducers/bookmarkNovel';
 import entities from '../../src/common/reducers/entities';
 import likeButtonSettings from '../../src/common/reducers/likeButtonSettings';
 import modal from '../../src/common/reducers/modal';
+import { answerTo } from '../../src/common/sagas/flagRequest';
 
 // As on a device. Without it react-redux falls back to passive effects, which
 // leaves connected components inside connected rows without store updates.
@@ -107,17 +108,18 @@ describe.each(KINDS)('hearts of a list of %s', (entityType, kind) => {
   let tree;
   let renderSpy;
 
-  // The rollback of a rejected request, as the entities reducer sees it.
-  const rollBack = (id) => {
-    store.dispatch({ type: LIKE.FAILURE, payload: { [idKey]: id } });
-    const item = store.getState().entities[entityType][id];
-    store.dispatch({
-      type: 'ROLL_BACK',
-      payload: {
-        entities: { [entityType]: { [id]: { ...item, is_bookmarked: false } } },
-      },
-    });
+  // The answer to the last request for a work, as the sagas send it.
+  const answer = (id, action) => {
+    const request = sent.findLast(
+      ({ type, payload }) =>
+        (type === LIKE.REQUEST || type === UNLIKE.REQUEST) &&
+        payload[idKey] === id,
+    );
+    store.dispatch(answerTo(request, action));
   };
+  const accept = (id) => answer(id, succeed(id));
+  const rollBack = (id) =>
+    answer(id, { type: LIKE.FAILURE, payload: { [idKey]: id } });
   const heart = (id) => tree.root.findAllByType(BookmarkButton)[id - 1];
   const tap = (id) =>
     act(() => heart(id).findByType(PXTouchable).props.onPress());
@@ -154,8 +156,7 @@ describe.each(KINDS)('hearts of a list of %s', (entityType, kind) => {
       }),
       {
         entities: {
-          illusts: {},
-          novels: {},
+          ...entities(undefined, { type: 'INIT' }),
           users: { 10: { id: 10, is_followed: false } },
           [entityType]: createItems(),
         },
@@ -202,11 +203,11 @@ describe.each(KINDS)('hearts of a list of %s', (entityType, kind) => {
     expect(isRed(1)).toBe(true);
 
     // The answer for another work must not end the wait for this one.
-    act(() => store.dispatch(succeed(2)));
+    act(() => accept(2));
     tap(1);
     expect(requests()).toHaveLength(1);
 
-    act(() => store.dispatch(succeed(1)));
+    act(() => accept(1));
     expect(isRed(1)).toBe(true);
     tap(1);
     expect(requests()).toEqual([
@@ -236,7 +237,7 @@ describe.each(KINDS)('hearts of a list of %s', (entityType, kind) => {
   test('one like renders only the heart that was tapped', () => {
     tap(1);
     expect(renderSpy).toHaveBeenCalledTimes(1);
-    act(() => store.dispatch(succeed(1)));
+    act(() => accept(1));
     expect(renderSpy).toHaveBeenCalledTimes(1);
 
     // Given elsewhere, for example on the detail page of the work.
