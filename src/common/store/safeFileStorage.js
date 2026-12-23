@@ -86,7 +86,16 @@ export default function createSafeFileStorage(storage, fileSystem) {
   // Resolves with null only when there is no such file.
   const readText = async (key, retryDelays = READ_RETRY_DELAYS) => {
     try {
-      return await storage.getItem(key);
+      const text = await storage.getItem(key);
+      // On iOS a failed read resolves with an empty text.
+      if (
+        !replaceByMove &&
+        text === '' &&
+        (await fileSystem.stat(pathOf(key))).size > 0
+      ) {
+        throw new Error(`${key} could not be read`);
+      }
+      return text;
     } catch (err) {
       const [delay, ...laterDelays] = retryDelays;
       if (delay === undefined) {

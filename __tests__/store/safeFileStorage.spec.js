@@ -194,6 +194,7 @@ afterEach(() => {
   jest.restoreAllMocks();
   delete RNFetchBlob.fs.mv;
   delete RNFetchBlob.fs.ls;
+  delete RNFetchBlob.fs.stat;
   Object.assign(RNFetchBlob.fs, originalFs);
   Platform.OS = originalPlatform;
 });
@@ -631,6 +632,33 @@ describe('safe file storage', () => {
     expect(Array.from(files.entries())).toEqual([
       ['/persistStore/record', '"b"'],
     ]);
+  });
+});
+
+describe('app state file on iOS', () => {
+  test('a file that cannot be read, which the library reports as empty, is not saved over', async () => {
+    Platform.OS = 'ios';
+    RNFetchBlob.fs.stat = async (path) => ({ size: files.get(path).length });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    // Left by an app that was killed during its very first save.
+    files.set(ROOT, '');
+    await launchLoggedIn();
+    expect(alert).not.toHaveBeenCalled();
+    expect(savedSlice('searchHistory').items).toEqual(['first']);
+    kill();
+
+    const before = files.get(ROOT);
+    const read = RNFetchBlob.fs.readFile;
+    RNFetchBlob.fs.readFile = async () => '';
+    const app = await launch();
+    expect(alert).toHaveBeenCalledTimes(1);
+    app.store.dispatch(addSearchHistory('not kept'));
+    await tick(5000);
+    expect(files.get(ROOT)).toBe(before);
+    kill();
+
+    RNFetchBlob.fs.readFile = read;
+    expect(history(await launch())).toEqual(['first']);
   });
 });
 
