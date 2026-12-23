@@ -188,6 +188,8 @@ class IllustDetailContent extends PureComponent {
   renderItem = ({ item, index }) => {
     const {
       item: illustItem,
+      itemIndex,
+      currentIndex,
       tags,
       isMuteUser,
       theme,
@@ -211,7 +213,14 @@ class IllustDetailContent extends PureComponent {
       );
     }
     if (item.type === 'ugoira') {
-      return <UgoiraViewTouchable item={item} />;
+      return (
+        <UgoiraViewTouchable
+          item={item}
+          isCurrentPage={
+            currentIndex === undefined || itemIndex === currentIndex
+          }
+        />
+      );
     }
     return (
       <PXCacheImageTouchable
