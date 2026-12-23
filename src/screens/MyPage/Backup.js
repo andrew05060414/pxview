@@ -202,6 +202,7 @@ const Backup = () => {
 
   return (
     <ScrollView
+      automaticallyAdjustKeyboardInsets
       style={[
         globalStyles.container,
         { backgroundColor: theme.colors.background },

@@ -68,6 +68,7 @@ const AISettings = ({ i18n }) => {
 
   return (
     <ScrollView
+      automaticallyAdjustKeyboardInsets
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <TextInput
