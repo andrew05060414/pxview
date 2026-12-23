@@ -151,7 +151,7 @@ test('says what to do about a saved http address of a public host', async () => 
   await save();
   expect(alert).toHaveBeenLastCalledWith(
     en.eventQueueTitle,
-    en.eventQueueInfo,
+    `${en.eventQueueInfo}\n\nhttp://192.168.1.5:18000`,
     expect.any(Array),
   );
   await answer(en.cancel);

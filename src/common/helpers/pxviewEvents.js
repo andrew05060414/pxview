@@ -227,8 +227,8 @@ export function createReporter() {
         if (status === 'active') retry(true);
       });
     },
-    // `waiting` says what to do with events that wait for another host: 'send'
-    // them to the new one, or 'discard' them.
+    // `waiting` says what to do with the events that wait when the address
+    // changes: 'send' them to the new one, or 'discard' them.
     configure(enabled, url, newSecret, waiting) {
       return serialize(async () => {
         const endpoint = url.trim().replace(/\/+$/, '');
@@ -246,17 +246,22 @@ export function createReporter() {
           throw new Error('URL');
         // What an http header can carry. Android refuses to send the rest.
         if (secret && !/^[ -~]+$/.test(secret)) throw new Error('TokenText');
-        // Token and events are for the saved host. Only the user can decide to
-        // give them to another one, and the old one may never answer again.
-        const newHost = changed && hostOf(endpoint) !== hostOf(state.endpoint);
-        if (newHost && endpoint && token && secret === undefined)
+        // Token and events are for the saved host, and encrypted if they were.
+        // Only the user can decide to send them elsewhere, and the old address
+        // may never answer again.
+        const isHttps = (address) => /^https:/i.test(address);
+        const elsewhere =
+          changed &&
+          (hostOf(endpoint) !== hostOf(state.endpoint) ||
+            (isHttps(state.endpoint) && !isHttps(endpoint)));
+        if (elsewhere && endpoint && token && secret === undefined)
           throw new Error('Token');
-        const discard = newHost && waiting === 'discard';
-        const send = newHost && !!endpoint && waiting === 'send';
-        if (newHost && state.queue.length && !discard && !send)
+        const discard = elsewhere && waiting === 'discard';
+        const send = elsewhere && !!endpoint && waiting === 'send';
+        if (elsewhere && state.queue.length && !discard && !send)
           throw new Error('queue');
         const nextToken =
-          secret === undefined && !newHost ? token : secret || '';
+          secret === undefined && !elsewhere ? token : secret || '';
         // Stage the new secret in the inactive service. The durable config
         // always names the sole authoritative one; never guess the other slot.
         const priorSlot = state.credentialSlot ?? 0;

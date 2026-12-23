@@ -234,7 +234,7 @@
   "eventAddressHeld": "已保存的是本地网络以外的 http:// 地址，所以已暂停发送，待发送事件都还在。请改填 https:// 地址或本地网络中的地址并保存。",
   "eventTokenNeeded": "请重新输入令牌，或先移除令牌。",
   "eventQueueTitle": "有待发送的事件",
-  "eventQueueInfo": "新地址是另一台主机。还没送达的事件要怎么处理？其中可能有私密收藏。",
+  "eventQueueInfo": "地址变了。还没送达的事件要怎么处理？其中可能有私密收藏。",
   "eventQueueSend": "发到新地址",
   "eventQueueDiscard": "丢弃",
   "eventNotDeliveredYet": "部分事件还没有送达，会继续重试。请检查地址、令牌和网络连接。",

@@ -61,18 +61,18 @@ export default function EventSettings() {
     } catch (error) {
       if (error.message === 'queue') {
         setMessage('');
+        const address = (url ?? saved.endpoint).trim();
         const button = (title, choice) => ({
           text: title,
           style: choice === 'discard' ? 'destructive' : 'default',
           onPress: () => save(enabled, { waiting: choice }),
         });
-        Alert.alert(i18n.eventQueueTitle, i18n.eventQueueInfo, [
+        const info = `${i18n.eventQueueInfo}\n\n${address}`.trim();
+        Alert.alert(i18n.eventQueueTitle, info, [
           { text: i18n.cancel, style: 'cancel' },
           button(i18n.eventQueueDiscard, 'discard'),
           // Without an address there is nowhere to send them.
-          ...((url ?? saved.endpoint).trim()
-            ? [button(i18n.eventQueueSend, 'send')]
-            : []),
+          ...(address ? [button(i18n.eventQueueSend, 'send')] : []),
         ]);
         return;
       }

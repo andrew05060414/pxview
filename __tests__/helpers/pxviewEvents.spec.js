@@ -423,6 +423,30 @@ describe('transport safety', () => {
     });
   });
 
+  // The user may not see that the token goes out unencrypted from then on.
+  it('sends nothing over http that was meant for https without asking', async () => {
+    const http = 'http://nas.local:8080';
+    saved('https://nas.local');
+    post.mockResolvedValue(307);
+    const { reporter } = setup();
+    await settle();
+    await expect(reporter.configure(true, http)).rejects.toThrow('Token');
+    await expect(reporter.configure(true, http, 'fixture')).rejects.toThrow(
+      'queue',
+    );
+    expect(post.mock.calls.every(([to]) => to.startsWith('https:'))).toBe(true);
+    expect(ids(reporter)).toEqual([1, 2]);
+
+    post.mockReset().mockResolvedValue(200);
+    await reporter.configure(true, http, 'fixture', 'send');
+    await settle();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(ids(reporter)).toEqual([]);
+    // Back to https nothing gets less safe.
+    await reporter.configure(true, 'https://nas.local');
+    expect(tokens).toEqual({ 'https://nas.local': 'fixture' });
+  });
+
   it('asks for the token of another host also when nothing waits', async () => {
     const { reporter } = setup();
     await reporter.configure(true, endpoint, 'fixture');
