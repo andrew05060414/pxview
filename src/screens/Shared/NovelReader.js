@@ -14,6 +14,7 @@ import EmptyStateView from '../../components/EmptyStateView';
 import withWindowWidth from '../../components/withWindowWidth';
 import { connectLocalization } from '../../components/Localization';
 import * as novelTextActionCreators from '../../common/actions/novelText';
+import * as novelDetailActionCreators from '../../common/actions/novelDetail';
 import * as modalActionCreators from '../../common/actions/modal';
 import { makeGetParsedNovelText } from '../../common/selectors';
 import { MODAL_TYPES, READING_DIRECTION_TYPES } from '../../common/constants';
@@ -127,6 +128,7 @@ class NovelReader extends Component {
     } else if (novelText.embeddedImagesIncomplete) {
       fetchNovelText(novelId, true);
     }
+    this.fetchMissingNovelItem();
   }
 
   componentDidUpdate(prevProps) {
@@ -148,10 +150,19 @@ class NovelReader extends Component {
     }
   }
 
+  // The heart needs the novel itself to know and to change its like state.
+  fetchMissingNovelItem = () => {
+    const { fetchNovelDetail, novelItem, novelId } = this.props;
+    if (!novelItem) {
+      fetchNovelDetail(novelId);
+    }
+  };
+
   handleOnRetry = () => {
     const { fetchNovelText, clearNovelText, novelId } = this.props;
     clearNovelText(novelId);
     fetchNovelText(novelId);
+    this.fetchMissingNovelItem();
   };
 
   handleOnIndexChange = (index) => {
@@ -362,8 +373,7 @@ export default withWindowWidth(
             const parsedNovelText = getParsedNovelText(state, props);
             const novelId = props.novelId || props.route.params.novelId;
             const novelItem =
-              (entities && entities.novels && entities.novels[novelId]) ||
-              (novelId ? { id: novelId, is_bookmarked: false } : null);
+              entities && entities.novels && entities.novels[novelId];
             return {
               novelText: novelText[novelId],
               novelId,
@@ -390,7 +400,11 @@ export default withWindowWidth(
         (dispatch) => ({
           dispatch,
           ...bindActionCreators(
-            { ...novelTextActionCreators, ...modalActionCreators },
+            {
+              ...novelTextActionCreators,
+              ...novelDetailActionCreators,
+              ...modalActionCreators,
+            },
             dispatch,
           ),
         }),

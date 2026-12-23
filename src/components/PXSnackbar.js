@@ -2,32 +2,45 @@ import React, { useEffect, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import { Snackbar } from 'react-native-paper';
 
+const DURATION = 3000;
+
 const PXSnackbar = () => {
-  const [isShowSnackbar, toggleSnackbar] = useState(false);
-  const [message, setMessage] = useState();
+  const [toast, setToast] = useState({ id: 0, message: null, visible: false });
+
+  const handleOnDismiss = () => {
+    setToast((prevToast) => ({ ...prevToast, visible: false }));
+  };
+
   useEffect(() => {
+    let timer;
     const showToastListener = DeviceEventEmitter.addListener(
       'showToast',
-      (text) => {
-        setMessage(text);
-        toggleSnackbar(true);
+      (message) => {
+        // A Snackbar that is fading out does not come back, so start a new one.
+        setToast(({ id, visible }) => ({
+          id: visible ? id : id + 1,
+          message,
+          visible: true,
+        }));
+        clearTimeout(timer);
+        timer = setTimeout(handleOnDismiss, DURATION);
       },
     );
     return () => {
       showToastListener.remove();
+      clearTimeout(timer);
     };
   }, []);
 
-  const handleOnDismiss = () => {
-    setMessage(null);
-    toggleSnackbar(false);
-  };
-
   return (
     <Snackbar
-      visible={isShowSnackbar}
+      key={toast.id}
+      visible={toast.visible}
       onDismiss={handleOnDismiss}
-      duration={500}
+      // The Snackbar would not restart its own timer for the next message.
+      duration={Infinity}
+      // There is nothing to press, so let taps reach the screen below.
+      pointerEvents="none"
       theme={{
         isV3: false,
         colors: {
@@ -42,7 +55,7 @@ const PXSnackbar = () => {
         // opacity: 0.7,
       }}
     >
-      {message}
+      {toast.message}
     </Snackbar>
   );
 };
