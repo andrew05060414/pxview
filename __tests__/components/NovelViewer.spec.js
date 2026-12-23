@@ -1105,6 +1105,39 @@ describe('NovelViewer inline images', () => {
     act(() => instance.unmount());
   });
 
+  it('shows the hint for closing the navigation slider in the app language', async () => {
+    const { FlatList, TouchableOpacity } = require('react-native');
+    let instance;
+    await act(async () => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={['hello novel']}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          i18n={{ novelExitNavigation: 'Tap to exit navigation' }}
+        />,
+      );
+      await flushPromises();
+    });
+    act(() => {
+      const { onLayout, onContentSizeChange } =
+        instance.root.findByType(FlatList).props;
+      onLayout({ nativeEvent: { layout: { height: 800 } } });
+      onContentSizeChange(360, 3000);
+    });
+    // The percentage pill opens the slider.
+    act(() => {
+      instance.root.findByType(TouchableOpacity).props.onPress();
+    });
+
+    expect(findTextNode(instance.root, 'Tap to exit navigation')).toBeTruthy();
+    act(() => instance.unmount());
+  });
+
   it('toggles header on short tap inside page body but ignores scroll drags', async () => {
     const { FlatList } = require('react-native');
     const onToggleHeader = jest.fn();

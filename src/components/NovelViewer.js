@@ -1053,6 +1053,7 @@ class NovelPage extends PureComponent {
   };
 
   renderModalNav() {
+    const { i18n } = this.props;
     const { modalOpen, modalDragging, modalThumbTop } = this.state;
     if (!modalOpen) return null;
     const trackH = this.getModalTrackHeight();
@@ -1116,7 +1117,7 @@ class NovelPage extends PureComponent {
         }}
       >
         <Text style={{ color: 'rgba(255,255,255,0.5)', fontSize: 14 }}>
-          点击退出导航
+          {i18n.novelExitNavigation}
         </Text>
       </TouchableOpacity>
     );
@@ -1470,6 +1471,7 @@ class NovelViewer extends Component {
         embeddedImages={embeddedImages}
         maxWidth={maxWidth}
         windowHeight={this.props.windowHeight}
+        i18n={this.props.i18n}
         renderNode={this.handleRenderNode}
         textComponentProps={textComponentProps}
         TextComponent={this.renderHtmlViewTextComponent}

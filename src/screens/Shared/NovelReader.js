@@ -326,6 +326,7 @@ class NovelReader extends Component {
             onToggleHeader={this.handleToggleHeader}
             sliderSide={this.props.sliderSide}
             sliderPercentageSide={this.props.sliderPercentageSide}
+            i18n={i18n}
           />
         )}
         {isHeaderVisible && (
