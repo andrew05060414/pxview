@@ -19,8 +19,8 @@ class PXViewPager extends Component {
     if (items === state.items) {
       return null;
     }
-    // The Android pager keeps the current page when pages are added at the end.
-    // Any other change can move or remove that page, so start over at `index`.
+    // Both pagers keep the current page when pages are added at the end. Any
+    // other change can move or remove that page, so start over at `index`.
     const isOnlyAppended = state.items.every(
       (item, i) =>
         i < items.length && keyExtractor(items[i], i) === keyExtractor(item, i),
@@ -113,6 +113,7 @@ class PXViewPager extends Component {
     return (
       <FlatList
         ref={viewPagerRef}
+        key={`pxViewPager-${pagerKey}`}
         data={items}
         keyExtractor={keyExtractor}
         renderItem={renderContent}

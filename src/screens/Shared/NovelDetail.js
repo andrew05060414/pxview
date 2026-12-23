@@ -33,6 +33,7 @@ import { connectLocalization } from '../../components/Localization';
 import * as browsingHistoryNovelsActionCreators from '../../common/actions/browsingHistoryNovels';
 import * as muteUsersActionCreators from '../../common/actions/muteUsers';
 import * as novelDetailActionCreators from '../../common/actions/novelDetail';
+import getIndexAfterListUpdate from '../../common/helpers/detailIndex';
 import buildNovelShareOptions from '../../common/helpers/novelShare';
 import { makeGetDetailNovelItem } from '../../common/selectors';
 import { SCREENS } from '../../common/constants';
@@ -208,10 +209,16 @@ class NovelDetail extends Component {
   handleOnMasterListUpdate = ({ listKey, items }) => {
     const {
       parentListKey,
+      items: prevItems,
+      index,
       navigation: { setParams },
     } = this.props;
-    if (parentListKey === listKey) {
-      setParams({ items });
+    // keep showing the work when nothing is left to go to
+    if (parentListKey === listKey && items.length) {
+      setParams({
+        items,
+        index: getIndexAfterListUpdate(prevItems, index, items),
+      });
     }
   };
 
