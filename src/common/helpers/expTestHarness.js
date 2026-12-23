@@ -1,4 +1,6 @@
 import DeviceInfo from 'react-native-device-info';
+import BootSplash from 'react-native-bootsplash';
+import RNFetchBlob from 'react-native-blob-util';
 import { SCREENS, SEARCH_TYPES } from '../constants';
 import pixiv from './apiClient';
 import {
@@ -252,4 +254,33 @@ export const navigateToTestScreen = (navigation, target) => {
       console.warn('Unknown test screen target:', target);
       break;
   }
+};
+
+const getRoutePath = (state) => {
+  const route = state && state.routes && state.routes[state.index || 0];
+  if (!route) return '';
+  return route.state
+    ? `${route.name}/${getRoutePath(route.state)}`
+    : route.name;
+};
+
+let shownScreenReport = Promise.resolve();
+
+// scripts/ios-launch-check.sh cannot see which screen is open, and a Release
+// build has no console. It reads this file, which also proves that the app got
+// past the splash screen.
+export const reportShownScreen = (state) => {
+  if (!isExpBuild()) return shownScreenReport;
+  const routePath = getRoutePath(state);
+  shownScreenReport = shownScreenReport
+    .then(() => BootSplash.hide({ fade: true }))
+    .then(() =>
+      RNFetchBlob.fs.writeFile(
+        `${RNFetchBlob.fs.dirs.CacheDir}/exp-shown-screen.txt`,
+        routePath,
+        'utf8',
+      ),
+    )
+    .catch(() => {});
+  return shownScreenReport;
 };

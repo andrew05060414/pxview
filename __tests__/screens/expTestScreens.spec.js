@@ -6,7 +6,7 @@ import React from 'react';
 import { AppRegistry } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import DeviceInfo from 'react-native-device-info';
-import { logScreenView } from '../../src/common/helpers/firebase';
+import RNFetchBlob from 'react-native-blob-util';
 
 require('react-native-gesture-handler/jestSetup');
 
@@ -107,7 +107,16 @@ const openTestScreen = async (testScreen) => {
   return tree;
 };
 
+const getShownScreen = () => {
+  const [path, routePath] = RNFetchBlob.fs.writeFile.mock.calls.at(-1);
+  expect(path).toMatch(/\/exp-shown-screen\.txt$/);
+  return routePath.split('/')[0];
+};
+
+// keep in step with scripts/ios-launch-check.sh
 test.each([
+  [undefined, 'Auth'],
+  ['home', 'Main'],
   ['search', 'SearchResult'],
   ['detail', 'Detail'],
   ['settings', 'Settings'],
@@ -120,7 +129,7 @@ test.each([
     const tree = await openTestScreen(testScreen);
 
     expect(tree.toJSON()).not.toBeNull();
-    expect(logScreenView).toHaveBeenLastCalledWith(routeName, routeName);
+    expect(getShownScreen()).toBe(routeName);
     await act(async () => tree.unmount());
   },
   60000,

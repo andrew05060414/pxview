@@ -14,6 +14,7 @@ import {
   parseTestTarget,
   setupExpMockEnvironment,
   navigateToTestScreen,
+  reportShownScreen,
 } from '../../common/helpers/expTestHarness';
 import { useSelector } from 'react-redux';
 import {
@@ -214,6 +215,7 @@ const App = ({ testTarget }) => {
     };
   }, [testTarget]);
   const handleOnNavigationStateChange = (state) => {
+    reportShownScreen(state);
     try {
       const previousRouteName = routeNameRef.current;
       const currentRouteName = getActiveRouteName(state);
@@ -229,6 +231,7 @@ const App = ({ testTarget }) => {
       const state = navigationRef.current.getRootState();
       if (state) {
         routeNameRef.current = getActiveRouteName(state);
+        reportShownScreen(state);
       }
       if (isExpBuild() && testTarget) {
         setupExpMockEnvironment(null, testTarget);

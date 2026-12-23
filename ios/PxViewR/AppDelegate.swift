@@ -135,6 +135,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     factory.startReactNative(
       withModuleName: "PxViewR",
       in: window,
+      initialProperties: testScreenProperties,
       launchOptions: mergedLaunchOptions
     )
 
@@ -145,6 +146,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         restorationHandler: { _ in }
       )
     }
+  }
+
+  // Like `--es test_screen` in MainActivity.kt: the launch argument
+  // `-test_screen home` opens one screen with mock data and without a login.
+  private var testScreenProperties: [AnyHashable: Any]? {
+    guard
+      Bundle.main.bundleIdentifier == "com.utopia.pxviewr.exp",
+      let testScreen = UserDefaults.standard.string(forKey: "test_screen")
+    else {
+      return nil
+    }
+    return ["test_screen": testScreen]
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
