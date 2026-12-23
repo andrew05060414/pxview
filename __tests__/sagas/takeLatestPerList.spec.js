@@ -23,6 +23,9 @@ import userFollowing from '../../src/common/reducers/userFollowing';
 import userFollowers from '../../src/common/reducers/userFollowers';
 import userMyPixiv from '../../src/common/reducers/userMyPixiv';
 import relatedIllusts from '../../src/common/reducers/relatedIllusts';
+import illustComments from '../../src/common/reducers/illustComments';
+import novelComments from '../../src/common/reducers/novelComments';
+import novelSeries from '../../src/common/reducers/novelSeries';
 import * as rankingActions from '../../src/common/actions/ranking';
 import * as userBookmarkIllustsActions from '../../src/common/actions/userBookmarkIllusts';
 import * as userBookmarkNovelsActions from '../../src/common/actions/userBookmarkNovels';
@@ -44,6 +47,9 @@ import * as userFollowingActions from '../../src/common/actions/userFollowing';
 import * as userFollowersActions from '../../src/common/actions/userFollowers';
 import * as userMyPixivActions from '../../src/common/actions/userMyPixiv';
 import * as relatedIllustsActions from '../../src/common/actions/relatedIllusts';
+import * as illustCommentsActions from '../../src/common/actions/illustComments';
+import * as novelCommentsActions from '../../src/common/actions/novelComments';
+import * as novelSeriesActions from '../../src/common/actions/novelSeries';
 import { watchFetchRanking } from '../../src/common/sagas/ranking';
 import { watchFetchUserBookmarkIllusts } from '../../src/common/sagas/userBookmarkIllusts';
 import { watchFetchUserBookmarkNovels } from '../../src/common/sagas/userBookmarkNovels';
@@ -65,9 +71,17 @@ import { watchFetchUserFollowing } from '../../src/common/sagas/userFollowing';
 import { watchFetchUserFollowers } from '../../src/common/sagas/userFollowers';
 import { watchFetchUserMyPixiv } from '../../src/common/sagas/userMyPixiv';
 import { watchFetchRelatedIllusts } from '../../src/common/sagas/relatedIllusts';
+import { watchFetchIllustComments } from '../../src/common/sagas/illustComments';
+import { watchFetchNovelComments } from '../../src/common/sagas/novelComments';
+import { watchFetchNovelSeries } from '../../src/common/sagas/novelSeries';
 
 const illustPage = (id, nextUrl = null) => ({
   illusts: [{ id, visible: true, user: { id: 1 } }],
+  next_url: nextUrl,
+});
+
+const commentPage = (id, nextUrl = null) => ({
+  comments: [{ id, user: { id: 1 } }],
   next_url: nextUrl,
 });
 
@@ -237,6 +251,36 @@ const KEYED_LISTS = [
     keys: [1, 2],
     clear: relatedIllustsActions.clearRelatedIllusts,
     fetch: relatedIllustsActions.fetchRelatedIllusts,
+  },
+  {
+    name: 'illust comments',
+    reducer: illustComments,
+    watcher: watchFetchIllustComments,
+    method: 'illustCommentsV3',
+    page: commentPage,
+    keys: [1, 2],
+    clear: illustCommentsActions.clearIllustComments,
+    fetch: illustCommentsActions.fetchIllustComments,
+  },
+  {
+    name: 'novel comments',
+    reducer: novelComments,
+    watcher: watchFetchNovelComments,
+    method: 'novelCommentsV3',
+    page: commentPage,
+    keys: [1, 2],
+    clear: novelCommentsActions.clearNovelComments,
+    fetch: novelCommentsActions.fetchNovelComments,
+  },
+  {
+    name: 'novel series',
+    reducer: novelSeries,
+    watcher: watchFetchNovelSeries,
+    method: 'novelSeries',
+    page: novelPage,
+    keys: [1, 2],
+    clear: novelSeriesActions.clearNovelSeries,
+    fetch: novelSeriesActions.fetchNovelSeries,
   },
 ];
 

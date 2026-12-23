@@ -1,10 +1,11 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchIllustCommentsSuccess,
   fetchIllustCommentsFailure,
 } from '../actions/illustComments';
 import { addError } from '../actions/error';
+import takeLatestPerList from './takeLatestPerList';
 import pixiv from '../helpers/apiClient';
 import { ILLUST_COMMENTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
@@ -41,5 +42,9 @@ export function* handleFetchIllustComments(action) {
 }
 
 export function* watchFetchIllustComments() {
-  yield takeEvery(ILLUST_COMMENTS.REQUEST, handleFetchIllustComments);
+  yield takeLatestPerList(
+    ILLUST_COMMENTS.REQUEST,
+    handleFetchIllustComments,
+    ({ illustId }) => illustId,
+  );
 }
