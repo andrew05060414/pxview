@@ -90,7 +90,7 @@ class ImagesViewer extends Component {
     }
     return (
       <View key={image.url} style={styles.slide}>
-        {image.loading && <Loader absolutePosition style={styles.loader} />}
+        {image.loading && <Loader absolutePosition color="#fff" />}
         <PXPhotoView
           uri={image.url}
           onLoad={this.handleOnImageLoaded}
@@ -160,6 +160,7 @@ class ImagesViewer extends Component {
           />
         )}
         <PXTabView
+          style={styles.container}
           navigationState={this.state}
           renderTabBar={this.renderTabBar}
           renderScene={this.renderScene}

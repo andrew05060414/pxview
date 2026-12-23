@@ -27,6 +27,7 @@ const PXTabView = ({
   scrollEnabled,
   renderTabBar,
   lazyPreloadDistance,
+  style,
   ...restProps
 }) => {
   const theme = useTheme();
@@ -68,6 +69,7 @@ const PXTabView = ({
       style={[
         styles.container,
         { width: '100%', backgroundColor: theme.colors.background },
+        style,
       ]}
       navigationState={navigationState}
       renderScene={renderScene}

@@ -207,19 +207,21 @@ const App = ({ testTarget }) => {
     }
   }, [prevRehydrated, rehydrated]);
 
-  useEffect(() => {
-    const syncNavigationBar = () => {
-      if (
-        Platform.OS === 'android' &&
-        NativeModules.SystemBars &&
-        typeof NativeModules.SystemBars.setNavigationBarTheme === 'function'
-      ) {
-        NativeModules.SystemBars.setNavigationBarTheme(
-          themeName === THEME_TYPES.DARK,
-        );
-      }
-    };
+  const syncNavigationBar = () => {
+    if (
+      Platform.OS === 'android' &&
+      NativeModules.SystemBars &&
+      typeof NativeModules.SystemBars.setNavigationBarTheme === 'function'
+    ) {
+      NativeModules.SystemBars.setNavigationBarTheme(
+        themeName === THEME_TYPES.DARK ||
+          // black in both themes
+          routeNameRef.current === SCREENS.ImagesViewer,
+      );
+    }
+  };
 
+  useEffect(() => {
     syncNavigationBar();
 
     const handleChange = () => {
@@ -290,6 +292,12 @@ const App = ({ testTarget }) => {
         logScreenView(currentRouteName, currentRouteName);
       }
       routeNameRef.current = currentRouteName;
+      if (
+        previousRouteName !== currentRouteName &&
+        [previousRouteName, currentRouteName].includes(SCREENS.ImagesViewer)
+      ) {
+        syncNavigationBar();
+      }
     } catch (e) {}
   };
 

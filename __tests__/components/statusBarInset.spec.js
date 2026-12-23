@@ -1,16 +1,28 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { Animated, Dimensions, StyleSheet } from 'react-native';
+import {
+  Animated,
+  Dimensions,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+} from 'react-native';
 import { TabBar } from 'react-native-tab-view';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import PXBottomSheet from '../../src/components/PXBottomSheet';
+import PXHeader from '../../src/components/PXHeader';
 import PXTabView from '../../src/components/PXTabView';
 import NovelRanking from '../../src/screens/Ranking/NovelRanking';
 
 jest.mock('react-redux', () => ({
   connect: () => (Component) => Component,
 }));
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
+  useNavigation: () => ({}),
+}));
 jest.mock('react-native-vector-icons/FontAwesome', () => () => null);
+jest.mock('../../src/components/DrawerMenuButton', () => () => null);
 jest.mock('../../src/components/Localization', () => ({
   connectLocalization: (Component) => (props) =>
     <Component {...props} i18n={{}} />,
@@ -67,6 +79,20 @@ describe('space for the status bar on iOS', () => {
       />,
     );
     expect(paddingTopOf(tree)).toBe(0);
+  });
+
+  test('a header over a picture covers the status bar and its own row', () => {
+    const tree = render(
+      <PXHeader absolutePosition darkTheme headerTitle={<Text>1/2</Text>} />,
+    );
+    // SafeAreaView pads itself by the inset, a height would include that
+    const header = tree.root.findByType(SafeAreaView);
+    const style = StyleSheet.flatten(header.props.style);
+    expect(style).toMatchObject({ position: 'absolute', top: 0 });
+    expect(style.height).toBeUndefined();
+    expect(style.bottom).toBeUndefined();
+    const row = header.findByType(Text).parent;
+    expect(StyleSheet.flatten(row.props.style).height).toBe(44);
   });
 
   test('a bottom sheet stays below the status bar', () => {
