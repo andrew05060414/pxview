@@ -568,10 +568,11 @@ export default function configureStore(options = {}) {
     getStoredState: getStoredStateMigrateV4(v4Config),
   };
 
-  // Only keys this app's v5 or v4 loader can restore are ours to remove.
+  // Only the state this app saved is ours to remove. The v5 list has every
+  // slice of the v4 list and those added later, like the theme.
   const legacyStateKeys = new Set([
     `persist:${v5Config.key}`,
-    ...v4Config.whitelist.map((slice) => `reduxPersist:${slice}`),
+    ...v5Config.whitelist.map((slice) => `reduxPersist:${slice}`),
   ]);
   const findLegacyPersistedKeys = (keys) =>
     keys.filter((key) => legacyStateKeys.has(key));
