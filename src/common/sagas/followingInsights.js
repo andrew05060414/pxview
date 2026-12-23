@@ -1,6 +1,10 @@
-import { takeEvery, apply, put, select, delay } from 'redux-saga/effects';
+import { take, call, race, apply, put, select, delay } from 'redux-saga/effects';
 import pixiv from '../helpers/apiClient';
-import { FOLLOWING_INSIGHTS } from '../constants/actionTypes';
+import {
+  AUTH_LOGIN,
+  AUTH_LOGOUT,
+  FOLLOWING_INSIGHTS,
+} from '../constants/actionTypes';
 import {
   syncFollowingInsightsStop,
   syncFollowingInsightsProgress,
@@ -79,5 +83,11 @@ export function* handleSyncFollowingInsights() {
 }
 
 export function* watchFollowingInsightsSync() {
-  yield takeEvery(FOLLOWING_INSIGHTS.SYNC_START, handleSyncFollowingInsights);
+  while (true) {
+    yield take(FOLLOWING_INSIGHTS.SYNC_START);
+    yield race({
+      sync: call(handleSyncFollowingInsights),
+      authChanged: take([AUTH_LOGOUT.SUCCESS, AUTH_LOGIN.SUCCESS]),
+    });
+  }
 }
