@@ -1,17 +1,21 @@
 import React from 'react';
-import { View, Modal, KeyboardAvoidingView } from 'react-native';
+import { View } from 'react-native';
 import { Dialog, Button } from 'react-native-paper';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
+import KeyboardAvoidingModal from './KeyboardAvoidingModal';
 import { connectLocalization } from './Localization';
 
 const ModalForm = ({ children, title, loading, onSubmit, onClose, i18n }) => (
-  <Modal animationType="fade" transparent visible onRequestClose={onClose}>
+  <KeyboardAvoidingModal
+    animationType="fade"
+    transparent
+    visible
+    onRequestClose={onClose}
+  >
     <Dialog dismissable={false} visible onDismiss={onClose}>
       <Dialog.Title>{title}</Dialog.Title>
       <Dialog.Content>
-        <KeyboardAvoidingView behavior="padding">
-          <View>{children}</View>
-        </KeyboardAvoidingView>
+        <View>{children}</View>
         <OverlaySpinner visible={loading} />
       </Dialog.Content>
       <Dialog.Actions>
@@ -19,7 +23,7 @@ const ModalForm = ({ children, title, loading, onSubmit, onClose, i18n }) => (
         <Button onPress={onSubmit}>{i18n.ok}</Button>
       </Dialog.Actions>
     </Dialog>
-  </Modal>
+  </KeyboardAvoidingModal>
 );
 
 export default connectLocalization(ModalForm);

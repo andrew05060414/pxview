@@ -5,7 +5,6 @@ import {
   StyleSheet,
   FlatList,
   TouchableWithoutFeedback,
-  Modal,
   Keyboard,
 } from 'react-native';
 import {
@@ -20,6 +19,7 @@ import {
 import Icon from 'react-native-vector-icons/FontAwesome';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
 import { connectLocalization } from '../components/Localization';
+import KeyboardAvoidingModal from '../components/KeyboardAvoidingModal';
 import PXTouchable from '../components/PXTouchable';
 import Separator from '../components/Separator';
 import withWindowWidth from '../components/withWindowWidth';
@@ -34,6 +34,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 60,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  // gives way to the keyboard, by shortening the list of tags
+  dialog: {
+    flexShrink: 1,
   },
   titleContainer: {
     padding: 10,
@@ -247,7 +251,7 @@ class BookmarkModal extends Component {
     const { isBookmark, i18n, onModalClose, theme } = this.props;
     const { tags, selectedTagsCount, isPrivate } = this.state;
     return (
-      <Modal
+      <KeyboardAvoidingModal
         animationType="fade"
         transparent
         visible
@@ -256,7 +260,12 @@ class BookmarkModal extends Component {
         <TouchableWithoutFeedback onPress={onModalClose}>
           <View style={styles.container}>
             <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-              <View style={{ backgroundColor: theme.colors.background }}>
+              <View
+                style={[
+                  styles.dialog,
+                  { backgroundColor: theme.colors.background },
+                ]}
+              >
                 <View
                   style={[
                     styles.titleContainer,
@@ -291,6 +300,7 @@ class BookmarkModal extends Component {
                 </View>
                 <View
                   style={{
+                    flexShrink: 1,
                     maxHeight:
                       (this.props.windowHeight ||
                         globalStyleVariables.getWindowHeight()) - 300,
@@ -358,7 +368,7 @@ class BookmarkModal extends Component {
         >
           {this.state.toastMessage}
         </Snackbar>
-      </Modal>
+      </KeyboardAvoidingModal>
     );
   }
 }

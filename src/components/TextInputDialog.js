@@ -1,6 +1,6 @@
 import React, { Component } from 'react';
-import { Modal, KeyboardAvoidingView } from 'react-native';
 import { Dialog, Button, TextInput } from 'react-native-paper';
+import KeyboardAvoidingModal from './KeyboardAvoidingModal';
 import { connectLocalization } from './Localization';
 
 class TextInputDialog extends Component {
@@ -25,27 +25,30 @@ class TextInputDialog extends Component {
     const { title, placeholder, onClose, i18n } = this.props;
     const { value } = this.state;
     return (
-      <Modal animationType="fade" transparent visible onRequestClose={onClose}>
+      <KeyboardAvoidingModal
+        animationType="fade"
+        transparent
+        visible
+        onRequestClose={onClose}
+      >
         <Dialog dismissable={false} visible onDismiss={onClose}>
           <Dialog.Title>{title}</Dialog.Title>
           <Dialog.Content>
-            <KeyboardAvoidingView behavior="padding">
-              <TextInput
-                value={value}
-                placeholder={placeholder}
-                onChangeText={this.handleOnChangeText}
-                autoCapitalize="none"
-                autoCorrect={false}
-                onSubmitEditing={this.handleOnSubmit}
-              />
-            </KeyboardAvoidingView>
+            <TextInput
+              value={value}
+              placeholder={placeholder}
+              onChangeText={this.handleOnChangeText}
+              autoCapitalize="none"
+              autoCorrect={false}
+              onSubmitEditing={this.handleOnSubmit}
+            />
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={onClose}>{i18n.cancel}</Button>
             <Button onPress={this.handleOnSubmit}>{i18n.ok}</Button>
           </Dialog.Actions>
         </Dialog>
-      </Modal>
+      </KeyboardAvoidingModal>
     );
   }
 }
