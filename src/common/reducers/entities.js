@@ -177,10 +177,27 @@ export default function entities(
           };
           return prev;
         }, {}),
+        novels: Object.keys(state.novels).reduce((prev, key) => {
+          prev[key] = {
+            ...state.novels[key],
+            is_bookmarked: false,
+          };
+          return prev;
+        }, {}),
         users: Object.keys(state.users).reduce((prev, key) => {
           prev[key] = {
             ...state.users[key],
             is_followed: false,
+          };
+          return prev;
+        }, {}),
+        userProfiles: Object.keys(state.userProfiles).reduce((prev, key) => {
+          prev[key] = {
+            ...state.userProfiles[key],
+            user: {
+              ...state.userProfiles[key].user,
+              is_followed: false,
+            },
           };
           return prev;
         }, {}),
