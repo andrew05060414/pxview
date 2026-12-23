@@ -67,9 +67,12 @@ class PXViewPager extends Component {
         return renderContent({ item, index: i });
       }
       const key = keyExtractor(item, i);
+      // The pager holds every item of the list, often hundreds, so only the
+      // pages that a quick swipe can reach get an animated Loader.
+      const isNextToContent = i >= index - size - 1 && i <= index + size + 1;
       return (
         <View key={key} style={{ backgroundColor: theme.colors.background }}>
-          <Loader />
+          {isNextToContent && <Loader />}
         </View>
       );
     });

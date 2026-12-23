@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Platform, View } from 'react-native';
 import ViewPager from 'react-native-pager-view';
 import renderer, { act } from 'react-test-renderer';
+import Loader from '../../src/components/Loader';
 import PXViewPager from '../../src/components/PXViewPager';
 
 const onMount = jest.fn();
@@ -75,5 +76,15 @@ describe('PXViewPager on Android', () => {
     expect(onUnmount).toHaveBeenCalledWith(3);
     expect(onMount).toHaveBeenCalledWith(3);
     expect(tree.root.findByType(ViewPager).props.initialPage).toBe(1);
+  });
+
+  test('a long list has loaders only next to the rendered pages', () => {
+    const items = makeItems(...Array.from({ length: 300 }, (_, i) => i));
+    update(items, 5);
+    expect(getPageKeys()).toHaveLength(300);
+    expect(tree.root.findAllByType(Page).map(({ props }) => props.id)).toEqual(
+      [4, 5, 6],
+    );
+    expect(tree.root.findAllByType(Loader)).toHaveLength(2);
   });
 });
