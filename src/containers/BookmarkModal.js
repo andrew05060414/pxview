@@ -227,7 +227,6 @@ class BookmarkModal extends Component {
       selectedTagsCount: this.countSelectedTags(updatedTags),
       newTag: null,
     });
-    this.tagInput.setNativeProps({ text: '' });
   };
 
   renderItem = ({ item }) => (
@@ -245,7 +244,7 @@ class BookmarkModal extends Component {
 
   render() {
     const { isBookmark, i18n, onModalClose, theme } = this.props;
-    const { tags, selectedTagsCount, isPrivate } = this.state;
+    const { tags, selectedTagsCount, isPrivate, newTag } = this.state;
     return (
       <Modal
         animationType="fade"
@@ -273,13 +272,13 @@ class BookmarkModal extends Component {
                 </View>
                 <View style={styles.newTagContainer}>
                   <TextInput
-                    ref={(ref) => (this.tagInput = ref)}
                     style={[
                       styles.tagInput,
                       { backgroundColor: theme.colors.background },
                     ]}
                     placeholder={i18n.collectionTagsAdd}
                     autoCorrect={false}
+                    value={newTag || ''}
                     onChangeText={(text) => this.setState({ newTag: text })}
                   />
                   <PXTouchable
