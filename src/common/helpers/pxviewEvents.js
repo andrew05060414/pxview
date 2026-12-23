@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native';
 import {
   BOOKMARK_ILLUST,
   BOOKMARK_NOVEL,
@@ -69,6 +70,15 @@ export const eventMiddleware =
 const storageKey = 'pxview.events.v1';
 const defaults = { enabled: false, endpoint: '', queue: [] };
 const silent = () => {};
+const MAX_ATTEMPTS = 5;
+
+// Events name private bookmarks and carry the token: HTTPS only.
+const hostOf = (endpoint) =>
+  endpoint
+    .match(/^https?:\/\/([\w.-]+)(?::\d+)?(?:\/[^?#\s]*)?$/i)?.[1]
+    .toLowerCase();
+export const isSecure = (endpoint) =>
+  /^https:/i.test(endpoint) && !!hostOf(endpoint);
 
 export function createReporter() {
   let state = defaults;
@@ -94,32 +104,30 @@ export function createReporter() {
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled || !state.queue.length) return;
+    if (!isSecure(state.endpoint)) return; // held until the user moves to HTTPS
     const entry = state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
     const delay = entry.due - Date.now();
     if (!force && delay > 0) {
       timer = setTimeout(() => retry(), delay);
       return;
     }
-    const controller = new AbortController();
-    active = controller;
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    active = true;
     const { endpoint } = state;
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers.Authorization = 'Bearer ' + token;
     Promise.resolve()
       .then(() =>
-        fetch(endpoint + '/api/events/pxview', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(entry.event),
-          signal: controller.signal,
-          credentials: 'omit',
-        }),
+        // Not fetch: React Native always follows redirects there, which hands
+        // the event to another address. This one has no cookies either.
+        NativeModules.PXEventTransport.post(
+          endpoint + '/api/events/pxview',
+          token,
+          JSON.stringify(entry.event),
+        ),
       )
-      .then((response) => response.ok)
-      .catch(() => false)
-      .then((ok) =>
+      .catch(() => 0) // no answer
+      .then((status) =>
         serialize(async () => {
+          const ok = status >= 200 && status < 300;
+          const redirected = status >= 300 && status < 400;
           if (
             !state.queue.includes(entry) ||
             !state.enabled ||
@@ -127,14 +135,19 @@ export function createReporter() {
           )
             return;
           const queue = state.queue.filter((row) => row !== entry);
-          if (!ok && entry.attempts < 5) {
+          // Only an answer of the server itself can use up an event.
+          if (!ok && (!status || redirected || entry.attempts < MAX_ATTEMPTS)) {
             queue.push({
               ...entry,
-              attempts: entry.attempts + 1,
+              attempts: Math.min(entry.attempts + 1, MAX_ATTEMPTS),
               due: Date.now() + 5000 * 2 ** entry.attempts,
             });
           }
-          await persist({ ...state, queue });
+          await persist({
+            ...state,
+            queue,
+            redirected: !ok && (redirected || !!state.redirected),
+          });
         }),
       )
       .then(() => {
@@ -143,8 +156,7 @@ export function createReporter() {
       })
       .catch(() => {
         active = null;
-      })
-      .finally(() => clearTimeout(timeout));
+      });
   }
   return {
     snapshot: () => state,
@@ -189,26 +201,36 @@ export function createReporter() {
         const changed = endpoint !== state.endpoint;
         if (state.tokenUnavailable && secret === undefined)
           throw new Error('Token');
-        if (changed && state.queue.length) throw new Error('queue');
-        if (
-          (enabled || endpoint || secret) &&
-          !/^https?:\/\/[\w.-]+(?::\d+)?(?:\/[^?#\s]*)?$/i.test(endpoint)
-        )
+        // Turning it off has to work with an old HTTP address too.
+        const turnOff = !enabled && !changed && !secret;
+        if (!turnOff && (enabled || endpoint || secret) && !isSecure(endpoint))
           throw new Error('URL');
+        // The saved address cannot deliver, and the user typed a secure one on
+        // the same host: queue and token belong there.
+        const moved =
+          changed &&
+          (!isSecure(state.endpoint) || !!state.redirected) &&
+          !!endpoint &&
+          hostOf(endpoint) === hostOf(state.endpoint);
+        if (changed && !moved && state.queue.length) throw new Error('queue');
         const nextToken =
-          secret === undefined && !changed ? token : secret || '';
+          secret === undefined && (!changed || moved) ? token : secret || '';
         if (nextToken && (changed || nextToken !== token))
           await credentials.write(endpoint, nextToken);
         await persist({
           enabled,
           endpoint,
           hasToken: !!nextToken,
-          queue: state.queue,
+          queue: moved
+            ? state.queue.map((row) => ({ ...row, attempts: 0, due: 0 }))
+            : state.queue,
+          redirected: !changed && !!state.redirected,
         });
         if ((token || secret === '') && !nextToken)
           await credentials.clear?.().catch(silent);
         token = nextToken;
-        if (!enabled || changed) active?.abort();
+        if (active && (!enabled || changed))
+          NativeModules.PXEventTransport?.cancel();
         retry();
       });
     },
