@@ -21,16 +21,17 @@ class NovelCommentReplies extends Component {
     const { isShowReplies: prevIsShowReplies } = prevState;
     const { isShowReplies } = this.state;
     if (isShowReplies && !prevIsShowReplies) {
-      const {
-        fetchNovelCommentReplies,
-        clearNovelCommentReplies,
-        commentId,
-      } = this.props;
-      // Replies kept from an earlier view may lack one posted since then.
-      clearNovelCommentReplies(commentId);
-      fetchNovelCommentReplies(commentId);
+      this.fetchReplies();
     }
   }
+
+  fetchReplies = () => {
+    const { fetchNovelCommentReplies, clearNovelCommentReplies, commentId } =
+      this.props;
+    // Replies kept from an earlier view may lack one posted since then.
+    clearNovelCommentReplies(commentId);
+    fetchNovelCommentReplies(commentId);
+  };
 
   loadMoreItems = () => {
     const {
@@ -93,6 +94,7 @@ class NovelCommentReplies extends Component {
             authorId={authorId}
             data={{ ...novelCommentReplies, items, refreshing: false }}
             loadMoreItems={this.loadMoreItems}
+            onRetry={this.fetchReplies}
             navigation={navigation}
             user={user}
             onPressReplyCommentButton={this.handleOnPressReplyCommentButton}

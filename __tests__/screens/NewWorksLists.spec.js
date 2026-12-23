@@ -23,6 +23,7 @@ jest.mock('react-native-offline', () => ({ reducer: (state = {}) => state }));
 jest.mock('../../src/common/helpers/i18n', () => ({ getLanguage: () => 'en' }));
 jest.mock('../../src/components/IllustItem', () => 'IllustItem');
 jest.mock('../../src/components/NovelItem', () => 'NovelItem');
+jest.mock('../../src/components/LoadFailedView', () => 'LoadFailedView');
 jest.mock('../../src/components/SearchHistory', () => 'SearchHistory');
 jest.mock(
   '../../src/containers/FollowButtonContainer',

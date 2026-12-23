@@ -11,6 +11,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useTheme, Divider } from 'react-native-paper';
 import NovelItem from './NovelItem';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
 import { globalStyles } from '../styles';
 import { SCREENS } from '../common/constants';
 
@@ -111,13 +112,25 @@ export class NovelList extends Component {
     }
   };
 
+  renderEmpty = () => {
+    const {
+      data: { loading, error },
+      renderEmpty,
+      onRefresh,
+    } = this.props;
+    // A refresh empties the list before the new items arrive.
+    if (renderEmpty && !loading) {
+      return error ? <LoadFailedView onRetry={onRefresh} /> : renderEmpty();
+    }
+    return null;
+  };
+
   renderSeparator = () => <Divider />;
 
   render() {
     const {
       data: { items, loading, loaded, refreshing },
       onRefresh,
-      renderEmpty,
       renderHeader,
       loadMoreItems,
       onScroll,
@@ -160,8 +173,7 @@ export class NovelList extends Component {
             onEndReachedThreshold={onEndReachedThreshold || 0.1}
             onEndReached={loadMoreItems}
             contentContainerStyle={styles.contentContainer}
-            // a refresh empties the list before the new items arrive
-            ListEmptyComponent={loading ? null : renderEmpty}
+            ListEmptyComponent={this.renderEmpty}
             ListHeaderComponent={renderHeader}
             ListFooterComponent={this.renderFooter}
             ItemSeparatorComponent={this.renderSeparator}

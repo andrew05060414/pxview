@@ -13,6 +13,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useTheme, Button } from 'react-native-paper';
 import IllustItem from './IllustItem';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
 import EmptyStateView from './EmptyStateView';
 import { globalStyles, globalStyleVariables } from '../styles';
 import { getResponsiveGridColumns } from '../common/helpers/gridColumns';
@@ -138,8 +139,9 @@ export class IllustList extends Component {
 
   renderEmpty = () => {
     const {
-      data: { loading },
+      data: { loading, error },
       renderEmpty,
+      onRefresh,
     } = this.props;
     // if (!isConnected) {
     //   // todo
@@ -159,7 +161,7 @@ export class IllustList extends Component {
     // }
     // A refresh empties the list before the new items arrive.
     if (renderEmpty && !loading) {
-      return renderEmpty();
+      return error ? <LoadFailedView onRetry={onRefresh} /> : renderEmpty();
     }
     return null;
   };
