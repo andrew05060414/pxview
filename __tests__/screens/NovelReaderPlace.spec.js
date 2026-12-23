@@ -932,14 +932,20 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     const GIVEN_UP = RESTORE_TIME_LIMIT * 2 + 1000;
 
     // The text is shown at the top of the page, after `ms` of vain commands.
-    const openInVain = async (ms = GIVEN_UP) => {
-      const store = makeStore({ text: makeText(60000), progress });
+    const openInVain = async (
+      ms = GIVEN_UP,
+      { text = makeText(60000), place = progress[NOVEL_ID] } = {},
+    ) => {
+      const store = makeStore({ text, progress: { [NOVEL_ID]: place } });
       const reader = openReader(store);
       const { device } = reader;
       const scrollNative = device.scrollNative.bind(device);
       const commands = [];
+      // Android runs a command that came before the content later on.
       device.scrollNative = (page, list, y, isCommand) =>
-        isCommand ? commands.push(y) : scrollNative(page, list, y);
+        isCommand || list.pendingY
+          ? commands.push(y)
+          : scrollNative(page, list, y);
       await reader.run(ms);
       expect(commands.length).toBeGreaterThan(40);
       expect(reader.isLoading()).toBe(false);
@@ -1087,6 +1093,87 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       expectSaved(store, reader.getPlace());
       await reader.close();
     });
+
+    // Pages that are shorter than two screens, by how far they can scroll.
+    const openShortPage = async (length, offset, [min, max]) => {
+      const opened = await openInVain(GIVEN_UP, {
+        text: makeText(length),
+        place: { page: 0, block: 0, offset },
+      });
+      const list = opened.reader.device.getList(opened.reader.getPage());
+      const scrollable = list.contentHeight - list.containerHeight;
+      expect(scrollable).toBeGreaterThan(min);
+      expect(scrollable).toBeLessThan(max);
+      return { ...opened, list, scrollable };
+    };
+
+    test('is replaced once the reader reads on in a short page', async () => {
+      const { store, reader, list, scrollable } = await openShortPage(
+        800,
+        0.1,
+        [100, WINDOW.height],
+      );
+      await reader.drag(8);
+      await reader.run(300);
+      expect(store.saves).toEqual([]);
+      await reader.drag(scrollable);
+      await reader.run(300);
+      expect(list.scrollY).toBeCloseTo(scrollable, 1);
+      expect(store.saves).toHaveLength(1);
+      expectSaved(store, reader.getPlace());
+      await reader.close();
+    });
+
+    test('stays saved in a page that hardly scrolls', async () => {
+      const { store, reader } = await openShortPage(552, 0.5, [0, 40]);
+      await reader.drag(12);
+      await reader.run(300);
+      await reader.drag(100);
+      await reader.run(300);
+      await emitAppState('background');
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    });
+
+    test.each([
+      ['top', 552],
+      ['bottom', 552],
+      ['top', 800],
+      ['bottom', 800],
+    ])(
+      'stays saved when the text is pulled beyond the %s and springs back (%i characters)',
+      async (edge, length) => {
+        const { store, reader, list, scrollable } = await openShortPage(
+          length,
+          0.1,
+          [0, WINDOW.height],
+        );
+        const { props } = reader.getPage().findByType('RCTScrollView');
+        const start = edge === 'top' ? 0 : scrollable;
+        const pulled = start + (edge === 'top' ? -300 : 300);
+        const send = (name, scrollY) =>
+          act(async () =>
+            props[name](reader.device.getEvent({ ...list, scrollY })),
+          );
+        const { instance } = reader.getPage();
+        instance.scrollY = start;
+        list.scrollY = start;
+        await send('onScrollBeginDrag', start);
+        await send('onScroll', pulled);
+        // The finger rests there for a while.
+        await reader.run(300);
+        await emitAppState('background');
+        expect(store.saves).toEqual([]);
+        await send('onScrollEndDrag', pulled);
+        await send('onMomentumScrollBegin', pulled);
+        await send('onScroll', start);
+        await send('onMomentumScrollEnd', start);
+        await reader.run(300);
+        await emitAppState('background');
+        await reader.close();
+        expect(store.saves).toEqual([]);
+      },
+    );
 
     test.each(['slider', 'page link'])(
       'is replaced at once by the %s',

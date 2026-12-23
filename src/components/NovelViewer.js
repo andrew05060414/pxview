@@ -454,6 +454,8 @@ const LIST_CHECK_DELAY = 500;
 const MAX_LIST_REPAIRS = 3;
 const SCROLL_SETTLE_DELAY = 150;
 const ANCHOR_TOLERANCE = 2;
+// A shorter scroll can be an accidental touch.
+const MIN_READING_DISTANCE = 40;
 // Longer than the scrollEventThrottle, so that the retry sends a scroll event.
 const ANCHOR_RETRY_DELAY = 80;
 // About as long as RESTORE_TIME_LIMIT. The UI thread of a slow Android device
@@ -815,7 +817,7 @@ class NovelPage extends PureComponent {
     if (openPosition && openPosition !== prevProps.openPosition) {
       this.anchor = limitPosition(openPosition, this.getBlockCount());
       this.reportedPosition = this.anchor;
-      this.screensRead = null;
+      this.partRead = null;
       this.queueAnchorUpdate();
     }
   }
@@ -935,8 +937,9 @@ class NovelPage extends PureComponent {
     // From RESTORE_TIME_LIMIT on, not all blocks have to be measured.
     this.isRestoreTimeUp = false;
     // How far the reader has scrolled since taking over from a list that had not
-    // reached this place. Null once it did, or the reader chose another one.
-    this.screensRead = this.isAnchorReached ? null : 0;
+    // reached this place, as a part of getReadingDistance(). Null once it did, or
+    // the reader chose another one.
+    this.partRead = this.isAnchorReached ? null : 0;
     this.isDragging = false;
     this.hasMomentum = false;
     // The offset that the list was told to scroll to, until a scroll event
@@ -1128,7 +1131,7 @@ class NovelPage extends PureComponent {
   handleAnchorReached() {
     // Already true for a place that the reader scrolled to.
     if (!this.isAnchorReached) {
-      this.screensRead = null;
+      this.partRead = null;
     }
     this.isAnchorReached = true;
     this.showText();
@@ -1195,8 +1198,8 @@ class NovelPage extends PureComponent {
     if (!this.anchor) {
       return;
     }
-    if (!this.isAnchorReached && this.screensRead !== null) {
-      this.screensRead = 0;
+    if (!this.isAnchorReached && this.partRead !== null) {
+      this.partRead = 0;
     }
     this.anchor = null;
     this.isAnchorReached = true;
@@ -1240,22 +1243,30 @@ class NovelPage extends PureComponent {
   }
 
   // A place that the list never reached stays saved until the reader has clearly
-  // read on from somewhere else, by a whole screen.
+  // read on from somewhere else: by a whole screen, or by half of a page that is
+  // too short for that.
+  getReadingDistance() {
+    return Math.max(
+      MIN_READING_DISTANCE,
+      Math.min(this.containerHeight, this.getScrollable() / 2),
+    );
+  }
+
   isSavedPlaceKept() {
-    return this.screensRead !== null && Math.abs(this.screensRead) < 1;
+    return this.partRead !== null && Math.abs(this.partRead) < 1;
   }
 
   trackReading(distance) {
-    if (this.screensRead === null) {
+    if (this.partRead === null) {
       return;
     }
     if (Math.abs(distance) >= this.containerHeight) {
       // Too far for one scroll event of the reader: it is a late command, and
       // where that leads to counts as little as the place where the list was. If
       // it was a fast fling after all, its slow end is long enough to count.
-      this.screensRead = 0;
+      this.partRead = 0;
     } else if (this.isSavedPlaceKept()) {
-      this.screensRead += distance / this.containerHeight;
+      this.partRead += distance / this.getReadingDistance();
     }
   }
 
@@ -1295,9 +1306,16 @@ class NovelPage extends PureComponent {
   };
 
   readScrollY(e) {
-    const { contentOffset } = (e && e.nativeEvent) || {};
+    const {
+      contentOffset,
+      contentSize = { height: this.contentHeight },
+      layoutMeasurement = { height: this.containerHeight },
+    } = (e && e.nativeEvent) || {};
     if (contentOffset) {
-      const distance = contentOffset.y - this.scrollY;
+      // iOS lets the text be pulled beyond its ends. That is not reading.
+      const maxScrollY = contentSize.height - layoutMeasurement.height;
+      const limit = (y) => Math.max(0, Math.min(y, maxScrollY));
+      const distance = limit(contentOffset.y) - limit(this.scrollY);
       this.scrollY = contentOffset.y;
       if (
         this.requestedScrollY !== null &&
@@ -1521,7 +1539,7 @@ class NovelPage extends PureComponent {
     const targetOffset = targetRatio * scrollable;
     if (Math.abs(dy) > ANCHOR_TOLERANCE) {
       // More than a tap: the reader chooses another place.
-      this.screensRead = null;
+      this.partRead = null;
     }
     const materializedScrollable = Math.max(
       0,
