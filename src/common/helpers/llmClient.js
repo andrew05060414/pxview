@@ -1,4 +1,5 @@
 import RNFetchBlob from 'react-native-blob-util';
+import { CANCEL } from 'redux-saga';
 import { getBookmarkItemKey } from './bookmarkItemKey';
 
 const DEFAULT_TIMEOUT_MS = 60000;
@@ -47,22 +48,29 @@ const defaultFetcher = (method, url, headers, body, timeoutMs) => {
   const timer = new Promise((resolve, reject) => {
     setTimeout(() => reject(new Error('LLM request timeout')), timeoutMs);
   });
-  return Promise.race([task, timer]);
+  const response = Promise.race([task, timer]);
+  response.cancel = () => task.cancel();
+  return response;
 };
 
-export const sendChatRequest = async (
+export const sendChatRequest = (
   config,
   messages,
   options,
   { fetcher = defaultFetcher, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
 ) => {
   const { url, headers, body } = buildChatRequest(config, messages, options);
-  const res = await fetcher('POST', url, headers, body, timeoutMs);
-  const { status } = res.info();
-  if (!status || status < 200 || status >= 300) {
-    throw new Error(`LLM request failed with status ${status}`);
-  }
-  return JSON.parse(res.text());
+  const task = fetcher('POST', url, headers, body, timeoutMs);
+  const response = task.then((res) => {
+    const { status } = res.info();
+    if (!status || status < 200 || status >= 300) {
+      throw new Error(`LLM request failed with status ${status}`);
+    }
+    return JSON.parse(res.text());
+  });
+  // Called by redux-saga when the saga that waits for the answer is stopped.
+  response[CANCEL] = () => task.cancel();
+  return response;
 };
 
 // Prompt contract for P5 auto-classification: the model must answer with a

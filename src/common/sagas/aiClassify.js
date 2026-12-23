@@ -142,7 +142,7 @@ export function* handleClassifyBookmarks() {
 export function* watchAiClassify() {
   while (true) {
     yield take(CLASSIFICATIONS.CLASSIFY_START);
-    // Losing the race also drops the answer to the request in flight.
+    // Losing the race also aborts the request in flight.
     yield race({
       classify: call(handleClassifyBookmarks),
       stop: take([
