@@ -8,6 +8,7 @@ class NovelItem extends Component {
   shouldComponentUpdate(nextProps) {
     const {
       item: prevItem,
+      index: prevIndex,
       isHighlight: prevIsHighlight,
       isMute: prevIsMute,
       isShowLikeCount: prevIsShowLikeCount,
@@ -17,6 +18,7 @@ class NovelItem extends Component {
     } = this.props;
     const {
       item,
+      index,
       isHighlight,
       isMute,
       isShowLikeCount,
@@ -32,6 +34,7 @@ class NovelItem extends Component {
     return (
       prevItem.is_bookmarked !== item.is_bookmarked ||
       prevItem.user.is_followed !== item.user.is_followed ||
+      prevIndex !== index || // onPressItem opens the item at this index
       prevIsHighlight !== isHighlight ||
       prevIsMute !== isMute ||
       prevIsShowLikeCount !== isShowLikeCount ||

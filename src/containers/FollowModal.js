@@ -28,6 +28,10 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 20,
   },
+  retryButton: {
+    padding: 10,
+    alignItems: 'center',
+  },
   titleContainer: {
     padding: 10,
   },
@@ -114,6 +118,11 @@ class FollowModal extends Component {
     this.handleOnModalClose();
   };
 
+  handleOnPressRetry = () => {
+    const { userId, fetchUserFollowDetail } = this.props;
+    fetchUserFollowDetail(userId);
+  };
+
   handleOnModalClose = () => {
     const { closeModal } = this.props;
     closeModal();
@@ -137,6 +146,9 @@ class FollowModal extends Component {
       theme,
     } = this.props;
     const { isPrivate } = this.state;
+    // Saving an existing follow replaces its visibility, so it has to be known
+    // first. A new follow has nothing to lose.
+    const canSave = loaded || !isFollow;
     return (
       <Modal
         animationType="fade"
@@ -164,15 +176,25 @@ class FollowModal extends Component {
                       <Loader />
                     </View>
                   )}
-                  {loaded && (
+                  {!loading && !loaded && (
+                    <PXTouchable
+                      style={styles.retryButton}
+                      onPress={this.handleOnPressRetry}
+                    >
+                      <Text>{i18n.retry}</Text>
+                    </PXTouchable>
+                  )}
+                  {!loading && (
                     <View>
-                      <View style={styles.form}>
-                        <Text>{i18n.private}</Text>
-                        <Switch
-                          onValueChange={this.handleOnChangeIsPrivate}
-                          value={isPrivate}
-                        />
-                      </View>
+                      {canSave && (
+                        <View style={styles.form}>
+                          <Text>{i18n.private}</Text>
+                          <Switch
+                            onValueChange={this.handleOnChangeIsPrivate}
+                            value={isPrivate}
+                          />
+                        </View>
+                      )}
                       {isFollow ? (
                         <View style={styles.actionContainer}>
                           <PXTouchable
@@ -186,17 +208,19 @@ class FollowModal extends Component {
                           >
                             <Text>{i18n.followRemove}</Text>
                           </PXTouchable>
-                          <PXTouchable
-                            hitSlop={{
-                              top: 20,
-                              left: 20,
-                              bottom: 20,
-                              right: 20,
-                            }}
-                            onPress={this.handleOnPressFollowButton}
-                          >
-                            <Text>{i18n.follow}</Text>
-                          </PXTouchable>
+                          {canSave && (
+                            <PXTouchable
+                              hitSlop={{
+                                top: 20,
+                                left: 20,
+                                bottom: 20,
+                                right: 20,
+                              }}
+                              onPress={this.handleOnPressFollowButton}
+                            >
+                              <Text>{i18n.follow}</Text>
+                            </PXTouchable>
+                          )}
                         </View>
                       ) : (
                         <View style={styles.actionWithoutRemoveButtonContainer}>

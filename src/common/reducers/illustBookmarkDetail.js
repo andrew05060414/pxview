@@ -29,7 +29,7 @@ export default function illustBookmarkDetail(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: true,
+        loaded: false,
       };
     default:
       return state;

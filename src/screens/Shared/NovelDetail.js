@@ -24,6 +24,7 @@ import PXBottomSheetButton from '../../components/PXBottomSheetButton';
 import PXBottomSheetCancelButton from '../../components/PXBottomSheetCancelButton';
 import BookmarkNovelButton from '../../components/BookmarkNovelButton';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import PXTouchable from '../../components/PXTouchable';
 import PXThumbnail from '../../components/PXThumbnail';
 import HeaderInfoButton from '../../components/HeaderInfoButton';
@@ -133,8 +134,8 @@ class NovelDetail extends Component {
     if (
       novelId &&
       isFromDeepLink &&
-      novelDetail?.loaded !== prevNovelDetail?.loaded &&
-      novelDetail?.item
+      novelDetail?.item &&
+      novelDetail.item !== prevNovelDetail?.item
     ) {
       // only add browsing history if item is loaded for novel that open from deep link
       addBrowsingHistoryNovels(novelId);
@@ -225,6 +226,11 @@ class NovelDetail extends Component {
   handleOnPressHeaderBackButton = () => {
     const { goBack } = this.props.navigation;
     goBack();
+  };
+
+  handleOnPressRetry = () => {
+    const { novelId, fetchNovelDetail } = this.props;
+    fetchNovelDetail(novelId);
   };
 
   handleOnPressOpenMenuBottomSheet = () => {
@@ -400,15 +406,27 @@ class NovelDetail extends Component {
     );
   };
 
+  renderLoadFailed = () => (
+    <View style={styles.content}>
+      <PXHeader
+        darkTheme
+        withShadow
+        showBackButton
+        onPressBackButton={this.handleOnPressHeaderBackButton}
+      />
+      <LoadFailedView onRetry={this.handleOnPressRetry} />
+    </View>
+  );
+
   renderMainContent() {
-    const { items, item, index, isFromDeepLink } = this.props;
+    const { items, item, index, isFromDeepLink, novelDetail } = this.props;
     const { mounting } = this.state;
     if (mounting) {
       return <Loader />;
     }
     if (isFromDeepLink) {
       if (!item) {
-        return <Loader />;
+        return novelDetail?.loading ? <Loader /> : this.renderLoadFailed();
       }
       return (
         <PXViewPager

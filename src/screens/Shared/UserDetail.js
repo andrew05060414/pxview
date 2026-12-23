@@ -30,6 +30,7 @@ import PXBottomSheetButton from '../../components/PXBottomSheetButton';
 import PXBottomSheetCancelButton from '../../components/PXBottomSheetCancelButton';
 import HeaderMenuButton from '../../components/HeaderMenuButton';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import withWindowWidth from '../../components/withWindowWidth';
 import * as userDetailActionCreators from '../../common/actions/userDetail';
 import * as userIllustsActionCreators from '../../common/actions/userIllusts';
@@ -606,7 +607,8 @@ class UserDetail extends Component {
           showBackButton
           onPressBackButton={this.handleOnPressHeaderBackButton}
         />
-        {(!item || (!loaded && loading)) && <Loader />}
+        {loading && (!item || !loaded) && <Loader />}
+        {!loading && !item && <LoadFailedView onRetry={this.fetchUserInfos} />}
         {item ? (
           <ScrollView
             onScroll={this.handleOnScroll}
