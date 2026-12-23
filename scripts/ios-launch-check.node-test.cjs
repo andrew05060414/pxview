@@ -100,7 +100,17 @@ case "$2" in
   create) echo FAKE-UDID ;;
   get_app_container) echo "$FAKE_DIR/container" ;;
   spawn) echo "PxViewR: some error" ;;
-  io) if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6" ;;
+  io)
+    name="$(basename "$6" .png)"
+    case " $FAKE_SCREENSHOTS " in
+      *" $name:error "*) echo partial >"$6"; echo "no display" >&2; exit 1 ;;
+      *" $name:empty "*) : >"$6"; exit ;;
+      *" $name:missing "*) exit ;;
+      *" $name:error-once "*)
+        [ -e "$FAKE_DIR/failed" ] || { touch "$FAKE_DIR/failed"; exit 1; } ;;
+    esac
+    if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6"
+    ;;
   launch)
     echo x >>"$FAKE_DIR/launches.txt"
     screen="\${7:-login}"
@@ -125,9 +135,26 @@ case "$2" in
 esac
 `;
 
+const ARTIFACTS = [
+  'app.log',
+  'app.png',
+  'backup.png',
+  'detail.png',
+  'home.png',
+  'images_viewer.png',
+  'login.png',
+  'search.png',
+  'settings.png',
+  'summary.txt',
+];
+
 const hasSh = spawnSync('sh', ['-c', ':']).status === 0;
 
-const runCheck = (t, env = {}, { withBundle = true } = {}) => {
+const runCheck = (
+  t,
+  env = {},
+  { withBundle = true, oldFiles = [], withCmp = true } = {},
+) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxview-ios-launch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const at = (...names) => path.join(dir, ...names);
@@ -135,6 +162,7 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
     ['bin'],
     ['container', 'Library', 'Caches'],
     ['home', 'Library', 'Logs', 'DiagnosticReports'],
+    ['out'],
     ['PxViewR.app', 'Frameworks', 'React.framework'],
   ].forEach((names) => fs.mkdirSync(at(...names), { recursive: true }));
   fs.writeFileSync(at('PxViewR.app', 'Info.plist'), '');
@@ -153,6 +181,8 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
   );
   fake('codesign', '#!/bin/sh\necho "codesign $*" >>"$FAKE_DIR/calls.txt"\n');
   fake('xattr', '#!/bin/sh\n');
+  if (!withCmp) fake('cmp', '#!/bin/sh\nexit 2\n');
+  oldFiles.forEach((name) => fs.writeFileSync(at('out', name), 'old'));
 
   const result = spawnSync(
     'sh',
@@ -166,6 +196,7 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
         FAKE_DIR: dir,
         FAKE_BLANK: '',
         FAKE_CRASH: 'none',
+        FAKE_SCREENSHOTS: '',
         FAKE_STUCK: 'none',
         PXVIEW_IOS_SCREEN_TIMEOUT: '2',
         PXVIEW_IOS_SETTLE_SECONDS: '0.2',
@@ -186,21 +217,15 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
 };
 
 test('passes when every screen shows up', { skip: !hasSh }, (t) => {
-  const { status, output, artifacts, calls } = runCheck(t);
+  const { status, output, artifacts, summary, calls } = runCheck(t);
 
   assert.equal(status, 0, output);
-  assert.deepEqual(artifacts, [
-    'app.log',
-    'app.png',
-    'backup.png',
-    'detail.png',
-    'home.png',
-    'images_viewer.png',
-    'login.png',
-    'search.png',
-    'settings.png',
-    'summary.txt',
-  ]);
+  assert.deepEqual(artifacts, ARTIFACTS);
+  // says what was checked, and no more
+  assert.match(summary, /ok {4}app: the process stayed alive .*not checked/);
+  assert.match(summary, /ok {4}login: opened Auth\n/);
+  assert.match(summary, /ok {4}home: opened Main\/Recommended\n/);
+  assert.match(summary, /Real app: the process stayed alive, .*not checked/);
   assert.match(
     calls,
     /-replace CFBundleIdentifier -string com\.utopia\.pxviewr\.exp/,
@@ -252,4 +277,56 @@ test('refuses an app without its JavaScript', { skip: !hasSh }, (t) => {
 
   assert.equal(status, 1);
   assert.match(summary, /no main\.jsbundle/);
+});
+
+test('fails without a screenshot', { skip: !hasSh }, (t) => {
+  const { status, output, summary, artifacts } = runCheck(
+    t,
+    { FAKE_SCREENSHOTS: 'app:missing login:error home:empty' },
+    { oldFiles: ARTIFACTS },
+  );
+
+  assert.equal(status, 1);
+  ['app', 'login', 'home'].forEach((name) => {
+    assert.match(summary, new RegExp(`FAIL {2}${name}: no screenshot`));
+    assert.ok(!artifacts.includes(`${name}.png`));
+  });
+  assert.match(output, /no display/); // the reason that simctl gave
+  assert.match(summary, /ok {4}search/);
+});
+
+test('takes a failed screenshot once more', { skip: !hasSh }, (t) => {
+  const { status, output, summary, artifacts } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'login:error-once',
+  });
+
+  assert.equal(status, 0, output);
+  assert.match(summary, /ok {4}login/);
+  assert.deepEqual(artifacts, ARTIFACTS);
+});
+
+test('fails when screenshots cannot be compared', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {}, { withCmp: false });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}home: cannot compare/);
+});
+
+test('removes the files of an earlier run only', { skip: !hasSh }, (t) => {
+  const { status, artifacts } = runCheck(
+    t,
+    {},
+    {
+      withBundle: false, // stops before it writes any of them again
+      oldFiles: [
+        ...ARTIFACTS,
+        'CoreSimulator.log',
+        'PxViewR-0.ips',
+        'something-else.png',
+      ],
+    },
+  );
+
+  assert.equal(status, 1);
+  assert.deepEqual(artifacts, ['something-else.png', 'summary.txt']);
 });

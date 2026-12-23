@@ -5,8 +5,11 @@
 #
 # It creates its own simulator, starts the app, opens the test screens that
 # need no login, and deletes the simulator again. It fails when the app
-# crashes, or when a screen does not show up. Screenshots, the app's log,
-# crash reports and summary.txt end up in output-dir.
+# crashes, when a test screen does not open or looks exactly like the one
+# before, and when there is no screenshot to tell. Only the test app reports
+# its screen: of the real app, only the process is checked. Screenshots, the
+# app's log, crash reports and summary.txt end up in output-dir, in place of
+# those of an earlier run.
 #
 # PXVIEW_IOS_SIMULATOR="iPhone 15" picks another device type.
 set -u
@@ -109,6 +112,17 @@ launch() {
   return 1
 }
 
+# take_screenshot <file>: fails unless simctl wrote the file just now
+take_screenshot() {
+  rm -f "$1" &&
+    with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$1" >"$work_dir/screenshot.log" 2>&1 &&
+    [ -s "$1" ] && return
+  echo "simctl screenshot failed:"
+  cat "$work_dir/screenshot.log"
+  rm -f "$1"
+  return 1
+}
+
 is_alive() {
   kill -0 "$app_pid" 2>/dev/null
 }
@@ -151,18 +165,30 @@ check() {
     print_log_errors
     return
   fi
-  with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$screenshot" >/dev/null 2>&1 ||
-    say "WARN  $name: no screenshot"
+  # simctl is known to fail at this now and then
+  captured=yes
+  take_screenshot "$screenshot" || { sleep 2 && take_screenshot "$screenshot"; } || captured=""
 
   if [ "${shown%%/*}" != "$expected" ]; then
     fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"
     print_log_errors
-  elif [ -n "$expected" ] && [ -n "$previous_screenshot" ] && cmp -s "$previous_screenshot" "$screenshot"; then
-    fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn"
+  elif [ -z "$captured" ]; then
+    fail "$name: no screenshot, simctl failed twice"
+  elif [ -z "$expected" ]; then
+    say "ok    $name: the process stayed alive (what it shows is not checked)"
   else
-    say "ok    $name"
+    compared=1
+    if [ -n "$previous_screenshot" ]; then
+      cmp -s "$previous_screenshot" "$screenshot"
+      compared=$?
+    fi
+    case $compared in
+      0) fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn" ;;
+      1) say "ok    $name: opened $shown" ;;
+      *) fail "$name: cannot compare the screenshot with $previous_screenshot" ;;
+    esac
   fi
-  [ -n "$expected" ] && previous_screenshot="$screenshot"
+  [ -n "$expected" ] && [ -n "$captured" ] && previous_screenshot="$screenshot"
 }
 
 if [ -z "$APP_PATH" ]; then
@@ -170,7 +196,7 @@ if [ -z "$APP_PATH" ]; then
   exit 2
 fi
 mkdir -p "$OUTPUT_DIR"
-OUTPUT_DIR="$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)"
+OUTPUT_DIR="$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)" || exit 1
 : >"$OUTPUT_DIR/summary.txt"
 work_dir="$(mktemp -d)"
 launch_marker="$work_dir/launched"
@@ -178,6 +204,15 @@ start_marker="$work_dir/started"
 touch "$start_marker"
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
+
+# Nothing of an earlier run may pass for a result of this one. By name, since
+# the folder can hold other files too.
+(
+  cd "$OUTPUT_DIR" &&
+    rm -f app.log CoreSimulator.log "$PROCESS_NAME"*.ips \
+      app.png login.png home.png search.png detail.png images_viewer.png \
+      settings.png backup.png
+) || stop "cannot remove the files of an earlier run"
 
 [ -f "$APP_PATH/Info.plist" ] || stop "$APP_PATH is not a built app"
 # Without it the app waits for a Metro server that does not exist.
@@ -251,4 +286,5 @@ if [ "$failures" -gt 0 ]; then
   say "$failures failed, see $OUTPUT_DIR"
   exit 1
 fi
-say "All screens work"
+say "Real app: the process stayed alive, what it shows was not checked"
+say "Test app: opened every screen listed above, no two in a row look the same"

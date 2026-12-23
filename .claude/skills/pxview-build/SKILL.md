@@ -45,7 +45,7 @@ Release builds default to the repository keystore so updated APKs overwrite-inst
 
 ## Running on iOS
 
-- Launch check (any Mac, after a Release simulator build): `sh ./scripts/ios-launch-check.sh ios/build/Build/Products/Release-iphonesimulator/PxViewR.app`. It opens the login screen and the login-free test screens in a temporary simulator and fails on a crash, a stuck splash screen or a blank screen.
+- Launch check (any Mac, after a Release simulator build): `sh ./scripts/ios-launch-check.sh ios/build/Build/Products/Release-iphonesimulator/PxViewR.app`. In a temporary simulator it starts the real app and checks only that its process stays alive (see `app.png` for what it shows). Then it opens the login screen and the login-free test screens in a copy with the `.exp` bundle id, and fails on a crash, a stuck splash screen, a screen that looks exactly like the one before, or a missing screenshot. Output: `ios-launch-check/`; every run replaces the files of the one before.
 - Test screens need the bundle id `com.utopia.pxviewr.exp` and the launch argument `-test_screen <name>` (names in `src/common/helpers/expTestHarness.js`, same as `--es test_screen` on Android).
 - Real iPhone: no signing team is stored in the project. Open `ios/PxViewR.xcworkspace`, choose a team under Signing & Capabilities (a free Apple ID needs a bundle id of its own and must reinstall every 7 days), select the Release configuration and run.
 
