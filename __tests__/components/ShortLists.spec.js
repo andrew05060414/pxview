@@ -397,3 +397,20 @@ describe.each(lists)('a list of %s', (_name, List, dataProp) => {
     list.close();
   });
 });
+
+describe('a list whose pages take many requests', () => {
+  it('loads one page by itself, then one for each press', () => {
+    const list = openList(NovelList, 'data', { maxAutoPages: 1 });
+    list.receive(1);
+    expect(list.requests).toEqual(['page-2']);
+    list.receive(1);
+    expect(list.requests).toEqual(['page-2']);
+
+    list.pressViewMore();
+    expect(list.requests).toEqual(pages(2, 3));
+    list.receive(1);
+    expect(list.requests).toEqual(pages(2, 3));
+    expect(list.find('ViewMoreButton')).toHaveLength(1);
+    list.close();
+  });
+});

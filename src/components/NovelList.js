@@ -122,6 +122,7 @@ export class NovelList extends Component {
       onEndReachedThreshold,
       showsVerticalScrollIndicator,
       maxItems,
+      maxAutoPages,
       theme,
       innerRef,
       firstPageCount,
@@ -151,6 +152,7 @@ export class NovelList extends Component {
             }}
             page={data}
             maxItems={maxItems}
+            maxAutoPages={maxAutoPages}
             data={
               maxItems && items && items.length
                 ? items.slice(0, maxItems)

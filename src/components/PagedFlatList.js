@@ -25,7 +25,8 @@ const styles = StyleSheet.create({
  * Pages that nobody scrolled for are limited, then a button asks for more.
  *
  * `page` is the state of the list: nextUrl, loading and error. A new first page
- * needs a new key, see useFirstPageCount.
+ * needs a new key, see useFirstPageCount. `maxAutoPages` is for lists whose
+ * pages take more than one request.
  */
 class PagedFlatList extends Component {
   state = { pausedUrl: null };
@@ -87,12 +88,13 @@ class PagedFlatList extends Component {
       page: { nextUrl, loading, error },
       loadMoreItems,
       maxItems,
+      maxAutoPages = MAX_AUTO_PAGES,
     } = this.props;
     const { pausedUrl } = this.state;
     if (!nextUrl || loading || this.isRequested || !loadMoreItems || maxItems) {
       return;
     }
-    if (this.autoPageCount >= MAX_AUTO_PAGES || (error && !canRetry)) {
+    if (this.autoPageCount >= maxAutoPages || (error && !canRetry)) {
       if (pausedUrl !== nextUrl) {
         this.setState({ pausedUrl: nextUrl });
       }
