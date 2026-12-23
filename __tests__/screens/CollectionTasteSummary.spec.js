@@ -5,6 +5,7 @@ import { combineReducers, createStore } from 'redux';
 import { Provider } from 'react-redux';
 import { Button } from 'react-native-paper';
 import CollectionStats from '../../src/screens/MyPage/MyCollection/CollectionStats';
+import en from '../../src/common/constants/strings/en.json';
 import bookmarkLibrary from '../../src/common/reducers/bookmarkLibrary';
 import classifications from '../../src/common/reducers/classifications';
 
@@ -52,7 +53,7 @@ test('says why the taste summary failed for a saved http address', async () => {
 
   expect(alert).toHaveBeenCalledWith(
     'aiSettingsTitle',
-    expect.stringContaining('HTTPS'),
+    expect.stringContaining(en.aiSettingsHttpsRequired),
   );
   await act(async () => tree.unmount());
 });

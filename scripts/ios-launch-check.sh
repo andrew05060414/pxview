@@ -99,6 +99,8 @@ launch() {
   app_pid=""
   touch "$launch_marker"
   for attempt in 1 2 3; do
+    # A failed attempt may still have written the route marker.
+    rm -f "$shown_screen_file"
     # prints "<bundle id>: <pid>"; a simulated app is a normal process here
     launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$@")"
     app_pid="$(printf '%s\n' "$launched" | sed -n 's/^.*: \([0-9][0-9]*\)$/\1/p')"
@@ -106,6 +108,17 @@ launch() {
     echo "simctl launch failed (attempt $attempt)"
     sleep 5
   done
+  return 1
+}
+
+# take_screenshot <file>: fails unless simctl wrote the file just now
+take_screenshot() {
+  rm -f "$1" &&
+    with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$1" >"$work_dir/screenshot.log" 2>&1 &&
+    [ -s "$1" ] && return
+  echo "simctl screenshot failed:"
+  cat "$work_dir/screenshot.log"
+  rm -f "$1"
   return 1
 }
 
@@ -151,37 +164,51 @@ check() {
     print_log_errors
     return
   fi
-  # A job may reuse its output directory. Only this run's capture is evidence.
+  # simctl is known to fail at this now and then; retry once.
+  captured=yes
   capture="$work_dir/$name.png"
-  if ! with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$capture" >/dev/null 2>&1 ||
-    [ ! -f "$capture" ] || [ ! -s "$capture" ] ||
-    [ -e "$screenshot" ] || [ -L "$screenshot" ] ||
-    ! mv "$capture" "$screenshot" || [ ! -f "$screenshot" ] || [ ! -s "$screenshot" ]; then
-    fail "$name: could not capture a nonempty screenshot"
-    return
-  fi
+  take_screenshot "$capture" || { sleep 2 && take_screenshot "$capture"; } || captured=""
 
-  # The app may have left the expected screen after the initial check.
-  [ "${shown%%/*}" = "$expected" ] && shown="$(cat "$shown_screen_file" 2>/dev/null)"
-  if [ -z "$expected" ]; then
-    say "ok    $name: process alive; release screen not verified"
-    return
-  fi
-  if [ "${shown%%/*}" != "$expected" ]; then
-    fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"
+  # The process must still be alive after the screenshot was captured.
+  if ! is_alive; then
+    fail "$name: the app crashed"
+    waited=0
+    while [ -z "$(new_crash_reports "$launch_marker")" ] && [ "$waited" -lt "$CRASH_REPORT_TIMEOUT" ]; do
+      sleep 1
+      waited=$((waited + 1))
+    done
+    print_crashes "$launch_marker"
     print_log_errors
     return
   fi
-  if [ -n "$previous_screenshot" ]; then
+
+  if [ -n "$captured" ] && [ ! -s "$capture" ]; then
+    captured=""
+  fi
+  if [ -n "$captured" ]; then
+    mv "$capture" "$screenshot" || captured=""
+  fi
+
+  # The app may have left the expected screen after the screenshot.
+  [ "${shown%%/*}" = "$expected" ] && shown="$(cat "$shown_screen_file" 2>/dev/null)"
+  if [ "${shown%%/*}" != "$expected" ]; then
+    fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"
+    print_log_errors
+  elif [ -z "$captured" ]; then
+    fail "$name: could not capture a nonempty screenshot"
+  elif [ -z "$expected" ]; then
+    say "ok    $name: process alive; release screen not verified"
+  elif [ -n "$previous_screenshot" ]; then
     cmp -s "$previous_screenshot" "$screenshot"
     case $? in
-      0) fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn"; return ;;
-      1) ;;  # different
-      *) fail "$name: could not compare screenshots"; return ;;
+      0) fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn" ;;
+      1) say "ok    $name: opened $shown" ;;
+      *) fail "$name: could not compare screenshots" ;;
     esac
+  else
+    say "ok    $name: opened $shown"
   fi
-  say "ok    $name"
-  previous_screenshot="$screenshot"
+  [ -n "$expected" ] && [ -n "$captured" ] && previous_screenshot="$screenshot"
 }
 
 if [ -z "$APP_PATH" ]; then

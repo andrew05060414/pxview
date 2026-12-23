@@ -100,7 +100,7 @@ jobs:
         run: node scripts/jest-gate.js
 
       - name: Test APK selection, build-slot and iOS launch-check scripts
-        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs scripts/ios-launch-check.node-test.cjs
+        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs scripts/ios-launch-check.node-test.cjs scripts/build-ios-ipa.node-test.cjs
 
   android-release:
     name: Android Release APK

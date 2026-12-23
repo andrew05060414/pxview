@@ -93,6 +93,14 @@ test('names the reason of a crash', () => {
 });
 
 const FAKE_XCRUN = `#!/bin/sh
+# prints its pid; waits for it, else it could stay as a zombie when it dies
+start_app() {
+  sleep 20 >/dev/null 2>&1 &
+  echo $!
+  exec >/dev/null 2>&1
+  wait
+}
+shown_screen="$FAKE_DIR/container/Library/Caches/exp-shown-screen.txt"
 echo "$*" >>"$FAKE_DIR/calls.txt"
 [ "$1" = --sdk ] && { echo 18.5; exit; }
 case "$2" in
@@ -101,6 +109,16 @@ case "$2" in
   get_app_container) echo "$FAKE_DIR/container" ;;
   spawn) echo "PxViewR: some error" ;;
   io)
+    name="$(basename "$6" .png)"
+    case " $FAKE_SCREENSHOTS " in
+      *" $name:error "*) echo partial >"$6"; echo "no display" >&2; exit 1 ;;
+      *" $name:empty "*) : >"$6"; exit ;;
+      *" $name:missing "*) exit ;;
+      *" $name:error-once "*)
+        [ -e "$FAKE_DIR/failed" ] || { touch "$FAKE_DIR/failed"; exit 1; } ;;
+      *" $name:app-dies "*) kill -9 "$(cat "$FAKE_DIR/pid")" ;;
+      *" $name:app-leaves "*) printf Main/Recommended >"$shown_screen" ;;
+    esac
     if [ "\${6##*/}" = login.png ]; then
       case "$FAKE_CAPTURE" in
         error) exit 1 ;;
@@ -108,18 +126,26 @@ case "$2" in
         missing) exit 0 ;;
       esac
     fi
-    if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6" ;;
+    if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6"
+    ;;
   launch)
     echo x >>"$FAKE_DIR/launches.txt"
     screen="\${7:-login}"
     [ "$5" = com.utopia.pxviewr ] && screen=app
     if [ "$screen" = "$FAKE_CRASH" ]; then
       true &
+      pid=$!
       cp "$FAKE_DIR/crash.ips" "$HOME/Library/Logs/DiagnosticReports/PxViewR-1.ips"
     else
-      sleep 20 >/dev/null 2>&1 &
+      pid="$(start_app &)"
     fi
-    echo "$5: $!"
+    echo "$pid" >"$FAKE_DIR/pid"
+    # simctl fails the first time, although the app opens the screen
+    if [ "$screen" = "$FAKE_FAILED_LAUNCH" ] && mkdir "$FAKE_DIR/failed-launch" 2>/dev/null; then
+      FAKE_STUCK=none
+    else
+      echo "$5: $pid"
+    fi
     case "$screen" in
       "$FAKE_STUCK") exit ;;
       login) route=Auth ;;
@@ -128,7 +154,7 @@ case "$2" in
       images_viewer) route=ImagesViewer ;;
       *) route="$(printf %s "$screen" | cut -c 1 | tr a-z A-Z)$(printf %s "$screen" | cut -c 2-)" ;;
     esac
-    [ "$screen" = app ] || printf %s "$route" >"$FAKE_DIR/container/Library/Caches/exp-shown-screen.txt"
+    [ "$screen" = app ] || printf %s "$route" >"$shown_screen"
     ;;
 esac
 `;
@@ -269,6 +295,60 @@ test('fails when the real app crashes at once', { skip: !hasSh }, (t) => {
 
   assert.equal(status, 1);
   assert.match(summary, /FAIL {2}app: the app crashed/);
+});
+
+test('fails when the app dies before its screenshot', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'app:app-dies backup:app-dies',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}app: the app crashed/);
+  assert.match(summary, /FAIL {2}backup: the app crashed/);
+});
+
+test('fails when the app leaves the screen again', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'detail:app-leaves',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}detail: expected the screen Detail.*Main\/Recommended/);
+});
+
+test('ignores the screen of a failed launch', { skip: !hasSh }, (t) => {
+  const { status, output, summary } = runCheck(t, {
+    FAKE_FAILED_LAUNCH: 'login',
+    FAKE_STUCK: 'login',
+  });
+
+  assert.match(output, /simctl launch failed \(attempt 1\)/);
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
+});
+
+test('fails without a screenshot', { skip: !hasSh }, (t) => {
+  const { status, output, summary, artifacts } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'app:missing login:error home:empty',
+  });
+
+  assert.equal(status, 1);
+  ['app', 'login', 'home'].forEach((name) => {
+    assert.match(summary, new RegExp(`FAIL {2}${name}: could not capture`));
+    assert.ok(!artifacts.includes(`${name}.png`));
+  });
+  assert.match(output, /no display/);
+  assert.match(summary, /ok {4}search/);
+});
+
+test('takes a failed screenshot once more', { skip: !hasSh }, (t) => {
+  const { status, output, summary, artifacts } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'login:error-once',
+  });
+
+  assert.equal(status, 0, output);
+  assert.match(summary, /ok {4}login/);
+  assert.ok(artifacts.includes('login.png'));
 });
 
 test('fails when a screen never shows up', { skip: !hasSh }, (t) => {
