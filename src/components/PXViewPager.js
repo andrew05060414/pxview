@@ -11,7 +11,25 @@ const LIST_WINDOW_SIZE = 3;
 class PXViewPager extends Component {
   state = {
     isMounted: false,
+    items: this.props.items,
+    pagerKey: 0,
   };
+
+  static getDerivedStateFromProps({ items, keyExtractor }, state) {
+    if (items === state.items) {
+      return null;
+    }
+    // The Android pager keeps the current page when pages are added at the end.
+    // Any other change can move or remove that page, so start over at `index`.
+    const isOnlyAppended = state.items.every(
+      (item, i) =>
+        i < items.length && keyExtractor(items[i], i) === keyExtractor(item, i),
+    );
+    return {
+      items,
+      pagerKey: isOnlyAppended ? state.pagerKey : state.pagerKey + 1,
+    };
+  }
 
   componentDidMount() {
     this.setState({
@@ -68,7 +86,7 @@ class PXViewPager extends Component {
       theme,
       windowWidth,
     } = this.props;
-    const { isMounted } = this.state;
+    const { isMounted, pagerKey } = this.state;
     const currentWidth = windowWidth || globalStyleVariables.getWindowWidth();
     if (Platform.OS === 'android') {
       if (!isMounted) {
@@ -77,7 +95,7 @@ class PXViewPager extends Component {
       return (
         <ViewPager
           ref={viewPagerRef}
-          key={`pxViewPager-${items.length}`} // https://github.com/facebook/react-native/issues/4775
+          key={`pxViewPager-${pagerKey}`}
           initialPage={index}
           style={[
             globalStyles.container,
