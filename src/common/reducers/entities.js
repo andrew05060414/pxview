@@ -9,6 +9,84 @@ import {
   AUTH_LOGOUT,
 } from '../constants/actionTypes';
 
+const FLAGS = {
+  illusts: 'is_bookmarked',
+  novels: 'is_bookmarked',
+  users: 'is_followed',
+};
+
+const setFlag = (state, type, id, value) => {
+  const flag = FLAGS[type];
+  const item = state[type][id];
+  const nextState =
+    item[flag] === value
+      ? state
+      : {
+          ...state,
+          [type]: { ...state[type], [id]: { ...item, [flag]: value } },
+        };
+  const profile = type === 'users' && state.userProfiles[id];
+  if (!profile || profile.user[flag] === value) {
+    return nextState;
+  }
+  return {
+    ...nextState,
+    userProfiles: {
+      ...state.userProfiles,
+      [id]: { ...profile, user: { ...profile.user, [flag]: value } },
+    },
+  };
+};
+
+// Shows the change at once. Until Pixiv answers, pendingFlags keeps the value
+// it is known to hold (saved) and the open requests in the order of the taps.
+const requestFlag = (state, type, id, value, request) => {
+  if (!state[type][id]) {
+    return state;
+  }
+  const key = `${type}:${id}`;
+  const pending = state.pendingFlags[key] || {
+    type,
+    id,
+    saved: state[type][id][FLAGS[type]],
+    requests: [],
+  };
+  return {
+    ...setFlag(state, type, id, value),
+    pendingFlags: {
+      ...state.pendingFlags,
+      [key]: {
+        ...pending,
+        requests: [...pending.requests, { request, value }],
+      },
+    },
+  };
+};
+
+const answerFlag = (state, type, id, { meta }, isAccepted) => {
+  const key = `${type}:${id}`;
+  const { [key]: pending, ...pendingFlags } = state.pendingFlags;
+  const index = pending
+    ? pending.requests.findIndex(({ request }) => request === meta?.request)
+    : -1;
+  if (index === -1) {
+    // Outdated: a later tap was accepted, or the user has logged out.
+    return state;
+  }
+  const saved = isAccepted
+    ? pending.requests[index].value
+    : meta.saved ?? pending.saved;
+  // What was tapped before an accepted request no longer matters.
+  const requests = pending.requests.filter((_, i) =>
+    isAccepted ? i > index : i !== index,
+  );
+  if (requests.length) {
+    pendingFlags[key] = { ...pending, saved, requests };
+  }
+  const shown = requests.length ? requests[requests.length - 1].value : saved;
+  return setFlag({ ...state, pendingFlags }, type, id, shown);
+};
+
 export default function entities(
   state = {
     illusts: {},
@@ -18,6 +96,7 @@ export default function entities(
     users: {},
     userPreviews: {},
     userProfiles: {},
+    pendingFlags: {},
   },
   action,
 ) {
@@ -31,125 +110,63 @@ export default function entities(
     // const t0 = performance.now();
     const newState = { ...state };
     Object.keys(action.payload.entities).forEach((type) => {
+      if (type === 'pendingFlags') {
+        // From REHYDRATE: no request survives a restart.
+        return;
+      }
       const entity = action.payload.entities[type];
       newState[type] = {
         ...newState[type],
         ...entity,
       };
     });
+    Object.keys(state.pendingFlags).forEach((key) => {
+      const pending = state.pendingFlags[key];
+      const { type, id } = pending;
+      const saved = action.payload.entities[type]?.[id]?.[FLAGS[type]];
+      if (typeof saved === 'boolean') {
+        newState.pendingFlags = {
+          ...newState.pendingFlags,
+          [key]: { ...pending, saved },
+        };
+      }
+    });
     // const t1 = performance.now();
     // console.log(`took ${t1 - t0} milliseconds.`);
     return newState;
   }
+  const { illustId, novelId, userId } = action.payload || {};
   switch (action.type) {
     case BOOKMARK_ILLUST.REQUEST:
-      if (!state.illusts[action.payload.illustId]) {
-        return state;
-      }
-      return {
-        ...state,
-        illusts: {
-          ...state.illusts,
-          [action.payload.illustId]: {
-            ...state.illusts[action.payload.illustId],
-            is_bookmarked: true,
-          },
-        },
-      };
+      return requestFlag(state, 'illusts', illustId, true, action);
     case UNBOOKMARK_ILLUST.REQUEST:
-      if (!state.illusts[action.payload.illustId]) {
-        return state;
-      }
-      return {
-        ...state,
-        illusts: {
-          ...state.illusts,
-          [action.payload.illustId]: {
-            ...state.illusts[action.payload.illustId],
-            is_bookmarked: false,
-          },
-        },
-      };
+      return requestFlag(state, 'illusts', illustId, false, action);
+    case BOOKMARK_ILLUST.SUCCESS:
+    case UNBOOKMARK_ILLUST.SUCCESS:
+      return answerFlag(state, 'illusts', illustId, action, true);
+    case BOOKMARK_ILLUST.FAILURE:
+    case UNBOOKMARK_ILLUST.FAILURE:
+      return answerFlag(state, 'illusts', illustId, action, false);
     case BOOKMARK_NOVEL.REQUEST:
-      if (!state.novels[action.payload.novelId]) {
-        return state;
-      }
-      return {
-        ...state,
-        novels: {
-          ...state.novels,
-          [action.payload.novelId]: {
-            ...state.novels[action.payload.novelId],
-            is_bookmarked: true,
-          },
-        },
-      };
+      return requestFlag(state, 'novels', novelId, true, action);
     case UNBOOKMARK_NOVEL.REQUEST:
-      if (!state.novels[action.payload.novelId]) {
-        return state;
-      }
-      return {
-        ...state,
-        novels: {
-          ...state.novels,
-          [action.payload.novelId]: {
-            ...state.novels[action.payload.novelId],
-            is_bookmarked: false,
-          },
-        },
-      };
+      return requestFlag(state, 'novels', novelId, false, action);
+    case BOOKMARK_NOVEL.SUCCESS:
+    case UNBOOKMARK_NOVEL.SUCCESS:
+      return answerFlag(state, 'novels', novelId, action, true);
+    case BOOKMARK_NOVEL.FAILURE:
+    case UNBOOKMARK_NOVEL.FAILURE:
+      return answerFlag(state, 'novels', novelId, action, false);
     case FOLLOW_USER.REQUEST:
-      if (!state.users[action.payload.userId]) {
-        return state;
-      }
-      return {
-        ...state,
-        users: {
-          ...state.users,
-          [action.payload.userId]: {
-            ...state.users[action.payload.userId],
-            is_followed: true,
-          },
-        },
-        userProfiles: state.userProfiles[action.payload.userId]
-          ? {
-              ...state.userProfiles,
-              [action.payload.userId]: {
-                ...state.userProfiles[action.payload.userId],
-                user: {
-                  ...state.userProfiles[action.payload.userId].user,
-                  is_followed: true,
-                },
-              },
-            }
-          : state.userProfiles,
-      };
+      return requestFlag(state, 'users', userId, true, action);
     case UNFOLLOW_USER.REQUEST:
-      if (!state.users[action.payload.userId]) {
-        return state;
-      }
-      return {
-        ...state,
-        users: {
-          ...state.users,
-          [action.payload.userId]: {
-            ...state.users[action.payload.userId],
-            is_followed: false,
-          },
-        },
-        userProfiles: state.userProfiles[action.payload.userId]
-          ? {
-              ...state.userProfiles,
-              [action.payload.userId]: {
-                ...state.userProfiles[action.payload.userId],
-                user: {
-                  ...state.userProfiles[action.payload.userId].user,
-                  is_followed: false,
-                },
-              },
-            }
-          : state.userProfiles,
-      };
+      return requestFlag(state, 'users', userId, false, action);
+    case FOLLOW_USER.SUCCESS:
+    case UNFOLLOW_USER.SUCCESS:
+      return answerFlag(state, 'users', userId, action, true);
+    case FOLLOW_USER.FAILURE:
+    case UNFOLLOW_USER.FAILURE:
+      return answerFlag(state, 'users', userId, action, false);
     case AUTH_LOGOUT.SUCCESS:
       return {
         ...state,
@@ -167,6 +184,7 @@ export default function entities(
           };
           return prev;
         }, {}),
+        pendingFlags: {},
       };
     default:
       return state;

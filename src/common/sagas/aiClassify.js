@@ -1,5 +1,9 @@
-import { takeEvery, call, put, select, delay } from 'redux-saga/effects';
-import { CLASSIFICATIONS } from '../constants/actionTypes';
+import { take, call, race, put, select, delay } from 'redux-saga/effects';
+import {
+  AUTH_LOGIN,
+  AUTH_LOGOUT,
+  CLASSIFICATIONS,
+} from '../constants/actionTypes';
 import {
   classifyProgress,
   classifyBatch,
@@ -10,6 +14,7 @@ import {
   sendChatRequest,
   extractJsonContent,
   buildClassificationMessages,
+  DEFAULT_MAX_BATCH,
 } from '../helpers/llmClient';
 import {
   getBookmarkItemKey,
@@ -102,7 +107,11 @@ export function* handleClassifyBookmarks() {
       return;
     }
 
-    const batchSize = Math.max(1, Math.min(aiSettings.maxBatchSize || 40, 50));
+    // One prompt never holds more than DEFAULT_MAX_BATCH items.
+    const batchSize = Math.max(
+      1,
+      Math.min(aiSettings.maxBatchSize || DEFAULT_MAX_BATCH, DEFAULT_MAX_BATCH),
+    );
     const total = unclassified.length;
     let done = 0;
 
@@ -131,5 +140,16 @@ export function* handleClassifyBookmarks() {
 }
 
 export function* watchAiClassify() {
-  yield takeEvery(CLASSIFICATIONS.CLASSIFY_START, handleClassifyBookmarks);
+  while (true) {
+    yield take(CLASSIFICATIONS.CLASSIFY_START);
+    // Losing the race also drops the answer to the request in flight.
+    yield race({
+      classify: call(handleClassifyBookmarks),
+      stop: take([
+        CLASSIFICATIONS.CLASSIFY_STOP,
+        AUTH_LOGOUT.SUCCESS,
+        AUTH_LOGIN.SUCCESS,
+      ]),
+    });
+  }
 }
