@@ -71,7 +71,14 @@ class PXBottomSheet extends Component {
   };
 
   handleOnCloseModal = () => {
-    this.setModalVisible(false);
+    const { onCancel } = this.props;
+    // The parent owns `visible`; closing behind its back would leave it true
+    // and the next open would change nothing.
+    if (onCancel) {
+      onCancel();
+    } else {
+      this.setModalVisible(false);
+    }
   };
 
   render() {
