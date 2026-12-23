@@ -43,6 +43,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tabHeaderScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
     padding: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#ccc',
