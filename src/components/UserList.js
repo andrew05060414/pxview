@@ -17,6 +17,7 @@ import FollowButtonContainer from '../containers/FollowButtonContainer';
 import IllustItem from './IllustItem';
 import NovelItem from './NovelItem';
 import { SCREENS } from '../common/constants';
+import { useFirstPageCount } from '../common/hooks';
 
 const AVATAR_SIZE = 50;
 const PREVIEW_COLUMNS = 3;
@@ -171,6 +172,7 @@ class UserList extends Component {
       theme,
       innerRef,
       windowWidth,
+      firstPageCount,
     } = this.props;
     const isInitialLoading = !loaded && loading && !refreshing;
     return (
@@ -180,6 +182,7 @@ class UserList extends Component {
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
           <FlatList
+            key={firstPageCount}
             ref={innerRef}
             data={items || []}
             extraData={windowWidth}
@@ -203,6 +206,7 @@ export default forwardRef((props, ref) => {
   const navigation = useNavigation();
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
+  const firstPageCount = useFirstPageCount(props.userList.loaded);
   return (
     // eslint-disable-next-line react/jsx-props-no-spreading
     <UserList
@@ -210,6 +214,7 @@ export default forwardRef((props, ref) => {
       navigation={navigation}
       theme={theme}
       windowWidth={windowWidth}
+      firstPageCount={firstPageCount}
       innerRef={ref}
     />
   );

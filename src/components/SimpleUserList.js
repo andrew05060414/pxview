@@ -17,6 +17,7 @@ import LoadFailedView from './LoadFailedView';
 import Separator from './Separator';
 import { globalStyles } from '../styles';
 import { SCREENS } from '../common/constants';
+import { useFirstPageCount } from '../common/hooks';
 
 const styles = StyleSheet.create({
   row: {
@@ -52,6 +53,7 @@ const SimpleUserList = ({
 }) => {
   const navigation = useNavigation();
   const theme = useTheme();
+  const firstPageCount = useFirstPageCount(loaded);
 
   const handleOnPressUser = (userId) => {
     const { push } = navigation;
@@ -107,6 +109,7 @@ const SimpleUserList = ({
       {isInitialLoading && <Loader />}
       {!isInitialLoading ? (
         <FlatList
+          key={firstPageCount}
           ref={innerRef}
           data={items || []}
           keyExtractor={(item) => item.user.id.toString()}

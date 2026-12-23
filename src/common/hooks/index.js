@@ -1,4 +1,5 @@
+import useFirstPageCount from './useFirstPageCount';
 import useIsMounted from './useIsMounted';
 import usePrevious from './usePrevious';
 
-export { useIsMounted, usePrevious };
+export { useFirstPageCount, useIsMounted, usePrevious };
