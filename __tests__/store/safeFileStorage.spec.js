@@ -493,6 +493,34 @@ describe('app state file on Android', () => {
     },
   );
 
+  test('a broken file without another copy is not replaced by a new state', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await launchLoggedIn();
+    kill();
+    const broken = files.get(ROOT).slice(0, -10);
+    files.set(ROOT, broken);
+
+    const app = await launch();
+    expect(alert.mock.calls).toEqual([
+      [en.savedStateLoadError, en.savedStateLoadErrorInfo, expect.any(Array)],
+    ]);
+    app.store.dispatch(addSearchHistory('not kept'));
+    await tick(5000);
+    expect(files.get(ROOT)).toBe(broken);
+  });
+
+  test('going to the background repeats a save that failed', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { store } = await launchLoggedIn();
+    failWrites = true;
+    store.dispatch(addSearchHistory('second'));
+    await tick(5000);
+    failWrites = false;
+    emitAppState('background');
+    await tick(5000);
+    expect(savedSlice('searchHistory').items).toEqual(['second', 'first']);
+  });
+
   test('a full disk leaves the saved state alone, and the next save repairs it', async () => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     const { store } = await launchLoggedIn();
@@ -1042,11 +1070,25 @@ describe('number and size of the saves', () => {
     expect(savedSlice('searchHistory').items[0]).toBe('third');
   });
 
+  test('a work opened from a list that was saved before is still known after a restart', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(feedPage(1));
+    await tick(5000);
+    store.dispatch(addBrowsingHistoryIllusts(1));
+    await tick(5000);
+    kill();
+
+    const next = await launch();
+    const { browsingHistoryIllusts, entities } = next.store.getState();
+    expect(browsingHistoryIllusts.items).toEqual([1]);
+    expect(entities.illusts[1].title).toBe('Illust 1');
+  });
+
   test('comments, user previews and profiles are not saved, history and its artists are', async () => {
     const { store } = await launchLoggedIn();
     store.dispatch(feedPage(1));
     store.dispatch(addBrowsingHistoryIllusts(1));
-    // A request that is never answered.
+    // A request that is never answered, so the like is not certain.
     store.dispatch({ type: BOOKMARK_ILLUST.REQUEST, payload: { illustId: 1 } });
     await tick(5000);
     const size = files.get(ROOT).length;
@@ -1062,7 +1104,7 @@ describe('number and size of the saves', () => {
 
     const { illusts, users, ...others } = savedSlice('entities');
     expect(illusts).toEqual({
-      1: { id: 1, user: 1, title: 'Illust 1', is_bookmarked: true },
+      1: { id: 1, user: 1, title: 'Illust 1' },
     });
     expect(users).toEqual({ 1: { id: 1, name: 'User 1' } });
     expect(Object.values(others).filter((x) => Object.keys(x).length)).toEqual(

@@ -1280,6 +1280,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
     historyQuarantineChanged =
       historyQuarantineReadable && fallbackHistoryKeys.length > 0;
 
+    let brokenFileError = null;
     if (fileStoreExists) {
       // Not in the `try`: a file that cannot be read now is not a broken one,
       // so nothing may take its place.
@@ -1297,8 +1298,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
           const state = await retryPending(fileState);
           return finish('filesystem', state);
         }
-      } catch (_err) {
+      } catch (err) {
         // Fall back to legacy AsyncStorage stores when the file is broken.
+        brokenFileError = err;
       }
     }
 
@@ -1383,6 +1385,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
       failed.add(v4Prefix);
     }
 
+    if (brokenFileError) {
+      // Not a first start: the user decides whether the file is given up.
+      throw brokenFileError;
+    }
     return finish('empty', undefined);
   };
 }

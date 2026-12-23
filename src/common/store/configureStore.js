@@ -23,6 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
 import i18n from '../helpers/i18n';
 import rootReducer from '../reducers';
+import { withSavedFlags } from '../reducers/entities';
 import rootSaga from '../sagas';
 import getStoredStateMigrateToFileSystemStorage, {
   applyMigrationBaselinePatch,
@@ -55,11 +56,12 @@ const myTransform = createTransform(
     switch (key) {
       case 'entities': {
         const {
-          entities,
           browsingHistoryIllusts,
           browsingHistoryNovels,
           muteUsers,
         } = fullState;
+        // An open request may never reach Pixiv when the app is closed now.
+        const entities = withSavedFlags(fullState.entities);
         const selectedUsersEntities = {};
         const selectedIllustsEntities = browsingHistoryIllusts.items
           .filter((id) => entities.illusts[id])
@@ -176,6 +178,21 @@ const myTransform = createTransform(
     ],
   },
 );
+
+// myTransform saves only the works and users that these slices refer to, and
+// redux-persist looks at `entities` again only when it is another object.
+const ENTITY_REFERRING_SLICES = [
+  'browsingHistoryIllusts',
+  'browsingHistoryNovels',
+  'muteUsers',
+];
+
+const markEntitiesToSave = (previous, state) =>
+  previous &&
+  previous.entities === state.entities &&
+  ENTITY_REFERRING_SLICES.some((key) => previous[key] !== state[key])
+    ? { ...state, entities: { ...state.entities } }
+    : state;
 
 const removeAsyncStorageKeys = async (storage, keys) => {
   if (!keys || !keys.length) {
@@ -695,7 +712,9 @@ export default function configureStore(options = {}) {
     debug: process.env.NODE_ENV !== 'production',
   };
   const persistedReducer = persistReducer(persistConfig, (state, action) =>
-    action.type === SAVE_STATE ? { ...state } : rootReducer(state, action),
+    action.type === SAVE_STATE
+      ? { ...state }
+      : markEntitiesToSave(state, rootReducer(state, action)),
   );
   const store = createStore(persistedReducer, undefined, enhancer);
   if (runSagas) {

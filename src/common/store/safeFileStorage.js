@@ -215,9 +215,18 @@ export default function createSafeFileStorage(storage, fileSystem) {
     }
     // redux-persist keeps changing the object it hands over.
     const slices = { ...value };
+    const run = async () => {
+      try {
+        await write(entry, slices);
+      } catch (err) {
+        // redux-persist does not hand it over again, so the next `flush` does.
+        entry.next = entry.next || { run, waiting: [] };
+        throw err;
+      }
+    };
     return replaceNext(
       entry,
-      () => write(entry, slices),
+      run,
       // The upper limit is for a device clock that was set back.
       Math.min(
         entry.lastWriteAt + STATE_WRITE_INTERVAL - Date.now(),
