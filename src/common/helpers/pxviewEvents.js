@@ -88,6 +88,9 @@ export function createReporter() {
     token = '',
     timer,
     active;
+  // Generations are local to this reporter. No request survives a restart.
+  let destinationGeneration = 0;
+  let deliveryGeneration = 0;
   let writes = Promise.resolve();
   const listeners = new Set();
   const notify = () => listeners.forEach((fn) => fn());
@@ -96,9 +99,10 @@ export function createReporter() {
     writes = result.catch(silent);
     return result;
   }
-  async function persist(updated) {
+  async function persist(updated, onCommit) {
     await storage.setItem(storageKey, JSON.stringify(updated));
     state = updated;
+    onCommit?.();
     notify();
   }
   function retry(force = false) {
@@ -113,13 +117,16 @@ export function createReporter() {
     }
     active = true;
     const { endpoint } = state;
+    const requestToken = token;
+    const requestDestination = destinationGeneration;
+    const requestGeneration = deliveryGeneration;
     Promise.resolve()
       .then(() =>
         // Not fetch: React Native always follows redirects there, which hands
         // the event to another address. This one has no cookies either.
         NativeModules.PXEventTransport.post(
           endpoint + '/api/events/pxview',
-          token,
+          requestToken,
           JSON.stringify(entry.event),
         ),
       )
@@ -128,25 +135,35 @@ export function createReporter() {
         serialize(async () => {
           const ok = status >= 200 && status < 300;
           const redirected = status >= 300 && status < 400;
-          if (
-            !state.queue.includes(entry) ||
-            !state.enabled ||
-            (!ok && offline)
-          )
-            return;
-          const queue = state.queue.filter((row) => row !== entry);
-          // Only an answer of the server itself can use up an event.
-          if (!ok && (!status || redirected || entry.attempts < MAX_ATTEMPTS)) {
+          // Moving away and back is still a new destination decision. A late
+          // ACK from a different destination cannot consume this queue.
+          if (requestDestination !== destinationGeneration) return;
+          // Configuration resets clone rows but retain the same event object.
+          // An ACK for that event at the unchanged destination proves delivery
+          // even if the user rotated the token or disabled reporting meanwhile.
+          const current = state.queue.find((row) => row.event === entry.event);
+          if (!current) return;
+          const stale = requestGeneration !== deliveryGeneration;
+          if (!ok && (stale || !state.enabled || offline)) return;
+          const queue = state.queue.filter((row) => row !== current);
+          // Legacy rows only recorded backoff, not the kind of failure.
+          // Never infer an explicit rejection from those ambiguous attempts.
+          const rejections = current.rejections ?? 0;
+          const rejected = status >= 400 && status < 600;
+          if (!ok && (!rejected || rejections < MAX_ATTEMPTS)) {
             queue.push({
-              ...entry,
-              attempts: Math.min(entry.attempts + 1, MAX_ATTEMPTS),
-              due: Date.now() + 5000 * 2 ** entry.attempts,
+              ...current,
+              attempts: Math.min(current.attempts + 1, MAX_ATTEMPTS),
+              rejections: rejections + (rejected ? 1 : 0),
+              due: Date.now() + 5000 * 2 ** current.attempts,
             });
           }
           await persist({
             ...state,
             queue,
-            redirected: !ok && (redirected || !!state.redirected),
+            redirected: stale
+              ? !!state.redirected
+              : !ok && (redirected || !!state.redirected),
           });
         }),
       )
@@ -173,7 +190,10 @@ export function createReporter() {
           const saved = JSON.parse(raw);
           if (saved.hasToken) {
             try {
-              token = await credentials.read(saved.endpoint);
+              token = await credentials.read(
+                saved.endpoint,
+                saved.credentialSlot,
+              );
             } catch {
               saved.enabled = false;
               saved.tokenUnavailable = true;
@@ -215,22 +235,47 @@ export function createReporter() {
         if (changed && !moved && state.queue.length) throw new Error('queue');
         const nextToken =
           secret === undefined && (!changed || moved) ? token : secret || '';
-        if (nextToken && (changed || nextToken !== token))
-          await credentials.write(endpoint, nextToken);
-        await persist({
-          enabled,
-          endpoint,
-          hasToken: !!nextToken,
-          queue: moved
-            ? state.queue.map((row) => ({ ...row, attempts: 0, due: 0 }))
-            : state.queue,
-          redirected: !changed && !!state.redirected,
-        });
-        if ((token || secret === '') && !nextToken)
-          await credentials.clear?.().catch(silent);
-        token = nextToken;
-        if (active && (!enabled || changed))
-          NativeModules.PXEventTransport?.cancel();
+        // Stage the new secret in the inactive service. The durable config
+        // always names the sole authoritative one; never guess the other slot.
+        const priorSlot = state.credentialSlot ?? 0;
+        const tokenChanged =
+          nextToken !== token ||
+          (!!state.tokenUnavailable && secret !== undefined);
+        const generationChanged =
+          changed || tokenChanged || enabled !== state.enabled;
+        const stage = !!nextToken && (changed || tokenChanged);
+        const credentialSlot = stage ? (priorSlot === 0 ? 1 : 0) : priorSlot;
+        const clear = !nextToken && (state.hasToken || secret === '');
+        if (stage) await credentials.write(endpoint, nextToken, credentialSlot);
+        await persist(
+          {
+            enabled,
+            endpoint,
+            hasToken: !!nextToken,
+            ...(nextToken ? { credentialSlot } : {}),
+            queue:
+              moved || tokenChanged
+                ? state.queue.map((row) => ({
+                    ...row,
+                    attempts: 0,
+                    rejections: 0,
+                    due: 0,
+                  }))
+                : state.queue,
+            redirected: !changed && !tokenChanged && !!state.redirected,
+          },
+          () => {
+            token = nextToken;
+            if (changed) destinationGeneration += 1;
+            if (generationChanged) deliveryGeneration += 1;
+            if (active && (!enabled || changed || tokenChanged))
+              NativeModules.PXEventTransport?.cancel();
+          },
+        );
+        // Never retire the old credential before the new config commits.
+        // A crash before cleanup leaves an ignored copy, not a lost token.
+        if (clear) await credentials.clear?.().catch(silent);
+        else if (stage) await credentials.retire?.(priorSlot).catch(silent);
         retry();
       });
     },
@@ -247,7 +292,10 @@ export function createReporter() {
           return;
         await persist({
           ...state,
-          queue: [...state.queue, { event, attempts: 0, due: 0 }],
+          queue: [
+            ...state.queue,
+            { event, attempts: 0, rejections: 0, due: 0 },
+          ],
         });
         retry();
       }).catch(silent);

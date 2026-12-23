@@ -312,6 +312,82 @@ describe('transport safety', () => {
     expect(ids(reporter)).toEqual([1, 2]);
   });
 
+  it.each([0, 307])(
+    'backs off on %i without spending explicit rejection retries, even after restart',
+    async (heldStatus) => {
+      const { reporter } = setup();
+      await reporter.configure(true, endpoint);
+      post.mockResolvedValue(heldStatus);
+      reporter.enqueue(event);
+      await settle();
+      for (let i = 1; i < 6; i++) {
+        reporter.retry();
+        await settle();
+      }
+      const held = reporter.snapshot().queue[0];
+      expect(held).toMatchObject({ event, attempts: 5, rejections: 0 });
+      expect(held.due - Date.now()).toBe(160000);
+
+      // A restart must not reinterpret the capped backoff as HTTP rejections.
+      jest.clearAllTimers();
+      const restarted = setup().reporter;
+      await settle();
+      post.mockResolvedValue(503);
+      for (let count = 1; count <= 5; count++) {
+        restarted.retry();
+        await settle();
+        expect(restarted.snapshot().queue[0]).toMatchObject({
+          event,
+          rejections: count,
+        });
+      }
+      // An intervening transport failure must not reset the rejection budget.
+      post.mockResolvedValueOnce(heldStatus);
+      restarted.retry();
+      await settle();
+      expect(JSON.parse(data).queue[0].rejections).toBe(5);
+      restarted.retry();
+      await settle();
+      expect(restarted.snapshot().queue).toEqual([]);
+    },
+  );
+
+  it('preserves an ambiguous legacy row on its first explicit rejection', async () => {
+    data = JSON.stringify({
+      enabled: true,
+      endpoint,
+      queue: [{ event, attempts: 5, due: 0 }],
+    });
+    post.mockResolvedValue(503);
+    const { reporter } = setup();
+    await settle();
+    expect(JSON.parse(data).queue[0]).toMatchObject({
+      event,
+      attempts: 5,
+      rejections: 1,
+    });
+    post.mockResolvedValue(200);
+    reporter.retry();
+    await settle();
+    expect(reporter.snapshot().queue).toEqual([]);
+  });
+
+  it('resets both counters after an explicit same-host HTTPS migration', async () => {
+    data = JSON.stringify({
+      enabled: true,
+      endpoint: 'http://pxread.example:8080',
+      queue: [{ event, attempts: 5, rejections: 5, due: Date.now() + 160000 }],
+    });
+    post.mockResolvedValue(503);
+    const { reporter } = setup();
+    await settle();
+    await reporter.configure(true, endpoint);
+    await settle();
+    const row = reporter.snapshot().queue[0];
+    expect(row).toMatchObject({ event, attempts: 1, rejections: 1 });
+    expect(row.due - Date.now()).toBe(5000);
+  });
+
   it('keeps events when the native transport is missing', async () => {
     saved(endpoint);
     delete NativeModules.PXEventTransport;
