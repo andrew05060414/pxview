@@ -11,7 +11,11 @@ import {
   clearSearchHistory,
 } from '../../src/common/actions/searchHistory';
 import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
-import { AUTH_LOGIN, BOOKMARK_ILLUST } from '../../src/common/constants/actionTypes';
+import {
+  AUTH_LOGIN,
+  BOOKMARK_ILLUST,
+  READING_PROGRESS,
+} from '../../src/common/constants/actionTypes';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getAllKeys: jest.fn(() => Promise.resolve([])),
@@ -473,6 +477,25 @@ describe('number and size of the saves', () => {
       ]);
     },
   );
+
+  test('a change made while the app goes to the background is saved too', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(addSearchHistory('second'));
+    await tick(100);
+    // As a screen that was opened later, so its listener comes last.
+    const { remove } = AppState.addEventListener('change', () => {
+      store.dispatch({
+        type: READING_PROGRESS.SET,
+        payload: { novelId: 1, page: 2 },
+      });
+    });
+    emitAppState('background');
+    await tick(WRITE_MS);
+    kill();
+    remove();
+    const next = await launch();
+    expect(next.store.getState().readingProgress).toEqual({ 1: { page: 2 } });
+  });
 
   test('persistor.flush() waits until the change is on disk', async () => {
     const { store, persistor } = await launchLoggedIn();
