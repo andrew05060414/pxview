@@ -48,6 +48,49 @@ const styles = StyleSheet.create({
   },
 });
 
+const paperSettings = { rippleEffectEnabled: false };
+
+const buildTheme = (themeName) => {
+  const extraColorsConfig = {
+    primary: globalStyleVariables.PRIMARY_COLOR,
+    accent: globalStyleVariables.PRIMARY_COLOR,
+    activeTint:
+      themeName === THEME_TYPES.DARK
+        ? '#000000'
+        : globalStyleVariables.PRIMARY_COLOR,
+    headerBackground:
+      themeName === THEME_TYPES.DARK
+        ? '#1a1a1a'
+        : globalStyleVariables.PRIMARY_COLOR,
+    modalTitleBackground:
+      themeName === THEME_TYPES.DARK ? '#1a1a1a' : '#E9EBEE',
+    bottomTabBarBackground:
+      themeName === THEME_TYPES.DARK
+        ? PaperDarkTheme.colors.surface
+        : globalStyleVariables.PRIMARY_COLOR,
+  };
+  const paperTheme =
+    themeName === THEME_TYPES.DARK ? PaperDarkTheme : PaperDefaultTheme;
+  const navTheme =
+    themeName === THEME_TYPES.DARK
+      ? NavigationDarkTheme
+      : NavigationDefaultTheme;
+
+  return {
+    ...navTheme,
+    ...paperTheme,
+    fonts: {
+      ...paperTheme.fonts,
+      ...navTheme.fonts,
+    },
+    colors: {
+      ...navTheme.colors,
+      ...paperTheme.colors,
+      ...extraColorsConfig,
+    },
+  };
+};
+
 const getActiveRouteName = (state) => {
   if (!state || !state.routes || state.routes.length === 0) {
     return '';
@@ -70,6 +113,9 @@ const App = ({ testTarget }) => {
     (state) => state.initialScreenSettings.routeName,
   );
   const themeName = useSelector((state) => state.theme.name);
+  // App renders again on every resize and return to the app. A new theme object
+  // each time would make every component that reads the theme do so too.
+  const theme = useMemo(() => buildTheme(themeName), [themeName]);
   const navigationRef = useRef();
   const routeNameRef = useRef();
   const prevRehydrated = usePrevious(rehydrated);
@@ -238,45 +284,6 @@ const App = ({ testTarget }) => {
   };
 
   let renderComponent;
-  let theme;
-  const extraColorsConfig = {
-    primary: globalStyleVariables.PRIMARY_COLOR,
-    accent: globalStyleVariables.PRIMARY_COLOR,
-    activeTint:
-      themeName === THEME_TYPES.DARK
-        ? '#000000'
-        : globalStyleVariables.PRIMARY_COLOR,
-    headerBackground:
-      themeName === THEME_TYPES.DARK
-        ? '#1a1a1a'
-        : globalStyleVariables.PRIMARY_COLOR,
-    modalTitleBackground:
-      themeName === THEME_TYPES.DARK ? '#1a1a1a' : '#E9EBEE',
-    bottomTabBarBackground:
-      themeName === THEME_TYPES.DARK
-        ? PaperDarkTheme.colors.surface
-        : globalStyleVariables.PRIMARY_COLOR,
-  };
-  const paperTheme =
-    themeName === THEME_TYPES.DARK ? PaperDarkTheme : PaperDefaultTheme;
-  const navTheme =
-    themeName === THEME_TYPES.DARK
-      ? NavigationDarkTheme
-      : NavigationDefaultTheme;
-
-  theme = {
-    ...navTheme,
-    ...paperTheme,
-    fonts: {
-      ...paperTheme.fonts,
-      ...navTheme.fonts,
-    },
-    colors: {
-      ...navTheme.colors,
-      ...paperTheme.colors,
-      ...extraColorsConfig,
-    },
-  };
   if (!rehydrated && !(isExpBuild() && testTarget)) {
     renderComponent = <Loader />;
   } else if (user || (isExpBuild() && testTarget)) {
@@ -286,7 +293,7 @@ const App = ({ testTarget }) => {
   }
 
   return (
-    <PaperProvider theme={theme} settings={{ rippleEffectEnabled: false }}>
+    <PaperProvider theme={theme} settings={paperSettings}>
       {!rehydrated && !(isExpBuild() && testTarget) ? (
         <Loader />
       ) : (
