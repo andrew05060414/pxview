@@ -1,5 +1,3 @@
-/* eslint-disable import/prefer-default-export */
-
 import { TRENDING_SEARCH_SETTINGS } from '../constants/actionTypes';
 
 export function setSettings({

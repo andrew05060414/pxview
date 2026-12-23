@@ -161,13 +161,6 @@ class CommentList extends Component {
     ) : null;
   };
 
-  handleOnPressUser = (userId) => {
-    const {
-      navigation: { push },
-    } = this.props;
-    push(SCREENS.UserDetail, { userId });
-  };
-
   renderList = () => {
     const {
       data: { items, refreshing },

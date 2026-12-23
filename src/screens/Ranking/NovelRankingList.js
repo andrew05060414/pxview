@@ -1,6 +1,5 @@
 import React, { Component } from 'react';
 import { connect } from 'react-redux';
-// eslint-disable-next-line import/no-named-as-default
 import NovelList from '../../components/NovelList';
 import * as rankingActionCreators from '../../common/actions/ranking';
 import { makeGetNovelRankingItems } from '../../common/selectors';

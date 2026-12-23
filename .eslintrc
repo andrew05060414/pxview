@@ -1,56 +1,29 @@
 {
-    "extends": [
-        "airbnb",
-        "airbnb/hooks",
-        "plugin:prettier/recommended",
-        "prettier/react"
-    ],
-    "parser": "babel-eslint",
-    "rules": {
-        "prettier/prettier": ["error", {
-            "trailingComma": "all",
-            "singleQuote": true
-        }],
-        "react-hooks/rules-of-hooks": "error",
-        "react-hooks/exhaustive-deps": "warn",
-        "brace-style": [
-            2
-        ],
-        "no-param-reassign": 0,
-        "no-constant-condition": ["error", { "checkLoops": false }],
-        "import/no-extraneous-dependencies": [
-            2, 
-            { 
-                "devDependencies": true 
-            }
-        ],
-        "react/jsx-filename-extension": [
-            2, 
-            { 
-                "extensions": [".js"] 
-            }
-        ],
-        "react/prop-types": [
-            0
-        ],
-        "react/sort-comp": [0],
-        "react/no-unused-prop-types": [0],
-        "react/prefer-stateless-function": [1, { "ignorePureComponents": true }],
-        "react/forbid-prop-types": [0]
+  "root": true,
+  "extends": ["@react-native"],
+  "env": {
+    "browser": true,
+    "es2021": true,
+    "node": true
+  },
+  "rules": {
+    "no-dupe-class-members": "error",
+    "react/no-deprecated": "error",
+    "react/no-string-refs": "error",
+    "react/no-unstable-nested-components": ["warn", { "allowAsProps": true }],
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "warn",
+    "react-native/no-inline-styles": "off",
+    "eslint-comments/no-unused-disable": "off"
+  },
+  "overrides": [
+    {
+      "files": ["*.cjs"],
+      "parserOptions": { "ecmaVersion": 2022, "sourceType": "script" }
     },
-    "env": {
-        "es6": true,
-        "browser": true,
-        "jest": true
-    },
-    "settings": {
-        "import/resolver": "react-native"
-    },
-    "plugins": [
-        "react",
-        "react-native",
-        "react-hooks",
-        "jest",
-        "prettier"
-    ]
+    {
+      "files": ["scripts/jest.setup.js"],
+      "env": { "jest": true }
+    }
+  ]
 }
