@@ -1,10 +1,11 @@
 import React from 'react';
-import { Linking } from 'react-native';
+import { Linking, Modal } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import { Provider } from 'react-redux';
 import { applyMiddleware, combineReducers, createStore } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import App from '../../src/screens/App/App';
+import PXSnackbar from '../../src/components/PXSnackbar';
 import PXWebView from '../../src/components/PXWebView';
 import authReducer from '../../src/common/reducers/auth';
 import { rehydrateSuccess } from '../../src/common/actions/auth';
@@ -77,18 +78,27 @@ jest.mock('../../src/navigations/AppNavigator', () => {
 
 jest.mock('../../src/screens/Auth/Auth', () => {
   const ReactLib = require('react');
+  const { default: Auth } = jest.requireActual('../../src/screens/Auth/Auth');
   return (props) => {
     mockRootNavigation = props.navigation;
-    return ReactLib.createElement('Auth');
+    return ReactLib.createElement(
+      'Auth',
+      null,
+      ReactLib.createElement(Auth, props),
+    );
   };
 });
 jest.mock('../../src/screens/Auth/SignUp', () => 'SignUp');
 jest.mock('../../src/screens/MyPage/PrivacyPolicy', () => 'PrivacyPolicy');
 jest.mock('../../src/components/PXWebView', () => 'PXWebView');
 jest.mock('../../src/components/Loader', () => 'Loader');
-jest.mock('../../src/components/PXSnackbar', () => 'PXSnackbar');
+jest.mock('../../src/containers/WalkthroughIllustList', () => 'Walkthrough');
 jest.mock('../../src/containers/ModalRoot', () => 'ModalRoot');
 jest.mock('../../src/components/Localization', () => ({
+  connectLocalization: (Content) => (props) => {
+    const ReactLib = require('react');
+    return ReactLib.createElement(Content, { ...props, i18n: {} });
+  },
   useLocalization: () => ({ i18n: {} }),
 }));
 jest.mock('react-native-flash-message', () => 'FlashMessage');
@@ -99,7 +109,9 @@ jest.mock('../../src/common/helpers/firebase', () => ({
   disableFirebaseCollectionIfUnconfigured: () => {},
   logScreenView: () => {},
 }));
-jest.mock('../../src/common/helpers/i18n', () => ({}));
+jest.mock('../../src/common/helpers/i18n', () => ({
+  loginError: 'Login failed',
+}));
 jest.mock('../../src/common/helpers/apiClient', () => ({
   tokenRequest: jest.fn(),
 }));
@@ -132,6 +144,7 @@ describe('links opened with the app', () => {
     const store = createStore(
       combineReducers({
         auth: authReducer,
+        modal: (state = {}) => state,
         theme: (state = { name: THEME_TYPES.LIGHT }) => state,
         initialScreenSettings: (state = {}) => state,
       }),
@@ -166,6 +179,15 @@ describe('links opened with the app', () => {
 
   const getPages = () =>
     app.root.findAllByType(PXWebView).map(({ props }) => props.source.uri);
+
+  const getMessages = () =>
+    app.root
+      .findByType(PXSnackbar)
+      .findAll(({ type }) => type === 'Text')
+      .map(({ props }) => props.children);
+
+  const isSpinning = () =>
+    app.root.findAllByType(Modal).some(({ props }) => props.visible);
 
   beforeEach(() => {
     pixiv.tokenRequest.mockReset();
@@ -319,6 +341,27 @@ describe('links opened with the app', () => {
       expect(getScreens()).toEqual([[SCREENS.Main]]);
     });
 
+    it('says so when the login fails, once the spinner is gone', async () => {
+      await start();
+      await openScreen(SCREENS.Login, { url: LOGIN_PAGE });
+      await openLink('pixiv://account/login?code=abc&via=login');
+      expect(isSpinning()).toBe(true);
+      expect(getMessages()).toEqual([]);
+
+      await endExchange();
+      expect(isSpinning()).toBe(false);
+      expect(getMessages()).toEqual(['Login failed']);
+    });
+
+    it('says nothing when the login works', async () => {
+      await start();
+      await openScreen(SCREENS.Login, { url: LOGIN_PAGE });
+      await openLink('pixiv://account/login?code=abc&via=login');
+      await endExchange(session);
+
+      expect(getMessages()).toEqual([]);
+    });
+
     it('shows the page of the latest PKCE challenge', async () => {
       await start();
       await openScreen(SCREENS.Login, { url: LOGIN_PAGE });
@@ -361,6 +404,7 @@ describe('links opened with the app', () => {
         await endExchange();
 
         expect(getScreens()).toEqual([[SCREENS.Auth]]);
+        expect(getMessages()).toEqual(['Login failed']);
         expect(pixiv.tokenRequest).toHaveBeenCalledTimes(1);
       },
     );
@@ -369,6 +413,7 @@ describe('links opened with the app', () => {
       await start({ initialUrl: 'pixiv://account/login' });
 
       expect(getScreens()).toEqual([[SCREENS.Auth]]);
+      expect(getMessages()).toEqual([]);
       expect(pixiv.tokenRequest).not.toHaveBeenCalled();
     });
   });

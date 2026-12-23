@@ -10,6 +10,7 @@ import NovelComments from '../screens/Shared/NovelComments';
 import NovelSeries from '../screens/Shared/NovelSeries';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
 import { connectLocalization } from './Localization';
+import Loader from './Loader';
 import Tags from './Tags';
 import PXTouchable from './PXTouchable';
 import PXThumbnail from './PXThumbnail';
@@ -187,7 +188,10 @@ class DetailFooter extends PureComponent {
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>{i18n.comments}</Text>
             </View>
-            {item.text_length ? (
+            {/* the sections send their requests when they are mounted */}
+            {!isDetailPageReady ? (
+              <Loader />
+            ) : item.text_length ? (
               <NovelComments
                 novelId={item.id}
                 authorId={item.user.id}
@@ -214,15 +218,19 @@ class DetailFooter extends PureComponent {
               <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>{i18n.relatedWorks}</Text>
               </View>
-              <RelatedIllusts
-                illustId={item.id}
-                listKey={`relatedIllusts-${route.key}-${item.id}`}
-                isFeatureInDetailPage
-                isDetailPageReady={isDetailPageReady}
-                maxItems={6}
-                navigation={navigation}
-                route={route}
-              />
+              {isDetailPageReady ? (
+                <RelatedIllusts
+                  illustId={item.id}
+                  listKey={`relatedIllusts-${route.key}-${item.id}`}
+                  isFeatureInDetailPage
+                  isDetailPageReady={isDetailPageReady}
+                  maxItems={6}
+                  navigation={navigation}
+                  route={route}
+                />
+              ) : (
+                <Loader />
+              )}
             </View>
           )}
           {item.series && item.series.id && item.text_length > 0 && (
@@ -235,15 +243,19 @@ class DetailFooter extends PureComponent {
                   {item.series.title}
                 </Text>
               </View>
-              <NovelSeries
-                seriesId={item.series.id}
-                seriesTitle={item.series.title}
-                isFeatureInDetailPage
-                isDetailPageReady={isDetailPageReady}
-                maxItems={6}
-                navigation={navigation}
-                route={route}
-              />
+              {isDetailPageReady ? (
+                <NovelSeries
+                  seriesId={item.series.id}
+                  seriesTitle={item.series.title}
+                  isFeatureInDetailPage
+                  isDetailPageReady={isDetailPageReady}
+                  maxItems={6}
+                  navigation={navigation}
+                  route={route}
+                />
+              ) : (
+                <Loader />
+              )}
             </View>
           )}
         </View>

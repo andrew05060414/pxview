@@ -90,6 +90,7 @@
   "list": "查看全部",
   "login": "登录",
   "loginEmailOrPixivId": "pixiv ID或邮箱地址",
+  "loginError": "登录失败，请重试",
   "loginNoAccount": "未持有账号?",
   "loginValidateEmailOrPixivId": "请输入您的pixiv ID或邮箱地址",
   "loginValidatePassword": "请输入您的密码",
