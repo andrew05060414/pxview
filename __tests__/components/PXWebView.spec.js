@@ -25,7 +25,7 @@ const INTENT_LINK =
 describe('PXWebView', () => {
   // Follows a link the way the installed react-native-webview does, and tells
   // whether the web view would load it.
-  const follow = async (url) => {
+  const follow = async (url, request) => {
     let tree;
     act(() => {
       tree = renderer.create(<PXWebView source={{ uri: 'https://a.b' }} />);
@@ -40,7 +40,7 @@ describe('PXWebView', () => {
         loadRequest,
         originWhitelist,
         onShouldStartLoadWithRequest,
-      )({ nativeEvent: { url, lockIdentifier: 1 } });
+      )({ nativeEvent: { url, lockIdentifier: 1, ...request } });
     });
     expect(loadRequest).toHaveBeenCalledTimes(1);
     return loadRequest.mock.calls[0][0];
@@ -108,10 +108,27 @@ describe('PXWebView', () => {
     expect(getOpenedUrls()).toEqual([]);
   });
 
-  it.each(['http://a.b/c', 'https://a.b/c'])('loads %s', async (url) => {
+  it('loads an https page', async () => {
     installApps('pixiv', 'http', 'https');
 
-    expect(await follow(url)).toBe(true);
+    expect(await follow('https://a.b/c')).toBe(true);
+    expect(getOpenedUrls()).toEqual([]);
+  });
+
+  it.each([undefined, { isTopFrame: true }])(
+    'opens an http page in the browser (%j)',
+    async (request) => {
+      installApps('http', 'https');
+
+      expect(await follow('http://a.b/c', request)).toBe(false);
+      expect(getOpenedUrls()).toEqual(['http://a.b/c']);
+    },
+  );
+
+  it('does not leave the page for an http frame', async () => {
+    installApps('http', 'https');
+
+    expect(await follow('http://a.b/c', { isTopFrame: false })).toBe(true);
     expect(getOpenedUrls()).toEqual([]);
   });
 });
