@@ -182,11 +182,12 @@ class DetailInfoModal extends Component {
     const {
       addSearchHistory,
       navigation: { push },
+      item,
     } = this.props;
     addSearchHistory(tag);
     push(SCREENS.SearchResult, {
       word: tag,
-      searchType: SEARCH_TYPES.ILLUST,
+      searchType: item.text_length ? SEARCH_TYPES.NOVEL : SEARCH_TYPES.ILLUST,
     });
   };
 
