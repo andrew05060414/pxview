@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 const TEMP_SUFFIX = '.tmp';
+const STATE_WRITE_INTERVAL = 1000;
 
 const isCompleteJson = (text) => {
   if (typeof text !== 'string') {
@@ -14,12 +15,38 @@ const isCompleteJson = (text) => {
   }
 };
 
+// Unchanged slices reuse the text they had in the last saved file.
+const serializeSlices = (slices, saved) => {
+  const json = {};
+  Object.keys(slices).forEach((name) => {
+    json[name] =
+      saved && saved.value[name] === slices[name]
+        ? saved.json[name]
+        : JSON.stringify(slices[name]);
+  });
+  return json;
+};
+
+const isSameJson = (a, b) => {
+  if (typeof a === 'string' || typeof b === 'string') {
+    return a === b;
+  }
+  const names = Object.keys(a);
+  return (
+    names.length === Object.keys(b).length &&
+    names.every((name) => a[name] === b[name])
+  );
+};
+
 // Wraps redux-persist-filesystem-storage so that a stored file is always
 // complete, whenever the app is killed.
 //
 // - Reads, writes and removals of one key never overlap, and only the latest
 //   value waits behind a running write. A caller is settled by the write that
 //   covers its value, and rejected when that write failed.
+// - A string is written at once. The redux-persist state (`serialize: false`
+//   in its config) is an object of slices: it is turned into text and written
+//   at most once per second, unless `flush` is called.
 // - On Android a file is overwritten in place, so the text goes to a temporary
 //   file that is then moved over the real one. That move deletes the real file
 //   first, so for a moment the temporary file is the only copy: it stands in
@@ -36,6 +63,9 @@ export default function createSafeFileStorage(storage, fileSystem) {
         key,
         queue: Promise.resolve(),
         next: null,
+        timer: null,
+        lastWriteAt: 0,
+        saved: null,
         isTempUnneeded: !replaceByMove,
       });
     }
@@ -99,7 +129,23 @@ export default function createSafeFileStorage(storage, fileSystem) {
     entry.isTempUnneeded = true;
   };
 
+  const write = async (entry, value) => {
+    const { saved } = entry;
+    entry.lastWriteAt = Date.now();
+    const json =
+      typeof value === 'string' ? value : serializeSlices(value, saved);
+    if (!saved || !isSameJson(saved.json, json)) {
+      entry.saved = null;
+      await replaceFile(
+        entry,
+        typeof json === 'string' ? json : JSON.stringify(json),
+      );
+    }
+    entry.saved = { value, json };
+  };
+
   const remove = async (entry) => {
+    entry.saved = null;
     if (replaceByMove) {
       // First, or it could bring the removed value back.
       await storage.removeItem(`${entry.key}${TEMP_SUFFIX}`);
@@ -113,47 +159,87 @@ export default function createSafeFileStorage(storage, fileSystem) {
     return result;
   };
 
-  const replaceNext = (entry, run) =>
+  const runNext = (entry) => {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    return enqueue(entry, async () => {
+      const { next } = entry;
+      if (!next) {
+        // An earlier turn in the queue already took the latest value.
+        return;
+      }
+      entry.next = null;
+      try {
+        await next.run();
+        next.waiting.forEach(({ resolve }) => resolve());
+      } catch (err) {
+        next.waiting.forEach(({ reject }) => reject(err));
+      }
+    });
+  };
+
+  const replaceNext = (entry, run, delay) =>
     new Promise((resolve, reject) => {
       const waiting = entry.next ? entry.next.waiting : [];
       entry.next = { run, waiting: [...waiting, { resolve, reject }] };
-      enqueue(entry, async () => {
-        const { next } = entry;
-        if (!next) {
-          // An earlier turn in the queue already took the latest value.
-          return;
-        }
-        entry.next = null;
-        try {
-          await next.run();
-          next.waiting.forEach((caller) => caller.resolve());
-        } catch (err) {
-          next.waiting.forEach((caller) => caller.reject(err));
-        }
-      });
+      if (delay <= 0) {
+        runNext(entry);
+      } else if (!entry.timer) {
+        entry.timer = setTimeout(() => runNext(entry), delay);
+      }
     });
 
   const setItem = (key, value) => {
     const entry = getEntry(key);
-    return replaceNext(entry, () => replaceFile(entry, value));
+    if (typeof value === 'string') {
+      return replaceNext(entry, () => write(entry, value), 0);
+    }
+    // redux-persist keeps changing the object it hands over.
+    const slices = { ...value };
+    return replaceNext(
+      entry,
+      () => write(entry, slices),
+      // The upper limit is for a device clock that was set back.
+      Math.min(
+        entry.lastWriteAt + STATE_WRITE_INTERVAL - Date.now(),
+        STATE_WRITE_INTERVAL,
+      ),
+    );
   };
 
   const removeItem = (key) => {
     const entry = getEntry(key);
-    return replaceNext(entry, () => remove(entry));
+    return replaceNext(entry, () => remove(entry), 0);
   };
 
   // Always reads the file, so callers can check what was really stored.
   const getItem = (key) => {
     const entry = getEntry(key);
+    if (entry.next) {
+      runNext(entry);
+    }
     return enqueue(entry, async () => {
       const standIn = await readStandIn(entry);
-      return standIn === null ? storage.getItem(key) : standIn;
+      const text = standIn === null ? await storage.getItem(key) : standIn;
+      if (entry.saved && entry.saved.json !== text) {
+        entry.saved = null;
+      }
+      return text;
     });
   };
 
+  // Resolves when everything handed over so far is on disk, or its write
+  // failed, which only the caller of `setItem` is told.
+  const flush = async () => {
+    await Promise.all(
+      Array.from(entries.values()).map((entry) =>
+        entry.next ? runNext(entry) : entry.queue,
+      ),
+    );
+  };
+
   const getAllKeys = async () => {
-    await Promise.all(Array.from(entries.values()).map(({ queue }) => queue));
+    await flush();
     const names = await storage.getAllKeys();
     const keys = names.filter((name) => !name.endsWith(TEMP_SUFFIX));
     await Promise.all(
@@ -169,5 +255,5 @@ export default function createSafeFileStorage(storage, fileSystem) {
     return keys;
   };
 
-  return { getItem, setItem, removeItem, getAllKeys };
+  return { getItem, setItem, removeItem, getAllKeys, flush };
 }

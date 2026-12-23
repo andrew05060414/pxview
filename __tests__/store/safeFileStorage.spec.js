@@ -2,7 +2,7 @@
 // redux-persist-filesystem-storage on a fake native file system that behaves
 // as react-native-blob-util does on Android: a write empties the file first,
 // writes may overlap, and a move deletes its target before the rename.
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import RNFetchBlob from 'react-native-blob-util';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import createSafeFileStorage from '../../src/common/store/safeFileStorage';
@@ -103,6 +103,7 @@ const androidFs = {
 const tick = (ms) => jest.advanceTimersByTimeAsync(ms);
 
 const launch = async () => {
+  AppState.addEventListener.mockClear();
   const app = configureStore({ runSagas: false });
   let ready = false;
   app.persistor.legacyCleanupPromise.then(() => {
@@ -121,6 +122,11 @@ const kill = () => {
   running = 0;
   dieDuringMove = false;
 };
+
+const emitAppState = (state) =>
+  AppState.addEventListener.mock.calls
+    .filter(([event]) => event === 'change')
+    .forEach(([, listener]) => listener(state));
 
 const savedSlice = (name) => JSON.parse(JSON.parse(files.get(ROOT))[name]);
 const history = ({ store }) => store.getState().searchHistory.items;
@@ -402,5 +408,86 @@ describe('safe file storage', () => {
     expect(Array.from(files.entries())).toEqual([
       ['/persistStore/record', '"b"'],
     ]);
+  });
+});
+
+describe('number and size of the saves', () => {
+  const feedPage = (page) => ({
+    type: 'FEED_PAGE',
+    payload: {
+      entities: {
+        illusts: { [page]: { id: page, user: page, title: `Illust ${page}` } },
+        users: { [page]: { id: page, name: `User ${page}` } },
+      },
+    },
+  });
+
+  test('a state that is saved already is not written again', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(feedPage(1));
+    await tick(5000);
+    writes = [];
+    store.dispatch(feedPage(2));
+    await tick(5000);
+    store.dispatch(feedPage(3));
+    await tick(5000);
+    expect(writes).toEqual([]);
+  });
+
+  test('many changes are saved about once per second, the last one included', async () => {
+    const { store } = await launchLoggedIn();
+    writes = [];
+    for (let i = 0; i < 30; i += 1) {
+      store.dispatch(addSearchHistory(`word ${i}`));
+      // eslint-disable-next-line no-await-in-loop
+      await tick(100);
+    }
+    await tick(1100);
+    expect(writes.length).toBeGreaterThanOrEqual(3);
+    expect(writes.length).toBeLessThanOrEqual(5);
+    expect(savedSlice('searchHistory').items[0]).toBe('word 29');
+  });
+
+  test.each(['background', 'inactive'])(
+    'the last changes are saved at once when the app becomes %s',
+    async (state) => {
+      const { store } = await launchLoggedIn();
+      store.dispatch(addSearchHistory('second'));
+      await tick(100);
+      store.dispatch(addSearchHistory('third'));
+      await tick(10);
+      emitAppState(state);
+      // Only the native write, not the rest of the second.
+      await tick(WRITE_MS);
+      kill();
+      expect(savedSlice('searchHistory').items).toEqual([
+        'third',
+        'second',
+        'first',
+      ]);
+    },
+  );
+
+  test('persistor.flush() waits until the change is on disk', async () => {
+    const { store, persistor } = await launchLoggedIn();
+    store.dispatch(addSearchHistory('second'));
+    await tick(WRITE_MS / 2);
+    store.dispatch(addSearchHistory('third'));
+    let onDisk = null;
+    persistor.flush().then(() => {
+      onDisk = savedSlice('searchHistory').items;
+    });
+    await tick(WRITE_MS * 3);
+    expect(onDisk).toEqual(['third', 'second', 'first']);
+  });
+
+  test('a device clock that was set back does not hold the save back', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(addSearchHistory('second'));
+    await tick(100);
+    jest.setSystemTime(Date.now() - 86400000);
+    store.dispatch(addSearchHistory('third'));
+    await tick(1200);
+    expect(savedSlice('searchHistory').items[0]).toBe('third');
   });
 });

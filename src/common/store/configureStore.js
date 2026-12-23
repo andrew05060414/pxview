@@ -1,4 +1,5 @@
 import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
+import { AppState } from 'react-native';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import { createNetworkMiddleware } from 'react-native-offline';
@@ -595,6 +596,9 @@ export default function configureStore(options = {}) {
       'theme',
     ],
     storage: fileStorage,
+    // fileStorage does this itself, only when it really writes the file. The
+    // stored format is the default one.
+    serialize: false,
     transforms: [myTransform],
     getStoredState: getStoredStateMigrateToFileSystemStorage(
       v5Config,
@@ -784,6 +788,21 @@ export default function configureStore(options = {}) {
 
   const persistor = persistStore(store, undefined, verifyAndClearLegacyStorage);
   persistor.legacyCleanupPromise = legacyCleanupPromise;
+  // redux-persist hands the state over at once, but fileStorage may hold it
+  // back for a moment.
+  const handOverState = persistor.flush;
+  persistor.flush = async () => {
+    const handedOver = handOverState();
+    await fileStorage.flush();
+    return handedOver;
+  };
+  // Android can kill the app any time after it left the screen, and runs no JS
+  // timers until it comes back.
+  AppState.addEventListener('change', (nextAppState) => {
+    if (nextAppState !== 'active') {
+      persistor.flush();
+    }
+  });
   if (module.hot) {
     // eslint-disable-next-line global-require
     const nextRootReducer = require('../reducers');
