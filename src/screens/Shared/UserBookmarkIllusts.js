@@ -34,6 +34,20 @@ class UserBookmarkIllusts extends Component {
     }
   }
 
+  componentWillUnmount() {
+    const {
+      userId,
+      tag,
+      fetchUserBookmarkIllusts,
+      clearUserBookmarkIllusts,
+    } = this.props;
+    if (tag) {
+      // the profile of this user shows the same list without the filter
+      clearUserBookmarkIllusts(userId);
+      fetchUserBookmarkIllusts(userId);
+    }
+  }
+
   loadMoreItems = () => {
     const {
       userBookmarkIllusts,

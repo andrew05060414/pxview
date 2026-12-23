@@ -34,6 +34,20 @@ class UserBookmarkNovels extends Component {
     }
   }
 
+  componentWillUnmount() {
+    const {
+      userId,
+      tag,
+      fetchUserBookmarkNovels,
+      clearUserBookmarkNovels,
+    } = this.props;
+    if (tag) {
+      // the profile of this user shows the same list without the filter
+      clearUserBookmarkNovels(userId);
+      fetchUserBookmarkNovels(userId);
+    }
+  }
+
   loadMoreItems = () => {
     const {
       userBookmarkNovels,
