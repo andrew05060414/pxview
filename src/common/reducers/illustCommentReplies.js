@@ -21,6 +21,7 @@ export default function illustCommentReplies(state = {}, action) {
         [action.payload.commentId]: {
           ...state[action.payload.commentId],
           loading: true,
+          error: false,
         },
       };
     case ILLUST_COMMENT_REPLIES.SUCCESS:
@@ -52,6 +53,7 @@ export default function illustCommentReplies(state = {}, action) {
           ...state[action.payload.commentId],
           loading: false,
           loaded: true,
+          error: true,
         },
       };
     default:

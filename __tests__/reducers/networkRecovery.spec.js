@@ -39,6 +39,9 @@ describe('a failed next page', () => {
   // One payload that addresses a single list in every reducer, however keyed.
   const payload = {
     illustId: 7,
+    novelId: 7,
+    commentId: 7,
+    seriesId: 7,
     userId: 7,
     navigationStateKey: 7,
     rankingMode: 7,
@@ -73,9 +76,14 @@ describe('a failed next page', () => {
     ['userMangas', 'USER_MANGAS', keyed],
     ['userMyPixiv', 'USER_MY_PIXIV', keyed],
     ['userNovels', 'USER_NOVELS', keyed],
+    ['illustComments', 'ILLUST_COMMENTS', keyed, true],
+    ['novelComments', 'NOVEL_COMMENTS', keyed, true],
+    ['illustCommentReplies', 'ILLUST_COMMENT_REPLIES', keyed, true],
+    ['novelCommentReplies', 'NOVEL_COMMENT_REPLIES', keyed, true],
+    ['novelSeries', 'NOVEL_SERIES', keyed, true],
   ];
 
-  it.each(lists)('keeps %s loaded', (slice, typeName, getList) => {
+  it.each(lists)('keeps %s loaded', (slice, typeName, getList, isLoadedOnFailure = false) => {
     const types = actionTypes[typeName];
     const run = (state, type, extra) =>
       rootReducer(state, { type, payload: { ...payload, ...extra } });
@@ -84,7 +92,7 @@ describe('a failed next page', () => {
     state = run(state, types.REQUEST);
     state = run(state, types.FAILURE);
     expect(getList(state[slice])).toMatchObject({ loading: false, error: true });
-    expect(getList(state[slice]).loaded).toBeFalsy();
+    expect(Boolean(getList(state[slice]).loaded)).toBe(isLoadedOnFailure);
 
     state = run(state, types.REQUEST);
     expect(getList(state[slice]).error).toBe(false);

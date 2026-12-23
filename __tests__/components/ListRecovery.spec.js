@@ -11,6 +11,14 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ push: jest.fn() }),
 }));
 
+jest.mock('color', () => jest.fn());
+jest.mock('../../src/components/Localization', () => ({
+  connectLocalization: (Component) => Component,
+}));
+jest.mock(
+  '../../src/components/PXThumbnailTouchable',
+  () => 'PXThumbnailTouchable',
+);
 jest.mock('../../src/components/IllustItem', () => 'IllustItem');
 jest.mock('../../src/components/NovelItem', () => 'NovelItem');
 jest.mock(
@@ -18,6 +26,7 @@ jest.mock(
   () => 'FollowButtonContainer',
 );
 
+import CommentList from '../../src/components/CommentList';
 import { IllustList } from '../../src/components/IllustList';
 import { NovelList } from '../../src/components/NovelList';
 import SimpleUserList from '../../src/components/SimpleUserList';
@@ -157,12 +166,13 @@ describe('failed "load more"', () => {
   it.each([
     ['illustration', IllustList],
     ['novel', NovelList],
+    ['comment', CommentList],
   ])(
     'requests the %s page once per visit to the end of the list',
     (_name, List) => {
       let tree;
       let data = {
-        items: [{ id: 1 }],
+        items: [{ id: 1, user: { id: 2, profile_image_urls: {} } }],
         nextUrl: 'page-2',
         loading: false,
         loaded: true,

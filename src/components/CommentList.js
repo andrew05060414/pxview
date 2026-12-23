@@ -75,6 +75,9 @@ const styles = StyleSheet.create({
   footer: {
     marginBottom: 20,
   },
+  failedFooterLoader: {
+    opacity: 0,
+  },
 });
 class CommentList extends Component {
   handleOnPressUser = (userId) => {
@@ -152,11 +155,12 @@ class CommentList extends Component {
 
   renderFooter = () => {
     const {
-      data: { nextUrl, loading },
+      data: { nextUrl, loading, error },
     } = this.props;
-    return nextUrl && loading ? (
+    // A failed page keeps the footer's height, see IllustList.
+    return nextUrl && (loading || error) ? (
       <View style={styles.footer}>
-        <Loader />
+        <Loader style={loading ? null : styles.failedFooterLoader} />
       </View>
     ) : null;
   };
