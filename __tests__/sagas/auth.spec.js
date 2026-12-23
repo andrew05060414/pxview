@@ -14,6 +14,10 @@ import {
 import { cloneableGenerator, createMockTask } from '@redux-saga/testing-utils';
 import { REHYDRATE } from 'redux-persist';
 import authReducer from '../../src/common/reducers/auth';
+import {
+  BACKGROUND,
+  FOREGROUND,
+} from '../../src/common/store/appStateEnhancer';
 import { watchNetworkRestore } from '../../src/common/sagas/networkRestore';
 import {
   login,
@@ -985,5 +989,86 @@ describe('cold start of a logged-in user', () => {
     await expect(detail).resolves.toEqual({ illust: { id: 1 } });
     expect(apiRequests).toEqual([undefined, 'Bearer at-1']);
     expect(state.auth.user.accessToken).toBe('at-1');
+  });
+
+  const connectionChange = (payload) =>
+    io.dispatch({
+      type: '@@network-connectivity/CONNECTION_CHANGE',
+      payload,
+    });
+
+  test('retries a failed first refresh with growing pauses while online', async () => {
+    await launch({ timestamp: now - 61 * MINUTE });
+    tokenAnswers[0].resolve(answer(502, {}));
+    await flush();
+    expect(state.auth.rehydrated).toBe(true);
+
+    const pauses = [30, 60, 120, 240, 300, 300];
+    for (let i = 0; i < pauses.length; i += 1) {
+      await jest.advanceTimersByTimeAsync(pauses[i] * 1000 - 1);
+      expect(tokenAnswers).toHaveLength(i + 1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(tokenAnswers).toHaveLength(i + 2);
+      if (i < pauses.length - 1) {
+        tokenAnswers[i + 1].resolve(answer(502, {}));
+        await flush();
+      }
+    }
+
+    tokenAnswers[6].resolve(answer(200, newToken(1)));
+    await flush();
+    await expect(pixiv.illustDetail(1)).resolves.toEqual({ illust: { id: 1 } });
+
+    // back to the normal schedule: one refresh 5 min before expiry
+    await jest.advanceTimersByTimeAsync(55 * MINUTE - 1);
+    expect(tokenAnswers).toHaveLength(7);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(tokenAnswers).toHaveLength(8);
+  });
+
+  test('a reconnect during a retry does not start a second refresh', async () => {
+    await launch({ timestamp: now - 61 * MINUTE });
+    tokenAnswers[0].reject(new Error('Network request failed'));
+    await flush();
+
+    await jest.advanceTimersByTimeAsync(20 * 1000);
+    connectionChange(false);
+    connectionChange(true);
+    await flush();
+    expect(tokenAnswers).toHaveLength(2);
+
+    // the retry falls due while the refresh of the reconnect is pending
+    await jest.advanceTimersByTimeAsync(15 * 1000);
+    connectionChange(false);
+    connectionChange(true);
+    await flush();
+    expect(tokenAnswers).toHaveLength(2);
+
+    tokenAnswers[1].resolve(answer(200, newToken(1)));
+    await jest.advanceTimersByTimeAsync(54 * MINUTE);
+    expect(tokenAnswers).toHaveLength(2);
+    expect(state.auth.needsTokenRefresh).toBe(false);
+  });
+
+  test('a logout ends the retries', async () => {
+    await launch({ timestamp: now - 61 * MINUTE });
+    tokenAnswers[0].resolve(answer(502, {}));
+    await flush();
+
+    io.dispatch(logout());
+    await jest.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(tokenAnswers).toHaveLength(1);
+  });
+
+  test('refreshes at once on return to the app when the clock was set back', async () => {
+    await launch({ timestamp: now - 61 * MINUTE });
+    tokenAnswers[0].resolve(answer(502, {}));
+    await flush();
+
+    io.dispatch({ type: BACKGROUND });
+    jest.setSystemTime(now - 24 * 60 * MINUTE);
+    io.dispatch({ type: FOREGROUND });
+    await flush();
+    expect(tokenAnswers).toHaveLength(2);
   });
 });

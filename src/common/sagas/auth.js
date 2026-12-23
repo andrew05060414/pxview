@@ -133,17 +133,9 @@ export function* scheduleRefreshAccessToken(refreshToken, delayMilisecond) {
 const MAX_REFRESH_RETRY_DELAY_MS = 5 * 60 * 1000;
 const BASE_REFRESH_RETRY_DELAY_MS = 30 * 1000;
 
-export function* refreshAccessTokenOnExpiry(authResponse) {
-  const initialExpiresIn =
-    authResponse?.expires_in ?? authResponse?.expiresIn;
-  if (!authResponse || typeof initialExpiresIn !== 'number') {
-    yield take(AUTH_LOGOUT.SUCCESS);
-    return;
-  }
-  // refresh token 5 min before expire
-  // convert expires in to milisecond
-  let delayMilisecond = (initialExpiresIn - 300) * 1000;
-  let failureCount = 0;
+export function* keepAccessTokenFresh(firstDelayMilisecond, failures = 0) {
+  let delayMilisecond = firstDelayMilisecond;
+  let failureCount = failures;
   while (true) {
     const authUser = yield select(getAuthUser);
     if (authUser) {
@@ -164,7 +156,8 @@ export function* refreshAccessTokenOnExpiry(authResponse) {
         const end = moment(auth.timestamp);
         const duration = moment.duration(now.diff(end));
         const ms = duration.asMilliseconds();
-        delayMilisecond -= ms;
+        // negative: the clock was set back, so the age of the token is unknown
+        delayMilisecond = ms < 0 ? 0 : delayMilisecond - ms;
       } else if (refreshResult && refreshResult.type === AUTH_LOGOUT.SUCCESS) {
         return;
       } else if (
@@ -209,6 +202,18 @@ export function* refreshAccessTokenOnExpiry(authResponse) {
   }
 }
 
+export function* refreshAccessTokenOnExpiry(authResponse) {
+  const initialExpiresIn =
+    authResponse?.expires_in ?? authResponse?.expiresIn;
+  if (!authResponse || typeof initialExpiresIn !== 'number') {
+    yield take(AUTH_LOGOUT.SUCCESS);
+    return;
+  }
+  // refresh token 5 min before expire
+  // convert expires in to milisecond
+  yield call(keepAccessTokenFresh, (initialExpiresIn - 300) * 1000);
+}
+
 export function* handleLogout() {
   yield apply(pixiv, pixiv.logout);
 }
@@ -219,8 +224,22 @@ export function* watchTokenExpiryTask() {
     const action = yield take([
       AUTH_LOGIN.SUCCESS,
       AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
+      AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
       AUTH_LOGOUT.SUCCESS,
     ]);
+    if (action.type === AUTH_REFRESH_ACCESS_TOKEN.FAILURE) {
+      // A running task retries by itself. There is none yet when the first
+      // refresh after the start of the app fails.
+      if (!expiryTask) {
+        expiryTask = yield fork(
+          keepAccessTokenFresh,
+          BASE_REFRESH_RETRY_DELAY_MS,
+          1,
+        );
+      }
+      // eslint-disable-next-line no-continue
+      continue;
+    }
     if (expiryTask) {
       yield cancel(expiryTask);
       expiryTask = null;
