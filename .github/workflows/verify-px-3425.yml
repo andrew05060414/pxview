@@ -4,6 +4,7 @@ name: PX-3425 native check
 on:
   push:
     branches: [verify/px-3425-native-e2e]
+    paths-ignore: ['.github/**']
 
 concurrency:
   group: verify-px-3425

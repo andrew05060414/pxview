@@ -1,0 +1,44 @@
+name: PX-3425 iOS check
+
+# Lives on this branch only. Drives the apps built by run 51411221300 on whichever Mac is free.
+on:
+  push:
+    branches: [verify/px-3425-native-e2e]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  ios-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+          run-id: 51411221300
+          github-token: ${{ github.token }}
+      - name: Drive the app in the simulator
+        run: |
+          for v in old new; do mkdir -p apps/$v && tar xf in/ios-$v/$v.tar -C apps/$v; done
+          device=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          found = [d['udid'] for runtime, ds in json.load(sys.stdin)['devices'].items()
+                   if 'iOS' in runtime for d in ds if d['name'].startswith('iPhone')]
+          print(found[-1])")
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl keychain booted add-root-cert in/certs/ca.pem
+          python3 verify/drive.py ios apps/old/PxViewR.app apps/new/PxViewR.app in/certs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screens-${{ matrix.os }}
+          path: '*.png'
+          if-no-files-found: ignore
