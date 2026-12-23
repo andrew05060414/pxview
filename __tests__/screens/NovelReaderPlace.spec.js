@@ -780,7 +780,11 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     expectSaved(store, next);
   });
 
-  test.each([[6, 14, 30000]])(
+  test.each([
+    [6, 14, 30000],
+    [10, 12, 90000],
+    [10, 13, 38000],
+  ])(
     'does not move when %i pictures get their size at once, at block %i',
     async (count, block, length) => {
       const ids = Array.from({ length: count }, (_, i) => i + 1);

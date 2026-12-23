@@ -449,8 +449,8 @@ const INITIAL_NUM_TO_RENDER = 10;
 const RESTORE_BATCH_SIZE = 20;
 // Then the text is shown even if the place was not reached.
 export const RESTORE_TIME_LIMIT = 5000;
-// Those blocks are given back to the list this long after the place is reached.
-const RESTORE_RELEASE_DELAY = 500;
+// This long after the place is reached the list has rendered what is around it.
+const LIST_CHECK_DELAY = 500;
 const SCROLL_SETTLE_DELAY = 150;
 const ANCHOR_TOLERANCE = 2;
 // Longer than the scrollEventThrottle, so that the retry sends a scroll event.
@@ -753,7 +753,7 @@ class NovelPage extends PureComponent {
     this.isAnchorUpdateQueued = false;
     this.anchorTimer = null;
     this.restoreTimer = null;
-    this.releaseTimer = null;
+    this.listCheckTimer = null;
     this.settleTimer = null;
     this.modalTarget = null;
     this.isIndexScrollShifted = false;
@@ -826,10 +826,10 @@ class NovelPage extends PureComponent {
   clearTimers() {
     clearTimeout(this.anchorTimer);
     clearTimeout(this.restoreTimer);
-    clearTimeout(this.releaseTimer);
+    clearTimeout(this.listCheckTimer);
     clearTimeout(this.settleTimer);
     this.anchorTimer = null;
-    this.releaseTimer = null;
+    this.listCheckTimer = null;
   }
 
   getBlockCount() {
@@ -994,6 +994,7 @@ class NovelPage extends PureComponent {
     const layout = this.blockLayouts[index];
     if (layout) {
       this.blockLayouts[index] = { ...layout, isMounted: false };
+      this.queueAnchorUpdate();
     }
   };
 
@@ -1112,18 +1113,38 @@ class NovelPage extends PureComponent {
   handleAnchorReached() {
     this.isAnchorReached = true;
     this.showText();
-    if (this.state.numToRender > INITIAL_NUM_TO_RENDER && !this.releaseTimer) {
-      this.releaseTimer = setTimeout(
-        this.releaseRestoredBlocks,
-        RESTORE_RELEASE_DELAY,
-      );
+    if (!this.listCheckTimer) {
+      this.listCheckTimer = setTimeout(this.checkList, LIST_CHECK_DELAY);
     }
   }
 
-  // The list then only keeps what is around the offset it knows.
-  releaseRestoredBlocks = () => {
-    this.releaseTimer = null;
-    if (Math.abs(this.listScrollY - this.scrollY) < this.containerHeight) {
+  isScreenRendered() {
+    const bottom = this.scrollY + this.containerHeight;
+    let y = this.scrollY;
+    for (let i = this.anchor.block; y < bottom; i += 1) {
+      const layout = this.blockLayouts[i];
+      if (!layout) {
+        break;
+      }
+      if (!layout.isMounted) {
+        return false;
+      }
+      y = layout.y + layout.height;
+    }
+    return true;
+  }
+
+  checkList = () => {
+    this.listCheckTimer = null;
+    // The list renders what is around the offset it knows.
+    if (Math.abs(this.listScrollY - this.scrollY) >= this.containerHeight) {
+      return;
+    }
+    if (this.anchor && this.isAnchorReached && !this.isScreenRendered()) {
+      // Many pictures that got their size at once can mislead it as well.
+      this.restartList();
+    } else {
+      // The blocks above the place are no longer needed.
       this.setState({ numToRender: INITIAL_NUM_TO_RENDER });
     }
   };
