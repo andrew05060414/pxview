@@ -89,15 +89,23 @@ export function* handleFetchSearchIllusts(action) {
       );
       if (!response.illusts || !response.illusts.length) {
         // check if keyword is number, if is number, try to search illust by id
-        const illustId = parseInt(word, 10);
+        const illustId = /^\s*\d+\s*$/.test(word) ? parseInt(word, 10) : 0;
         if (illustId) {
-          response = yield apply(pixiv, pixiv.illustDetail, [illustId]);
-          if (
-            response.illust &&
-            response.illust.visible &&
-            response.illust.id
-          ) {
-            normalized = normalize([response.illust], Schemas.ILLUST_ARRAY);
+          try {
+            response = yield apply(pixiv, pixiv.illustDetail, [illustId]);
+            if (
+              response.illust &&
+              response.illust.visible &&
+              response.illust.id
+            ) {
+              normalized = normalize([response.illust], Schemas.ILLUST_ARRAY);
+            }
+          } catch (err) {
+            // An answer from the server means there is no such work. The API
+            // client throws a string when the request itself failed.
+            if (typeof err === 'string') {
+              throw err;
+            }
           }
         }
       }

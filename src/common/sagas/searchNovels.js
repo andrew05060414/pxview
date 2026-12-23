@@ -89,11 +89,19 @@ export function* handleFetchSearchNovels(action) {
       );
       if (!response.novels || !response.novels.length) {
         // check if keyword is number, if is number, try to search novel by id
-        const novelId = parseInt(word, 10);
+        const novelId = /^\s*\d+\s*$/.test(word) ? parseInt(word, 10) : 0;
         if (novelId) {
-          response = yield apply(pixiv, pixiv.novelDetail, [novelId]);
-          if (response.novel && response.novel.visible && response.novel.id) {
-            normalized = normalize([response.novel], Schemas.NOVEL_ARRAY);
+          try {
+            response = yield apply(pixiv, pixiv.novelDetail, [novelId]);
+            if (response.novel && response.novel.visible && response.novel.id) {
+              normalized = normalize([response.novel], Schemas.NOVEL_ARRAY);
+            }
+          } catch (err) {
+            // An answer from the server means there is no such work. The API
+            // client throws a string when the request itself failed.
+            if (typeof err === 'string') {
+              throw err;
+            }
           }
         }
       }
