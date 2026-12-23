@@ -237,6 +237,7 @@ export const navigateToTestScreen = (navigation, target) => {
     case 'imagesviewer':
       navigation.navigate(SCREENS.ImagesViewer, {
         images: [MOCK_PNG],
+        item: mockIllust,
         viewerIndex: 0,
       });
       break;
