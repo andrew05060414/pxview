@@ -13,11 +13,10 @@ const MyPixivNovels = (props) => {
   const scrollableRef = useRef(null);
   const dummyRef = useRef(null);
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const myPixivNovels = useSelector((state) => state.myPixivNovels);
-  const navigationState = useNavigationState((state) => state);
-  const items = getMyPixivNovelsItems(allState, props);
-  const listKey = `${navigationState.key}-myPixivNovels`;
+  const navigationStateKey = useNavigationState((state) => state.key);
+  const items = useSelector(getMyPixivNovelsItems);
+  const listKey = `${navigationStateKey}-myPixivNovels`;
 
   // only apply scroll to top when current tab is active
   useScrollToTop(active ? scrollableRef : dummyRef);
