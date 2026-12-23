@@ -157,7 +157,7 @@ const CollectionGroupingSection = ({ navigation }) => {
           <EmptyStateView
             iconName="users"
             iconType="font-awesome"
-            title={i18n.noResults}
+            title={i18n.noSearchResult}
           />
         ) : (
           <FlatList
@@ -173,7 +173,7 @@ const CollectionGroupingSection = ({ navigation }) => {
           <EmptyStateView
             iconName="book"
             iconType="font-awesome"
-            title={i18n.noResults}
+            title={i18n.noSearchResult}
           />
         ) : (
           <FlatList

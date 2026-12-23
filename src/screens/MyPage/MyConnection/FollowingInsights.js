@@ -247,7 +247,7 @@ const FollowingInsights = ({ navigation }) => {
           title={
             authorList.length === 0
               ? i18n.followingInsightsEmpty
-              : i18n.noResults
+              : i18n.noSearchResult
           }
         />
       ) : (

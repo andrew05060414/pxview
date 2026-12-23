@@ -329,6 +329,11 @@
   "backupChooseFile": "Choose File",
   "backupError": "Backup operation failed, please try again",
   "backupInvalidFile": "Invalid backup file format",
+  "viewMore": "View More",
+  "restoreDefault": "Restore Default",
+  "visibility": "Visibility",
+  "novelLoadError": "Failed to load the novel text",
+  "retry": "Retry",
   "collectionExportError": "Failed to export bookmarks",
   "sessionExpiredRelogin": "Session expired, please log in again"
 }

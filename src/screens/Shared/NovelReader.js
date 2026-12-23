@@ -260,15 +260,10 @@ class NovelReader extends Component {
           <EmptyStateView
             iconName="book-open"
             iconType="feather"
-            title={i18n ? i18n.noResults || 'No content' : 'No content'}
-            description={
-              i18n
-                ? i18n.novelLoadError || 'Failed to load novel text'
-                : 'Failed to load novel text'
-            }
+            title={i18n.novelLoadError}
             actionButton={
               <Button mode="contained" onPress={this.handleOnRetry}>
-                {i18n ? i18n.retry || 'Retry' : 'Retry'}
+                {i18n.retry}
               </Button>
             }
           />

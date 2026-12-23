@@ -325,7 +325,7 @@ const CollectionSearchSection = ({ navigation }) => {
           </View>
 
           <View style={styles.chipRow}>
-            <Caption style={styles.chipLabel}>{i18n.sort}:</Caption>
+            <Caption style={styles.chipLabel}>{i18n.searchOrder}:</Caption>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -377,7 +377,7 @@ const CollectionSearchSection = ({ navigation }) => {
         <EmptyStateView
           iconName="search"
           iconType="font-awesome"
-          title={i18n.noResults}
+          title={i18n.noSearchResult}
         />
       ) : (
         <FlatList

@@ -69,7 +69,7 @@ const CollectionRulesSection = ({ navigation }) => {
         )}
       >
         {matched.length === 0 ? (
-          <List.Item title={i18n.noResults} />
+          <List.Item title={i18n.noSearchResult} />
         ) : (
           matched.map((work) => (
             <PXListItem
@@ -110,7 +110,7 @@ const CollectionRulesSection = ({ navigation }) => {
         <EmptyStateView
           iconName="filter"
           iconType="font-awesome"
-          title={i18n.noResults}
+          title={i18n.noSearchResult}
         />
       ) : (
         <FlatList
