@@ -818,6 +818,8 @@ class NovelPage extends PureComponent {
     if (openPosition && openPosition !== prevProps.openPosition) {
       this.anchor = limitPosition(openPosition, this.getBlockCount());
       this.reportedPosition = this.anchor;
+      this.restoreOffsets.clear();
+      this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
       this.partRead = null;
       this.queueAnchorUpdate();
     }
@@ -940,6 +942,10 @@ class NovelPage extends PureComponent {
     this.isAnchorReached = isTopOfPage(this.anchor);
     // From RESTORE_TIME_LIMIT on, not all blocks have to be measured.
     this.isRestoreTimeUp = false;
+    this.restoreOffsets = new Set();
+    this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+    this.restoreTarget = null;
+    this.readerMomentum = false;
     // How far the reader has scrolled since taking over from a list that had not
     // reached this place, as a part of getReadingDistance(). Null once it did, or
     // the reader chose another one.
@@ -1057,14 +1063,15 @@ class NovelPage extends PureComponent {
       return scrollY;
     }
     const isEndRendered = this.blockLayouts.length === this.getBlockCount();
-    return isEndRendered || this.isAnchorReached || this.isRestoreTimeUp
-      ? maxScrollY
-      : null;
+    return isEndRendered || this.isAnchorReached ? maxScrollY : null;
   }
 
   // Whether everything that decides where the anchor is has been measured.
   isAnchorMeasured() {
-    if (this.isAnchorReached || this.isRestoreTimeUp) {
+    if (
+      this.isAnchorReached ||
+      (this.isRestoreTimeUp && this.getAnchorScrollY() !== null)
+    ) {
       return true;
     }
     if (!(this.containerHeight > 0) || !(this.contentHeight > 0)) {
@@ -1114,8 +1121,15 @@ class NovelPage extends PureComponent {
       this.handleAnchorReached();
       return;
     }
-    if (!retries) {
-      // The text is still somewhere else. The next change starts over.
+    const restoring = !this.isAnchorReached && this.partRead !== null;
+    const target = [scrollY, this.contentHeight, this.containerHeight].join();
+    if (restoring && target !== this.restoreTarget) {
+      // Another layout is worth trying again, the same one reported twice is not.
+      this.restoreTarget = target;
+      this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+    }
+    if (!retries || (restoring && !this.restoreTriesLeft)) {
+      // The list has not confirmed this place; revealing the text is enough.
       this.showText();
       return;
     }
@@ -1124,6 +1138,10 @@ class NovelPage extends PureComponent {
     // event that follows another one closely, and there is none for the same
     // offset again, so every other try is a pixel off.
     this.requestedScrollY = retries % 2 ? scrollY : Math.abs(scrollY - 1);
+    if (restoring) {
+      this.restoreOffsets.add(this.requestedScrollY);
+      this.restoreTriesLeft -= 1;
+    }
     list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
     this.anchorTimer = setTimeout(
       this.keepAnchor,
@@ -1135,6 +1153,7 @@ class NovelPage extends PureComponent {
   handleAnchorReached() {
     // Already true for a place that the reader scrolled to.
     if (!this.isAnchorReached) {
+      this.restoreOffsets.clear();
       this.partRead = null;
     }
     this.isAnchorReached = true;
@@ -1182,11 +1201,10 @@ class NovelPage extends PureComponent {
 
   handleRestoreTimeout = () => {
     this.showText();
-    // Otherwise it goes on, unless the reader starts to scroll.
-    if (this.blockLayouts[this.anchor.block]?.height > 0) {
-      this.isRestoreTimeUp = true;
-      this.keepAnchor();
-    }
+    // Remember the deadline even if the target row has not reported layout
+    // yet. Its later measurement can trigger a bounded attempt, not an ACK.
+    this.isRestoreTimeUp = true;
+    this.queueAnchorUpdate();
   };
 
   showText() {
@@ -1310,6 +1328,7 @@ class NovelPage extends PureComponent {
   }
 
   handleScrollSettled = () => {
+    this.readerMomentum = false;
     clearTimeout(this.settleTimer);
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
@@ -1328,11 +1347,28 @@ class NovelPage extends PureComponent {
       const limit = (y) => Math.max(0, Math.min(y, maxScrollY));
       const distance = limit(contentOffset.y) - limit(this.scrollY);
       this.scrollY = contentOffset.y;
+      if (Math.abs(distance) > ANCHOR_TOLERANCE && !this.isAnchorReached) {
+        // The list obeys after all, so it is worth trying again.
+        this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+      }
       if (
         this.requestedScrollY !== null &&
         Math.abs(this.scrollY - this.requestedScrollY) <= ANCHOR_TOLERANCE
       ) {
         this.requestedScrollY = null;
+      } else if (
+        distance !== 0 &&
+        this.isAnchorReached &&
+        !this.isDragging &&
+        !this.isModalDragging &&
+        !(this.hasMomentum && this.readerMomentum) &&
+        Array.from(this.restoreOffsets).some(
+          (y) => Math.abs(contentOffset.y - y) <= ANCHOR_TOLERANCE,
+        )
+      ) {
+        // A superseded native command can land less than a screen away. It
+        // moved the view, not the bookmark; reading on can choose a new place.
+        this.partRead = 0;
       } else {
         this.trackReading(distance);
       }
@@ -1385,6 +1421,7 @@ class NovelPage extends PureComponent {
   }
 
   handleScrollBeginDrag = () => {
+    this.readerMomentum = false;
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;
     this.hasMomentum = false;
@@ -1394,8 +1431,9 @@ class NovelPage extends PureComponent {
 
   handleScrollEndDrag = (e) => {
     this.setScrollIndicatorDragging(false);
-    this.isDragging = false;
     this.readScrollY(e);
+    this.readerMomentum = this.isDragging;
+    this.isDragging = false;
     this.scheduleScrollSettled();
   };
 
@@ -1407,9 +1445,10 @@ class NovelPage extends PureComponent {
   // iOS also sends this after a scroll without a finger.
   handleMomentumScrollEnd = (e) => {
     this.setScrollIndicatorDragging(false);
+    this.readScrollY(e);
     this.isDragging = false;
     this.hasMomentum = false;
-    this.readScrollY(e);
+    this.readerMomentum = false;
     if (!this.anchor && !this.isModalDragging) {
       this.handleScrollSettled();
     }

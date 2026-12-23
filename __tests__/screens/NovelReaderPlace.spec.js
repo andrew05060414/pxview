@@ -956,6 +956,7 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
         obeyFromNowOn: () => {
           device.scrollNative = scrollNative;
         },
+        lastCommandY: commands[commands.length - 1],
         runLateCommand: (y = commands[commands.length - 1]) =>
           act(async () => {
             const page = reader.getPage();
@@ -994,6 +995,49 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       await expectOpenedAtPlace(reopened);
       await reopened.close();
     });
+
+    test.each([true, false])(
+      'uses a late target measurement despite one missing downstream row (native ack: %s)',
+      async (acknowledge) => {
+        const store = makeStore({ text: makeText(60000), progress });
+        const reader = openReader(store);
+        const page = reader.getPage().instance;
+        const reportLayout = page.handleBlockLayout;
+        let target;
+        let allowTarget = false;
+        jest.spyOn(page, 'handleBlockLayout').mockImplementation((index, layout) => {
+          if (index === 25 && !allowTarget) target = layout;
+          else if (index !== 30) reportLayout(index, layout);
+        });
+        const device = reader.device;
+        const scroll = device.scrollNative.bind(device);
+        const commands = [];
+        device.scrollNative = (view, list, y, command) => {
+          if (command) commands.push(y);
+          if (!command || acknowledge) scroll(view, list, y, command);
+        };
+        await reader.run(SHOWN);
+        expect(reader.isLoading()).toBe(false);
+        expect(target.height).toBeGreaterThan(0);
+        expect(commands).toHaveLength(0);
+        allowTarget = true;
+        await act(async () => reportLayout(25, target));
+        await reader.run(GIVEN_UP);
+        expect(commands.length).toBeGreaterThan(0);
+        expect(page.isAnchorReached).toBe(acknowledge);
+        if (acknowledge) {
+          expect(reader.getPlace().block).toBe(25);
+        } else {
+          const count = commands.length;
+          await act(async () => reportLayout(25, target));
+          await reader.run(1000);
+          expect(commands).toHaveLength(count);
+          expect(reader.getPlace().block).toBe(0);
+        }
+        await reader.close();
+        expect(store.saves).toEqual([]);
+      },
+    );
 
     test('stays saved when its block was never measured', async () => {
       const store = makeStore({ text: makeText(60000), progress });
@@ -1094,6 +1138,27 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       await reader.close();
     });
 
+    test.each(['the window gets taller', 'a picture above gets its size'])(
+      'is looked for again after the last try when %s',
+      async (kind) => {
+        const { store, reader, obeyFromNowOn } = await openInVain(GIVEN_UP, {
+          text: `[pixivimage:1]\n${makeText(60000)}`,
+        });
+        obeyFromNowOn();
+        if (kind === 'the window gets taller') {
+          await setWindow({ height: 800 });
+        } else {
+          reader.device.imageHeights['1'] = 500;
+        }
+        await reader.run(3000);
+        const { block, offset } = reader.getPlace();
+        expect(block).toBe(25);
+        expect(offset).toBeCloseTo(0.4, 2);
+        await reader.close();
+        expect(store.saves).toEqual([]);
+      },
+    );
+
     // Pages that are shorter than two screens, by how far they can scroll.
     const openShortPage = async (length, offset, [min, max]) => {
       const opened = await openInVain(GIVEN_UP, {
@@ -1106,6 +1171,37 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       expect(scrollable).toBeLessThan(max);
       return { ...opened, list, scrollable };
     };
+
+    test.each(['native reply', 'reverse drag'])(
+      'distinguishes a sub-screen %s at the old target',
+      async (kind) => {
+        const { store, reader, list, scrollable, lastCommandY, runLateCommand } =
+          await openShortPage(800, 0.1, [100, WINDOW.height]);
+        await reader.drag(scrollable);
+        await reader.run(300);
+        const chosen = reader.getPlace();
+        const separation = list.scrollY - lastCommandY;
+        expect(separation).toBeGreaterThan(2);
+        expect(separation).toBeLessThan(list.containerHeight);
+        expectSaved(store, chosen);
+        const saves = store.saves.length;
+        if (kind === 'native reply') {
+          await runLateCommand();
+          await reader.run(300);
+          expect(list.scrollY).toBeCloseTo(lastCommandY, 1);
+          await emitAppState('background');
+          await reader.close();
+          expect(store.saves).toHaveLength(saves);
+          expectSaved(store, chosen);
+        } else {
+          await reader.drag(lastCommandY - list.scrollY);
+          await reader.run(300);
+          expect(store.saves.length).toBeGreaterThan(saves);
+          expectSaved(store, reader.getPlace());
+          await reader.close();
+        }
+      },
+    );
 
     test('is replaced once the reader reads on in a short page', async () => {
       const { store, reader, list, scrollable } = await openShortPage(
