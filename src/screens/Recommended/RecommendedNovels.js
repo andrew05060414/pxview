@@ -13,11 +13,10 @@ const RecommendedNovels = (props) => {
   const scrollableRef = useRef(null);
   const dummyRef = useRef(null);
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const recommendedNovels = useSelector((state) => state.recommendedNovels);
-  const navigationState = useNavigationState((state) => state);
-  const items = getRecommendedNovelsItems(allState, props);
-  const listKey = `${navigationState.key}-recommendedNovels`;
+  const navigationStateKey = useNavigationState((state) => state.key);
+  const items = useSelector(getRecommendedNovelsItems);
+  const listKey = `${navigationStateKey}-recommendedNovels`;
 
   // only apply scroll to top when current tab is active
   useScrollToTop(active ? scrollableRef : dummyRef);

@@ -52,6 +52,16 @@ const renderNavigator = (Component) => {
 };
 
 describe('options of the upgraded navigation libraries', () => {
+  beforeAll(() => {
+    global.requestIdleCallback = jest.fn();
+    global.cancelIdleCallback = jest.fn();
+  });
+
+  afterAll(() => {
+    delete global.requestIdleCallback;
+    delete global.cancelIdleCallback;
+  });
+
   test.each([
     ['AppNavigator', () => require('../../src/navigations/AppNavigator')],
     ['AuthNavigator', () => require('../../src/navigations/AuthNavigator')],

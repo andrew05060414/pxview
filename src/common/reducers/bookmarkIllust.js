@@ -1,24 +1,23 @@
 import { BOOKMARK_ILLUST, UNBOOKMARK_ILLUST } from '../constants/actionTypes';
 
 const initState = {
-  loading: false,
+  pendingIds: {},
   loaded: false,
 };
 
-// unused
 export default function bookmarkIllust(state = initState, action) {
   switch (action.type) {
     case BOOKMARK_ILLUST.REQUEST:
     case UNBOOKMARK_ILLUST.REQUEST:
       return {
         ...state,
-        loading: true,
+        pendingIds: { ...state.pendingIds, [action.payload.illustId]: true },
       };
     case BOOKMARK_ILLUST.SUCCESS:
     case UNBOOKMARK_ILLUST.SUCCESS:
       return {
         ...state,
-        loading: false,
+        pendingIds: { ...state.pendingIds, [action.payload.illustId]: false },
         loaded: true,
         timestamp: action.payload.timestamp,
       };
@@ -26,7 +25,7 @@ export default function bookmarkIllust(state = initState, action) {
     case UNBOOKMARK_ILLUST.FAILURE:
       return {
         ...state,
-        loading: false,
+        pendingIds: { ...state.pendingIds, [action.payload.illustId]: false },
         loaded: true,
       };
     default:

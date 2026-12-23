@@ -1,7 +1,7 @@
 import { BOOKMARK_NOVEL, UNBOOKMARK_NOVEL } from '../constants/actionTypes';
 
 const initState = {
-  loading: false,
+  pendingIds: {},
   loaded: false,
 };
 
@@ -11,13 +11,13 @@ export default function bookmarkNovel(state = initState, action) {
     case UNBOOKMARK_NOVEL.REQUEST:
       return {
         ...state,
-        loading: true,
+        pendingIds: { ...state.pendingIds, [action.payload.novelId]: true },
       };
     case BOOKMARK_NOVEL.SUCCESS:
     case UNBOOKMARK_NOVEL.SUCCESS:
       return {
         ...state,
-        loading: false,
+        pendingIds: { ...state.pendingIds, [action.payload.novelId]: false },
         loaded: true,
         timestamp: action.payload.timestamp,
       };
@@ -25,7 +25,7 @@ export default function bookmarkNovel(state = initState, action) {
     case UNBOOKMARK_NOVEL.FAILURE:
       return {
         ...state,
-        loading: false,
+        pendingIds: { ...state.pendingIds, [action.payload.novelId]: false },
         loaded: true,
       };
     default:
