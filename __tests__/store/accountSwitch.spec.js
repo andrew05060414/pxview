@@ -45,13 +45,20 @@ import {
   refreshAccessToken,
   tokenRequest,
 } from '../../src/common/actions/auth';
-import { bookmarkIllust } from '../../src/common/actions/bookmarkIllust';
+import {
+  bookmarkIllust,
+  unbookmarkIllust,
+  unbookmarkIllustFailure,
+} from '../../src/common/actions/bookmarkIllust';
 import { unbookmarkNovel } from '../../src/common/actions/bookmarkNovel';
 import { unfollowUser } from '../../src/common/actions/followUser';
 import { openModal } from '../../src/common/actions/modal';
 import { fetchNewIllusts } from '../../src/common/actions/newIllusts';
 import { MODAL_TYPES } from '../../src/common/constants';
-import { fetchWalkthroughIllusts } from '../../src/common/actions/walkthroughIllusts';
+import {
+  fetchWalkthroughIllusts,
+  fetchWalkthroughIllustsSuccess,
+} from '../../src/common/actions/walkthroughIllusts';
 import { FOLLOWING_USER_ILLUSTS } from '../../src/common/constants/actionTypes';
 import pixiv from '../../src/common/helpers/apiClient';
 import rootReducer from '../../src/common/reducers';
@@ -213,6 +220,18 @@ describe('account state in the root reducer', () => {
       expect(open.entities.novels[2].is_bookmarked).toBe(false);
       expect(open.entities.userProfiles[3].user.is_followed).toBe(false);
       const { entities } = rootReducer(open, logout());
+      expect(entities).toEqual({ ...initial.entities, ...loaded(true) });
+    });
+
+    it('come back after a refused unlike, also when the works of the login screen arrive late', () => {
+      const request = unbookmarkIllust(1);
+      const { entities } = after(
+        login(1),
+        load(true),
+        request,
+        fetchWalkthroughIllustsSuccess(loaded(false), [1]),
+        { ...unbookmarkIllustFailure(1), meta: { request } },
+      );
       expect(entities).toEqual({ ...initial.entities, ...loaded(true) });
     });
   });

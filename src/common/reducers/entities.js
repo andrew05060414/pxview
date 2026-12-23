@@ -154,6 +154,9 @@ export default function entities(
     // https://github.com/reactjs/redux/issues/1262
     // const t0 = performance.now();
     const newState = { ...state };
+    // The login screen loads works without an account, so Pixiv does not tell
+    // what the last user, who may log in again, likes and follows.
+    const isWithoutAccount = action.type === WALKTHROUGH_ILLUSTS.SUCCESS;
     Object.keys(action.payload.entities).forEach((type) => {
       if (type === 'pendingFlags') {
         // From REHYDRATE: no request survives a restart.
@@ -163,16 +166,14 @@ export default function entities(
       newState[type] = {
         ...newState[type],
         ...entity,
-        // The login screen loads them without an account, so Pixiv does not
-        // tell what the last user, who may log in again, likes and follows.
-        ...(action.type === WALKTHROUGH_ILLUSTS.SUCCESS && state[type]),
+        ...(isWithoutAccount && state[type]),
       };
     });
     Object.keys(state.pendingFlags).forEach((key) => {
       const pending = state.pendingFlags[key];
       const { type, id } = pending;
       const saved = getItem(action.payload.entities, type, id)?.[FLAGS[type]];
-      if (typeof saved === 'boolean') {
+      if (typeof saved === 'boolean' && !isWithoutAccount) {
         newState.pendingFlags = {
           ...newState.pendingFlags,
           [key]: { ...pending, saved },
