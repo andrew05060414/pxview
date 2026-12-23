@@ -1203,6 +1203,37 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       },
     );
 
+    // The old target is then the end of the page, where reading ends as well.
+    test('is replaced by the end of the page, scrolled to with a mouse wheel', async () => {
+      const { store, reader, list, scrollable } = await openShortPage(
+        800,
+        0.9,
+        [100, WINDOW.height],
+      );
+      const { props } = reader.getPage().findByType('RCTScrollView');
+      const send = (name) =>
+        act(async () => props[name](reader.device.getEvent(list)));
+      // Android sends no drag for a wheel, and the momentum after the scroll.
+      const wheel = async (dy) => {
+        await reader.move(dy, 1);
+        await send('onMomentumScrollBegin');
+        await reader.run(100);
+        await send('onMomentumScrollEnd');
+        await reader.run(300);
+      };
+      await reader.drag(scrollable);
+      await reader.run(3000);
+      await wheel(-80);
+      expectSaved(store, reader.getPlace());
+      await wheel(80);
+      expect(list.scrollY).toBeCloseTo(scrollable, 1);
+      expectSaved(store, reader.getPlace());
+      await reader.drag(-60);
+      await reader.run(300);
+      expectSaved(store, reader.getPlace());
+      await reader.close();
+    });
+
     test('is replaced once the reader reads on in a short page', async () => {
       const { store, reader, list, scrollable } = await openShortPage(
         800,

@@ -461,6 +461,8 @@ const ANCHOR_RETRY_DELAY = 80;
 // About as long as RESTORE_TIME_LIMIT. The UI thread of a slow Android device
 // can be that far behind while it mounts many blocks.
 const ANCHOR_MAX_RETRIES = 61;
+// How long after the reader took over a command can still arrive.
+const LATE_COMMAND_TIME = 2000;
 
 export const estimateBlockHeight = (
   block,
@@ -945,7 +947,7 @@ class NovelPage extends PureComponent {
     this.restoreOffsets = new Set();
     this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
     this.restoreTarget = null;
-    this.readerMomentum = false;
+    this.lateCommandsUntil = 0;
     // How far the reader has scrolled since taking over from a list that had not
     // reached this place, as a part of getReadingDistance(). Null once it did, or
     // the reader chose another one.
@@ -1222,6 +1224,7 @@ class NovelPage extends PureComponent {
     }
     if (!this.isAnchorReached && this.partRead !== null) {
       this.partRead = 0;
+      this.lateCommandsUntil = Date.now() + LATE_COMMAND_TIME;
     }
     this.releasedAnchor = this.isAnchorReached ? this.anchor : null;
     this.releasedScrollY = scrollY;
@@ -1328,7 +1331,6 @@ class NovelPage extends PureComponent {
   }
 
   handleScrollSettled = () => {
-    this.readerMomentum = false;
     clearTimeout(this.settleTimer);
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
@@ -1359,9 +1361,9 @@ class NovelPage extends PureComponent {
       } else if (
         distance !== 0 &&
         this.isAnchorReached &&
-        !this.isDragging &&
-        !this.isModalDragging &&
-        !(this.hasMomentum && this.readerMomentum) &&
+        Date.now() < this.lateCommandsUntil &&
+        // A command moves the list at once, without momentum.
+        !this.isMoving() &&
         Array.from(this.restoreOffsets).some(
           (y) => Math.abs(contentOffset.y - y) <= ANCHOR_TOLERANCE,
         )
@@ -1421,7 +1423,6 @@ class NovelPage extends PureComponent {
   }
 
   handleScrollBeginDrag = () => {
-    this.readerMomentum = false;
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;
     this.hasMomentum = false;
@@ -1432,7 +1433,6 @@ class NovelPage extends PureComponent {
   handleScrollEndDrag = (e) => {
     this.setScrollIndicatorDragging(false);
     this.readScrollY(e);
-    this.readerMomentum = this.isDragging;
     this.isDragging = false;
     this.scheduleScrollSettled();
   };
@@ -1448,7 +1448,6 @@ class NovelPage extends PureComponent {
     this.readScrollY(e);
     this.isDragging = false;
     this.hasMomentum = false;
-    this.readerMomentum = false;
     if (!this.anchor && !this.isModalDragging) {
       this.handleScrollSettled();
     }
