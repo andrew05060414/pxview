@@ -187,6 +187,28 @@ describe('legacy migration with a failed key read', () => {
     expect(pendingRecord(fileStorage)).toBeNull();
   });
 
+  test('a file that cannot be read is not replaced by an older legacy state', async () => {
+    const root = (query) =>
+      JSON.stringify({
+        searchHistory: JSON.stringify({ items: [query] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+    const fileStorage = createInMemoryKv([['persist:root', root('newer')]]);
+    const legacyStorage = createInMemoryKv([['persist:root', root('older')]]);
+    failReads(fileStorage, 'persist:root', Infinity);
+
+    const { store } = await boot({ fileStorage, legacyStorage });
+    expect(store.getState().searchHistory.items).toEqual([]);
+    expect(Array.from(fileStorage.map.entries())).toEqual([
+      ['persist:root', root('newer')],
+    ]);
+    expect(legacyStorage.map.get('persist:root')).toBe(root('older'));
+
+    restoreReads(fileStorage);
+    const next = await boot({ fileStorage, legacyStorage });
+    expect(next.store.getState().searchHistory.items).toContain('newer');
+  });
+
   test('when every key reads fine, all legacy keys are cleaned as before', async () => {
     const fileStorage = createInMemoryKv();
     const legacyStorage = createInMemoryKv(legacyEntries());

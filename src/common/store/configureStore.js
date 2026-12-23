@@ -1,5 +1,5 @@
 import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import { createNetworkMiddleware } from 'react-native-offline';
@@ -10,6 +10,7 @@ import {
   createTransform,
   createMigrate,
   getStoredState,
+  PAUSE,
   REHYDRATE,
 } from 'redux-persist';
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
@@ -19,6 +20,7 @@ import createSafeFileStorage from './safeFileStorage';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
+import i18n from '../helpers/i18n';
 import rootReducer from '../reducers';
 import rootSaga from '../sagas';
 import getStoredStateMigrateToFileSystemStorage, {
@@ -467,6 +469,18 @@ export default function configureStore(options = {}) {
   );
   const runSagas = options.runSagas !== false;
 
+  // When the saved state could not be loaded, redux-persist goes on with the
+  // defaults and would save them over it. The file stays as it is instead,
+  // for the next start.
+  let isSavingPaused = false;
+  const pauseSavingAfterFailedLoad = () => (next) => (action) => {
+    if (action.type === REHYDRATE && action.err) {
+      isSavingPaused = true;
+      next({ type: PAUSE });
+    }
+    return next(action);
+  };
+
   let enhancer;
   const sagaMiddleware = createSagaMiddleware();
   const networkMiddleware = createNetworkMiddleware();
@@ -476,13 +490,13 @@ export default function configureStore(options = {}) {
       window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ || compose;
     enhancer = composeEnhancers(
       applyAppStateListener(),
-      applyMiddleware(invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(pauseSavingAfterFailedLoad, invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
       // devTools(),
     );
   } else {
     enhancer = compose(
       applyAppStateListener(),
-      applyMiddleware(networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(pauseSavingAfterFailedLoad, networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
     );
   }
 
@@ -585,7 +599,10 @@ export default function configureStore(options = {}) {
 
   const persistConfig = {
     key: 'root',
-    timeout: 15000, // https://github.com/rt2zz/redux-persist/issues/717
+    // The loader is shown until then. After it nothing is saved in this
+    // session, so a slow device gets plenty of time.
+    // https://github.com/rt2zz/redux-persist/issues/717
+    timeout: 60000,
     stateReconciler: autoMergeLevel2,
     version: 1,
     whitelist: [
@@ -648,6 +665,10 @@ export default function configureStore(options = {}) {
 
   const verifyAndClearLegacyStorage = async () => {
     try {
+      if (isSavingPaused) {
+        Alert.alert(i18n.savedStateLoadError, i18n.savedStateLoadErrorInfo);
+        return false;
+      }
       const pendingKeys = migrationResult.pendingKeys || [];
       const markerKeys = migrationResult.markerKeys || [];
       const migratedKeys = migrationResult.migratedKeys || [];

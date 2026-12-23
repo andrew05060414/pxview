@@ -2,7 +2,7 @@
 // redux-persist-filesystem-storage on a fake native file system that behaves
 // as react-native-blob-util does on Android: a write empties the file first,
 // writes may overlap, and a move deletes its target before the rename.
-import { AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import RNFetchBlob from 'react-native-blob-util';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import createSafeFileStorage from '../../src/common/store/safeFileStorage';
@@ -18,6 +18,7 @@ import {
   BOOKMARK_ILLUST,
   READING_PROGRESS,
 } from '../../src/common/constants/actionTypes';
+import en from '../../src/common/constants/strings/en.json';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getAllKeys: jest.fn(() => Promise.resolve([])),
@@ -29,6 +30,7 @@ jest.mock('react-native-offline', () => ({
   reducer: (state = { isConnected: true }) => state,
 }));
 jest.mock('../../src/common/helpers/i18n', () => ({
+  ...jest.requireActual('../../src/common/constants/strings/en.json'),
   getLanguage: () => 'en',
   setLanguage: () => {},
 }));
@@ -123,6 +125,23 @@ const launch = async () => {
   return app;
 };
 
+// The next reads of the file fail although it is there. Returns a function that
+// makes it readable again.
+const failReads = (path, times = Infinity) => {
+  const read = RNFetchBlob.fs.readFile;
+  let remaining = times;
+  RNFetchBlob.fs.readFile = async (target, ...args) => {
+    if (target === path && remaining > 0) {
+      remaining -= 1;
+      throw new Error('EMFILE');
+    }
+    return read(target, ...args);
+  };
+  return () => {
+    remaining = 0;
+  };
+};
+
 // Nothing that was still going on, native or JS, ever finishes.
 const kill = () => {
   jest.clearAllTimers();
@@ -175,6 +194,7 @@ afterEach(() => {
   jest.restoreAllMocks();
   delete RNFetchBlob.fs.mv;
   delete RNFetchBlob.fs.ls;
+  delete RNFetchBlob.fs.stat;
   Object.assign(RNFetchBlob.fs, originalFs);
   Platform.OS = originalPlatform;
 });
@@ -280,6 +300,146 @@ describe('app state file on Android', () => {
     const app = await launch();
     expect(app.store.getState().auth.user.id).toBe('9');
     expect(history(app)).toEqual(['old']);
+  });
+
+  // Puts the state that launchLoggedIn saved where the case wants it.
+  const unreadableFiles = [
+    ['the file', ROOT, () => {}],
+    [
+      'the file, next to an older temporary one',
+      ROOT,
+      () =>
+        files.set(
+          ROOT_TEMP,
+          JSON.stringify({ searchHistory: '{"items":["older"]}' }),
+        ),
+    ],
+    [
+      'the temporary file, when it is the only copy',
+      ROOT_TEMP,
+      () => {
+        files.set(ROOT_TEMP, files.get(ROOT));
+        files.delete(ROOT);
+      },
+    ],
+  ];
+
+  test.each(unreadableFiles)(
+    'one failed read loses nothing: %s',
+    async (_name, path, arrange) => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      await launchLoggedIn();
+      kill();
+      arrange();
+      failReads(path, 1);
+
+      const app = await launch();
+      expect(app.store.getState().auth.user.id).toBe('7');
+      expect(history(app)).toEqual(['first']);
+      expect(alert).not.toHaveBeenCalled();
+      app.store.dispatch(addSearchHistory('second'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['second', 'first']);
+    },
+  );
+
+  test.each(unreadableFiles)(
+    'nothing is saved in a session that could not read the state, the next one has it: %s',
+    async (_name, path, arrange) => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      await launchLoggedIn();
+      kill();
+      arrange();
+      const before = Array.from(files.entries());
+      const makeReadable = failReads(path);
+      writes = [];
+      moves = [];
+
+      const app = await launch();
+      expect(alert.mock.calls).toEqual([
+        [en.savedStateLoadError, en.savedStateLoadErrorInfo],
+      ]);
+      app.store.dispatch(addSearchHistory('not kept'));
+      await tick(5000);
+      // Also when the file can be read again before the app is closed.
+      makeReadable();
+      app.store.dispatch(addSearchHistory('not kept either'));
+      emitAppState('background');
+      await tick(5000);
+      expect(writes).toEqual([]);
+      expect(moves).toEqual([]);
+      expect(Array.from(files.entries())).toEqual(before);
+      kill();
+
+      const next = await launch();
+      expect(next.store.getState().auth.user.id).toBe('7');
+      expect(history(next)).toEqual(['first']);
+      next.store.dispatch(addSearchHistory('second'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['second', 'first']);
+      expect(alert).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  // The state is in memory only after `ms`, as on a device that is very slow.
+  const slowReads = (ms) => {
+    const read = RNFetchBlob.fs.readFile;
+    RNFetchBlob.fs.readFile = async (path, ...args) => {
+      if (path === ROOT) {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      }
+      return read(path, ...args);
+    };
+  };
+
+  test('a slow read is waited for, and the session saves as usual', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await launchLoggedIn();
+    kill();
+    slowReads(30000);
+
+    const app = await launch();
+    expect(history(app)).toEqual(['first']);
+    expect(alert).not.toHaveBeenCalled();
+    app.store.dispatch(addSearchHistory('second'));
+    await tick(5000);
+    expect(savedSlice('searchHistory').items).toEqual(['second', 'first']);
+  });
+
+  test('a read that ends after the app gave up on it does not let the defaults be saved', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    // redux-persist reports the late result in development.
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await launchLoggedIn();
+    kill();
+    const before = files.get(ROOT);
+    slowReads(90000);
+    writes = [];
+
+    const app = await launch();
+    expect(alert).toHaveBeenCalledTimes(1);
+    app.store.dispatch(addSearchHistory('not kept'));
+    await tick(60000);
+    app.store.dispatch(addSearchHistory('not kept either'));
+    await tick(5000);
+    expect(writes).toEqual([]);
+    expect(files.get(ROOT)).toBe(before);
+  });
+
+  test('a failed check for the directory does not make it a first start', async () => {
+    await launchLoggedIn();
+    kill();
+    const { exists } = RNFetchBlob.fs;
+    RNFetchBlob.fs.exists = async (path) => {
+      if (path === '/persistStore') {
+        throw new Error('EUNSPECIFIED');
+      }
+      return exists(path);
+    };
+
+    const app = await launch();
+    expect(app.store.getState().auth.user.id).toBe('7');
+    expect(history(app)).toEqual(['first']);
   });
 
   test.each([
@@ -415,6 +575,29 @@ describe('safe file storage', () => {
     expect(await read).toBe('"new"');
   });
 
+  test.each([
+    ['the file', '"newer"', 'record'],
+    ['the temporary file next to a broken one', '"cut o', 'record.tmp'],
+  ])(
+    'a value that cannot be read is not taken for a missing one: %s',
+    async (_name, text, unreadable) => {
+      files.set('/persistStore/record', text);
+      files.set('/persistStore/record.tmp', '"older"');
+      const before = Array.from(files.entries());
+      const makeReadable = failReads(`/persistStore/${unreadable}`);
+      const storage = create();
+      expect(await settle(storage.getItem('record'))).toBe('EMFILE');
+      expect(await settle(storage.setItem('record', '"b"'))).toBe('EMFILE');
+      expect(writes).toEqual([]);
+      expect(moves).toEqual([]);
+      expect(Array.from(files.entries())).toEqual(before);
+
+      makeReadable();
+      expect(await settle(storage.setItem('record', '"b"'))).toBe('written');
+      expect(files.get('/persistStore/record')).toBe('"b"');
+    },
+  );
+
   test('a removed key does not come back from a temporary file and can be written again', async () => {
     files.set('/persistStore/record.tmp', '"left over"');
     const storage = create();
@@ -449,6 +632,33 @@ describe('safe file storage', () => {
     expect(Array.from(files.entries())).toEqual([
       ['/persistStore/record', '"b"'],
     ]);
+  });
+});
+
+describe('app state file on iOS', () => {
+  test('a file that cannot be read, which the library reports as empty, is not saved over', async () => {
+    Platform.OS = 'ios';
+    RNFetchBlob.fs.stat = async (path) => ({ size: files.get(path).length });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    // Left by an app that was killed during its very first save.
+    files.set(ROOT, '');
+    await launchLoggedIn();
+    expect(alert).not.toHaveBeenCalled();
+    expect(savedSlice('searchHistory').items).toEqual(['first']);
+    kill();
+
+    const before = files.get(ROOT);
+    const read = RNFetchBlob.fs.readFile;
+    RNFetchBlob.fs.readFile = async () => '';
+    const app = await launch();
+    expect(alert).toHaveBeenCalledTimes(1);
+    app.store.dispatch(addSearchHistory('not kept'));
+    await tick(5000);
+    expect(files.get(ROOT)).toBe(before);
+    kill();
+
+    RNFetchBlob.fs.readFile = read;
+    expect(history(await launch())).toEqual(['first']);
   });
 });
 

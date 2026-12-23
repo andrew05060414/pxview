@@ -342,5 +342,7 @@
   "novelLoadError": "Failed to load the novel text",
   "retry": "Retry",
   "collectionExportError": "Failed to export bookmarks",
-  "sessionExpiredRelogin": "Session expired, please log in again"
+  "sessionExpiredRelogin": "Session expired, please log in again",
+  "savedStateLoadError": "Saved data could not be loaded",
+  "savedStateLoadErrorInfo": "Your login, history and settings could not be read, but they have not been deleted. To protect them, nothing is saved until you close the app completely and open it again."
 }

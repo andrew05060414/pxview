@@ -2,6 +2,8 @@ import { Platform } from 'react-native';
 
 const TEMP_SUFFIX = '.tmp';
 const STATE_WRITE_INTERVAL = 1000;
+// One failed read often is a passing problem, such as too many open files.
+const READ_RETRY_DELAYS = [100, 400];
 
 const isCompleteJson = (text) => {
   if (typeof text !== 'string') {
@@ -53,6 +55,8 @@ const isSameJson = (a, b) => {
 //   for a real file that is missing or broken, and never for a complete one,
 //   which may be newer. On iOS the library already replaces the file
 //   atomically, and its move fails when the target exists.
+// - A file that cannot be read is neither missing nor broken: `getItem`
+//   rejects, and a write that needs to know rejects before it touches a file.
 export default function createSafeFileStorage(storage, fileSystem) {
   const replaceByMove = Platform.OS === 'android';
   const entries = new Map();
@@ -79,11 +83,26 @@ export default function createSafeFileStorage(storage, fileSystem) {
   const moveTempInPlace = (key) =>
     fileSystem.mv(pathOf(`${key}${TEMP_SUFFIX}`), pathOf(key));
 
-  const readOrNull = async (key) => {
+  // Resolves with null only when there is no such file.
+  const readText = async (key, retryDelays = READ_RETRY_DELAYS) => {
     try {
-      return await storage.getItem(key);
-    } catch (_err) {
-      return null;
+      const text = await storage.getItem(key);
+      // On iOS a failed read resolves with an empty text.
+      if (
+        !replaceByMove &&
+        text === '' &&
+        (await fileSystem.stat(pathOf(key))).size > 0
+      ) {
+        throw new Error(`${key} could not be read`);
+      }
+      return text;
+    } catch (err) {
+      const [delay, ...laterDelays] = retryDelays;
+      if (delay === undefined) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      return readText(key, laterDelays);
     }
   };
 
@@ -102,9 +121,9 @@ export default function createSafeFileStorage(storage, fileSystem) {
     const tempKey = `${entry.key}${TEMP_SUFFIX}`;
     if (
       (await fileSystem.exists(pathOf(tempKey))) &&
-      !isCompleteJson(await readOrNull(entry.key))
+      !isCompleteJson(await readText(entry.key))
     ) {
-      const text = await readOrNull(tempKey);
+      const text = await readText(tempKey);
       if (isCompleteJson(text)) {
         return text;
       }
@@ -220,7 +239,7 @@ export default function createSafeFileStorage(storage, fileSystem) {
     }
     return enqueue(entry, async () => {
       const standIn = await readStandIn(entry);
-      const text = standIn === null ? await storage.getItem(key) : standIn;
+      const text = standIn === null ? await readText(key) : standIn;
       if (entry.saved && entry.saved.json !== text) {
         entry.saved = null;
       }
