@@ -173,6 +173,7 @@ jobs:
         run: npm ci
 
       - name: Install CocoaPods dependencies
+        id: pods
         working-directory: ios
         env:
           LANG: en_US.UTF-8
@@ -214,11 +215,14 @@ jobs:
           if-no-files-found: error
 
       - name: Build the app for a real device
+        id: device_archive
+        if: ${{ !cancelled() && steps.pods.outcome == 'success' }}
         env:
           LANG: en_US.UTF-8
         run: scripts/build-ios-ipa.sh PxViewR-unsigned.ipa
 
       - name: Upload unsigned IPA
+        if: ${{ !cancelled() && steps.device_archive.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: pxviewr-ios-unsigned-ipa
