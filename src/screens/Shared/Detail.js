@@ -24,6 +24,7 @@ import PXBottomSheetButton from '../../components/PXBottomSheetButton';
 import PXBottomSheetCancelButton from '../../components/PXBottomSheetCancelButton';
 import BookmarkIllustButton from '../../components/BookmarkIllustButton';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import PXTouchable from '../../components/PXTouchable';
 import PXThumbnail from '../../components/PXThumbnail';
 import HeaderInfoButton from '../../components/HeaderInfoButton';
@@ -127,8 +128,8 @@ class Detail extends Component {
     if (
       illustId &&
       isFromDeepLink &&
-      illustDetail?.loaded !== prevIllustDetail?.loaded &&
-      illustDetail?.item
+      illustDetail?.item &&
+      illustDetail.item !== prevIllustDetail?.item
     ) {
       // only add browsing history if item is loaded for illust that open from deep link
       addBrowsingHistoryIllusts(illustId);
@@ -223,6 +224,11 @@ class Detail extends Component {
   handleOnPressHeaderBackButton = () => {
     const { goBack } = this.props.navigation;
     goBack();
+  };
+
+  handleOnPressRetry = () => {
+    const { illustId, fetchIllustDetail } = this.props;
+    fetchIllustDetail(illustId);
   };
 
   handleOnPressOpenMenuBottomSheet = (selectedImageIndex) => {
@@ -403,15 +409,27 @@ class Detail extends Component {
     );
   };
 
+  renderLoadFailed = () => (
+    <View style={styles.content}>
+      <PXHeader
+        darkTheme
+        withShadow
+        showBackButton
+        onPressBackButton={this.handleOnPressHeaderBackButton}
+      />
+      <LoadFailedView onRetry={this.handleOnPressRetry} />
+    </View>
+  );
+
   renderMainContent() {
-    const { items, item, index, isFromDeepLink } = this.props;
+    const { items, item, index, isFromDeepLink, illustDetail } = this.props;
     const { mounting } = this.state;
     if (mounting) {
       return <Loader />;
     }
     if (isFromDeepLink) {
       if (!item) {
-        return <Loader />;
+        return illustDetail?.loading ? <Loader /> : this.renderLoadFailed();
       }
       return (
         <PXViewPager
