@@ -243,7 +243,7 @@ describe('aiClassify watcher', () => {
     expect(classifying).toBe(false);
   });
 
-  test('says why an http address saved earlier is not used', async () => {
+  test('says why a public http address saved earlier is not used', async () => {
     const store = setup({ count: 2, baseUrl: 'http://llm.test' });
     store.dispatch(classifyStart());
     await jest.advanceTimersByTimeAsync(0);
@@ -251,7 +251,7 @@ describe('aiClassify watcher', () => {
     expect(RNFetchBlob.fetch).not.toHaveBeenCalled();
     expect(store.getState().classifications).toMatchObject({
       classifying: false,
-      error: en.aiSettingsHttpsRequired,
+      error: en.backendUrlNotAllowed,
     });
   });
 

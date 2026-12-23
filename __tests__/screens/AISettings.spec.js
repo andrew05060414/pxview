@@ -20,7 +20,8 @@ jest.mock('../../src/components/Localization', () => ({
     ),
 }));
 
-const HTTP = 'http://192.168.1.2:11434';
+const HTTP = 'http://llm.test';
+const LOCAL = 'http://192.168.1.2:11434';
 const HTTPS = 'https://llm.test';
 
 describe('address in the AI settings', () => {
@@ -67,12 +68,12 @@ describe('address in the AI settings', () => {
     enter(address);
     await press(en.save);
     expect(Alert.alert.mock.calls).toEqual([
-      [en.aiSettingsTitle, en.aiSettingsHttpsRequired],
+      [en.aiSettingsTitle, en.backendUrlNotAllowed],
     ]);
     expect(store.getState().aiSettings.baseUrl).toBe(HTTPS);
 
     // It can still be corrected or removed.
-    for (const allowed of [` ${HTTPS}/v1 `, '']) {
+    for (const allowed of [` ${HTTPS}/v1 `, LOCAL, '']) {
       enter(allowed);
       await press(en.save);
       expect(store.getState().aiSettings.baseUrl).toBe(allowed.trim());
@@ -80,13 +81,13 @@ describe('address in the AI settings', () => {
     expect(Alert.alert).toHaveBeenCalledTimes(1);
   });
 
-  it('is not tested if it was saved with http', async () => {
+  it('is not tested if it was saved with http for a public host', async () => {
     open(HTTP);
     await press(en.aiSettingsTestConnection);
     expect(Alert.alert.mock.calls).toEqual([
       [
         en.aiSettingsTitle,
-        `${en.aiSettingsTestFailure}\n${en.aiSettingsHttpsRequired}`,
+        `${en.aiSettingsTestFailure}\n${en.backendUrlNotAllowed}`,
       ],
     ]);
     expect(RNFetchBlob.fetch).not.toHaveBeenCalled();

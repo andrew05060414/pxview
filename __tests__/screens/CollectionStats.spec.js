@@ -74,7 +74,7 @@ test('says why the taste summary failed', async () => {
   expect(Alert.alert.mock.calls).toEqual([
     [
       en.aiSettingsTitle,
-      `${en.aiSettingsTestFailure}\n${en.aiSettingsHttpsRequired}`,
+      `${en.aiSettingsTestFailure}\n${en.backendUrlNotAllowed}`,
     ],
   ]);
   act(() => tree.unmount());

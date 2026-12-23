@@ -1,20 +1,18 @@
 import RNFetchBlob from 'react-native-blob-util';
 import { CANCEL } from 'redux-saga';
+import { isBackendUrlAllowed } from './backendUrl';
 import { getBookmarkItemKey } from './bookmarkItemKey';
 import i18n from './i18n';
 
 const DEFAULT_TIMEOUT_MS = 60000;
 export const DEFAULT_MAX_BATCH = 40;
 
-// Every request carries the API key, so it has to be encrypted. The system does
-// not ensure that: it allows http in debug builds and for local hosts on iOS.
-export const isHttpsUrl = (url) => /^https:\/\//i.test(url);
-
 // RN 0.63 has no streaming fetch; everything is a plain request/response.
 export const buildChatRequest = (config, messages, options = {}) => {
   const trimmedBase = (config.baseUrl || '').replace(/\/+$/, '');
-  if (!isHttpsUrl(trimmedBase)) {
-    throw new Error(i18n.aiSettingsHttpsRequired);
+  // Every request carries the API key.
+  if (!isBackendUrlAllowed(trimmedBase)) {
+    throw new Error(i18n.backendUrlNotAllowed);
   }
   const base = trimmedBase.endsWith('/v1') ? trimmedBase : `${trimmedBase}/v1`;
   return {
