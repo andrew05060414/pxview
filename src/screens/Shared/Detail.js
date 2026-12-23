@@ -32,6 +32,7 @@ import HeaderMenuButton from '../../components/HeaderMenuButton';
 import * as browsingHistoryIllustsActionCreators from '../../common/actions/browsingHistoryIllusts';
 import * as muteUsersActionCreators from '../../common/actions/muteUsers';
 import * as illustDetailActionCreators from '../../common/actions/illustDetail';
+import getIndexAfterListUpdate from '../../common/helpers/detailIndex';
 import { makeGetDetailItem } from '../../common/selectors';
 import { SCREENS } from '../../common/constants';
 import { globalStyleVariables, globalStyles } from '../../styles';
@@ -213,10 +214,16 @@ class Detail extends Component {
   handleOnMasterListUpdate = ({ listKey, items }) => {
     const {
       parentListKey,
+      items: prevItems,
+      index,
       navigation: { setParams },
     } = this.props;
-    if (parentListKey === listKey) {
-      setParams({ items });
+    // keep showing the work when nothing is left to go to
+    if (parentListKey === listKey && items.length) {
+      setParams({
+        items,
+        index: getIndexAfterListUpdate(prevItems, index, items),
+      });
     }
   };
 
