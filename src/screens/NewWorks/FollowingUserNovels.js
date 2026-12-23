@@ -14,12 +14,11 @@ const FollowingUserNovels = (props) => {
   const scrollableRef = useRef(null);
   const dummyRef = useRef(null);
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const followingUserNovels = useSelector((state) => state.followingUserNovels);
-  const navigationState = useNavigationState((state) => state);
+  const navigationStateKey = useNavigationState((state) => state.key);
   const prevOptions = usePrevious(options);
-  const items = getFollowingUserNovelsItems(allState, props);
-  const listKey = `${navigationState.key}-followingUserNovels`;
+  const items = useSelector(getFollowingUserNovelsItems);
+  const listKey = `${navigationStateKey}-followingUserNovels`;
 
   // only apply scroll to top when current tab is active
   useScrollToTop(active ? scrollableRef : dummyRef);

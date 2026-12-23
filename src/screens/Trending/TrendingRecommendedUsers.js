@@ -13,12 +13,11 @@ import { getRecommendedUsersItems } from '../../common/selectors';
 const TrendingRecommendedUsers = ({ onPressSearchHistoryItem }) => {
   const ref = useRef();
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const recommendedUsers = useSelector((state) => state.recommendedUsers);
   const { isShowRecommendedUser, isShowRecommendedUserWork } = useSelector(
     (state) => state.trendingSearchSettings,
   );
-  const items = getRecommendedUsersItems(allState);
+  const items = useSelector(getRecommendedUsersItems);
   useScrollToTop(ref);
 
   useEffect(() => {

@@ -13,11 +13,10 @@ const NewIllusts = (props) => {
   const scrollableRef = useRef(null);
   const dummyRef = useRef(null);
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const newIllusts = useSelector((state) => state.newIllusts);
-  const navigationState = useNavigationState((state) => state);
-  const items = getNewIllustsItems(allState, props);
-  const listKey = `${navigationState.key}-newIllusts`;
+  const navigationStateKey = useNavigationState((state) => state.key);
+  const items = useSelector(getNewIllustsItems);
+  const listKey = `${navigationStateKey}-newIllusts`;
 
   // only apply scroll to top when current tab is active
   useScrollToTop(active ? scrollableRef : dummyRef);

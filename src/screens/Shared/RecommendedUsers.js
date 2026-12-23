@@ -11,9 +11,8 @@ import { getRecommendedUsersItems } from '../../common/selectors';
 const RecommendedUsers = () => {
   const ref = useRef();
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const recommendedUsers = useSelector((state) => state.recommendedUsers);
-  const items = getRecommendedUsersItems(allState);
+  const items = useSelector(getRecommendedUsersItems);
   useScrollToTop(ref);
 
   useEffect(() => {

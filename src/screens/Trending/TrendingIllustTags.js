@@ -14,12 +14,11 @@ import { SEARCH_TYPES } from '../../common/constants';
 const TrendingIllustTags = ({ onPressSearchHistoryItem }) => {
   const ref = useRef();
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const trendingIllustTags = useSelector((state) => state.trendingIllustTags);
   const { isShowIllustImage, isShowTrendingIllustTag } = useSelector(
     (state) => state.trendingSearchSettings,
   );
-  const items = getTrendingIllustTagsItems(allState);
+  const items = useSelector(getTrendingIllustTagsItems);
   useScrollToTop(ref);
 
   useEffect(() => {
