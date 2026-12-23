@@ -82,9 +82,14 @@ describe('UgoiraViewTouchable', () => {
   afterEach(() => settle(() => tree.unmount()));
 
   test('a tap after a failed metadata request retries instead of crashing', async () => {
+    const playIcons = () => tree.root.findAllByType(OverlayPlayIcon).length;
+    expect(playIcons()).toBe(1);
     await press();
+    expect(playIcons()).toBe(0);
     await settle(() => store.dispatch(fetchUgoiraMetaFailure(item.id)));
+    expect(playIcons()).toBe(1);
     await press();
+    expect(playIcons()).toBe(0);
     expect(store.getState().ugoiraMeta[item.id].loading).toBe(true);
     await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
     expect(tree.root.findAllByType(UgoiraView)).toHaveLength(1);
