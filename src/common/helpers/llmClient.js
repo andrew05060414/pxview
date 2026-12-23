@@ -9,7 +9,7 @@ export const DEFAULT_MAX_BATCH = 40;
 
 // RN 0.63 has no streaming fetch; everything is a plain request/response.
 export const buildChatRequest = (config, messages, options = {}) => {
-  const trimmedBase = (config.baseUrl || '').replace(/\/+$/, '');
+  const trimmedBase = (config.baseUrl || '').trim().replace(/\/+$/, '');
   // Every request carries the API key.
   if (!isBackendUrlAllowed(trimmedBase)) {
     throw new Error(i18n.backendUrlNotAllowed);

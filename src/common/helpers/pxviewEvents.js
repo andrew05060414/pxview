@@ -6,6 +6,7 @@ import {
   AUTH_LOGOUT,
 } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
+import { isBackendUrlAllowed } from './backendUrl';
 
 const actions = [
   [BOOKMARK_NOVEL, 'novelId', 'novels', 'bookmark_novel'],
@@ -76,13 +77,14 @@ const defaults = { enabled: false, endpoint: '', queue: [] };
 const silent = () => {};
 const MAX_ATTEMPTS = 5;
 
-// Events name private bookmarks and carry the token: HTTPS only.
 const hostOf = (endpoint) =>
   endpoint
     .match(/^https?:\/\/([\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[^?#\s]*)?$/i)?.[1]
     .toLowerCase();
-export const isSecure = (endpoint) =>
-  /^https:/i.test(endpoint) && !!hostOf(endpoint);
+// Events name private bookmarks and carry the token, so http only within the
+// local network.
+export const isEndpointAllowed = (endpoint) =>
+  isBackendUrlAllowed(endpoint) && !!hostOf(endpoint);
 
 export function createReporter() {
   let state = defaults;
@@ -112,7 +114,8 @@ export function createReporter() {
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled || !state.queue.length) return;
-    if (!isSecure(state.endpoint)) return; // held until the user moves to HTTPS
+    // Held until the user enters another address.
+    if (!isEndpointAllowed(state.endpoint)) return;
     const entry = state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
     const delay = entry.due - Date.now();
     if (!force && delay > 0) {
@@ -228,20 +231,31 @@ export function createReporter() {
         const changed = endpoint !== state.endpoint;
         if (state.tokenUnavailable && secret === undefined)
           throw new Error('Token');
-        // Turning it off has to work with an old HTTP address too.
+        // Turning it off has to work with a held address too.
         const turnOff = !enabled && !changed && !secret;
-        if (!turnOff && (enabled || endpoint || secret) && !isSecure(endpoint))
+        if (
+          !turnOff &&
+          (enabled || endpoint || secret) &&
+          !isEndpointAllowed(endpoint)
+        )
           throw new Error('URL');
-        // The saved address cannot deliver, and the user typed a secure one on
-        // the same host: queue and token belong there.
+        const held = !!state.endpoint && !isEndpointAllowed(state.endpoint);
+        const sameHost = hostOf(endpoint) === hostOf(state.endpoint);
+        // The saved address cannot deliver, and the user typed one that can.
+        // Nothing is ever sent to a held address, so its queue may go to
+        // another host as well, but not without a decision about the token.
         const moved =
           changed &&
-          (!isSecure(state.endpoint) || !!state.redirected) &&
           !!endpoint &&
-          hostOf(endpoint) === hostOf(state.endpoint);
+          (held || (!!state.redirected && sameHost));
+        const needsToken = moved && !sameHost && !!token;
+        if (needsToken && state.queue.length && secret === undefined)
+          throw new Error('Token');
         if (changed && !moved && state.queue.length) throw new Error('queue');
         const nextToken =
-          secret === undefined && (!changed || moved) ? token : secret || '';
+          secret === undefined && (!changed || (moved && sameHost))
+            ? token
+            : secret || '';
         // Stage the new secret in the inactive service. The durable config
         // always names the sole authoritative one; never guess the other slot.
         const priorSlot = state.credentialSlot ?? 0;

@@ -39,7 +39,7 @@ test.each([
   act(() => tree.unmount());
 });
 
-test('says what to do about a saved http address', async () => {
+test('says what to do about a saved http address of a public host', async () => {
   const post = jest.fn().mockResolvedValue(200);
   NativeModules.PXEventTransport = { post, cancel: jest.fn() };
   const events = { addEventListener: () => {} };
@@ -76,21 +76,21 @@ test('says what to do about a saved http address', async () => {
   expect(button('立即重试').props.disabled).toBe(true);
 
   await save();
-  expect(hasText(en.eventHttpsRequired)).toBe(true);
+  expect(hasText(en.backendUrlNotAllowed)).toBe(true);
 
   enter('后端地址', 'http://192.168.1.5:18000');
   await save();
-  expect(hasText(en.eventHttpsRequired)).toBe(true);
+  expect(hasText(en.eventTokenNeeded)).toBe(true);
   expect(hasText(en.eventAddressHeld)).toBe(true);
   expect(post).not.toHaveBeenCalled();
 
-  enter('后端地址', 'https://pxread.example');
+  enter('Bearer Token', 'local token');
   await save();
   expect(hasText(en.eventAddressHeld)).toBe(false);
   expect(tree.root.findByType(Switch).props.value).toBe(true);
   expect(reporter.snapshot().queue).toEqual([]);
   expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual([
-    ['https://pxread.example/api/events/pxview', 'token'],
+    ['http://192.168.1.5:18000/api/events/pxview', 'local token'],
   ]);
   act(() => tree.unmount());
 });

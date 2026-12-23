@@ -34,6 +34,12 @@ describe('isBackendUrlAllowed', () => {
     'http://[fe80::1]',
     'http://[febf::1:2]/',
     'http://192.168.1.5/@example.com',
+    'http://192.168.1.5:0',
+    'http://192.168.1.5:59999',
+    'http://192.168.1.5:64999',
+    'http://192.168.1.5:65499',
+    'http://192.168.1.5:65529',
+    'http://192.168.1.5:65535',
   ])('allows %s', (url) => {
     expect(isBackendUrlAllowed(url)).toBe(true);
   });
@@ -58,6 +64,15 @@ describe('isBackendUrlAllowed', () => {
     'http://[fe00::1]',
     'http://[fec0::1]',
     'http://[fc::1]',
+    // no host, or a port that does not exist
+    'https://',
+    'https:///v1',
+    'https://?a',
+    'http://192.168.1.5:65536',
+    'http://192.168.1.5:66000',
+    'http://192.168.1.5:70000',
+    'http://192.168.1.5:99999',
+    'http://192.168.1.5:655350',
     // public hosts that look local
     'http://192.168.1.5.evil.com',
     'http://10.evil.com',

@@ -16,8 +16,11 @@ const LOCAL_HOSTS = [
   // fc00::/7 and fe80::/10
   `\\[(f[cd][\\da-f]|fe[89ab])[\\da-f]((:${GROUP}){7}|(:${GROUP}){0,5}:(:${GROUP}){1,6})\\]`,
 ];
+// up to 65535
+const PORT =
+  '([1-5]?\\d{1,4}|6([0-4]\\d{3}|5([0-4]\\d\\d|5([0-2]\\d|3[0-5]))))';
 const LOCAL_HTTP_URL = new RegExp(
-  `^http://(${LOCAL_HOSTS.join('|')})(:\\d{1,5})?(/[\\w/.~!$&'()*+,;=:@%-]*)?$`,
+  `^http://(${LOCAL_HOSTS.join('|')})(:${PORT})?(/[\\w/.~!$&'()*+,;=:@%-]*)?$`,
   'i',
 );
 
@@ -26,4 +29,4 @@ const LOCAL_HTTP_URL = new RegExp(
 // system does not ensure it: Android cannot allow http for address ranges only,
 // and iOS allows it for every IP address.
 export const isBackendUrlAllowed = (url) =>
-  /^https:\/\//i.test(url) || LOCAL_HTTP_URL.test(url);
+  /^https:\/\/[^\s/?#]/i.test(url) || LOCAL_HTTP_URL.test(url);

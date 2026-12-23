@@ -233,8 +233,13 @@ it('does not report changing a follow known only from the profile', async () => 
   expect(post).toHaveBeenCalledTimes(1);
 });
 
-it('sends events to an https address with an IPv6 host', async () => {
-  const address = 'https://[fd00::5]:18000';
+it.each([
+  'https://[fd00::5]:18000',
+  'http://[fd00::5]:18000',
+  'HTTP://192.168.1.2',
+  'http://192.168.1.5:18000',
+  'http://nas.local/pxread',
+])('sends events to %s', async (address) => {
   const { reporter, dispatch } = setup();
   await reporter.configure(true, address, 'fixture');
   dispatch(followUser(4));
@@ -243,6 +248,8 @@ it('sends events to an https address with an IPv6 host', async () => {
   expect(post.mock.calls.map(([url]) => url)).toEqual([
     `${address}/api/events/pxview`,
   ]);
+  expect(post.mock.calls[0][1]).toBe('fixture');
+  expect(reporter.snapshot().queue).toEqual([]);
 });
 
 describe('transport safety', () => {
@@ -274,10 +281,11 @@ describe('transport safety', () => {
 
   it.each([
     'http://pxread.example:18000',
-    'HTTP://192.168.1.2',
-    'http://nas.local/pxread',
-    'http://[fd00::5]:18000',
+    'HTTP://203.0.113.5',
     'http://192.168.1.5@pxread.example',
+    'http://192.168.1.5.pxread.example',
+    'http://192.168.1.5:99999',
+    'https://',
     'pxread.example',
     'https://user@pxread.example',
     'https://pxread.example/?a',
@@ -291,7 +299,7 @@ describe('transport safety', () => {
     expect(data).toBeNull();
   });
 
-  it('holds everything queued for a saved HTTP address', async () => {
+  it('holds everything queued for a saved http address of a public host', async () => {
     saved('http://pxread.example:18000');
     const { reporter, dispatch } = setup();
     await settle();
@@ -315,12 +323,14 @@ describe('transport safety', () => {
     saved('http://pxread.example:8080');
     const { reporter } = setup();
     await settle();
+    // Another host does not get the token of this one.
     await expect(
       reporter.configure(true, 'https://other.example:18000'),
-    ).rejects.toThrow('queue');
+    ).rejects.toThrow('Token');
     await expect(
       reporter.configure(true, 'https://pxread.example.evil.test'),
-    ).rejects.toThrow('queue');
+    ).rejects.toThrow('Token');
+    await expect(reporter.configure(false, '')).rejects.toThrow('queue');
     expect(ids(reporter)).toEqual([1, 2]);
     expect(post).not.toHaveBeenCalled();
 
@@ -333,6 +343,38 @@ describe('transport safety', () => {
     );
     expect(ids(reporter)).toEqual([]);
     expect(tokens).toEqual({ [endpoint]: 'fixture' });
+  });
+
+  it.each([
+    ['a token of its own', 'other'],
+    ['no token', ''],
+  ])('sends the held events to a local host with %s', async (_name, secret) => {
+    const local = 'http://192.168.1.5:18000';
+    saved('http://pxread.example:8080');
+    const { reporter } = setup();
+    await settle();
+    await expect(reporter.configure(true, local)).rejects.toThrow('Token');
+    expect(ids(reporter)).toEqual([1, 2]);
+
+    await reporter.configure(true, local, secret);
+    await settle();
+    expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
+      Array(2).fill([`${local}/api/events/pxview`, secret]),
+    );
+    expect(ids(reporter)).toEqual([]);
+  });
+
+  it('keeps the events of a local http address for that host', async () => {
+    const local = 'http://192.168.1.5:18000';
+    saved(local);
+    post.mockRejectedValue(new Error('No answer'));
+    const { reporter } = setup();
+    await settle();
+    await expect(
+      reporter.configure(true, 'http://192.168.1.6:18000', 'other'),
+    ).rejects.toThrow('queue');
+    expect(ids(reporter)).toEqual([1, 2]);
+    expect(post.mock.calls.every(([to]) => to.startsWith(local))).toBe(true);
   });
 
   it.each([301, 302, 303, 307, 308])(
