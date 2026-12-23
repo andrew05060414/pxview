@@ -286,6 +286,8 @@ export function createReporter() {
                 }))
               : state.queue,
             redirected: !changed && !tokenChanged && !!state.redirected,
+            // Given up while the user was asked where to send them.
+            failed: !!waiting && !!state.failed,
           },
           () => {
             token = nextToken;
@@ -313,12 +315,17 @@ export function createReporter() {
           )
         )
           return;
-        await persist({
+        const updated = {
           ...state,
           queue: [
             ...state.queue,
             { event, attempts: 0, rejections: 0, due: 0 },
           ],
+        };
+        await persist(updated).catch(() => {
+          // It is lost only if the app is closed before it could be sent.
+          state = updated;
+          notify();
         });
         retry();
       }).catch(silent);

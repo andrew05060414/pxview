@@ -461,6 +461,33 @@ describe('transport safety', () => {
     expect(ids(reporter)).toEqual([]);
   });
 
+  it('sends an event that could not be saved', async () => {
+    const { reporter, failNextWrite } = setup();
+    await reporter.configure(true, endpoint);
+    failNextWrite();
+    reporter.enqueue(event);
+    await settle();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(ids(reporter)).toEqual([]);
+    expect(JSON.parse(data).queue).toEqual([]);
+  });
+
+  it('still tells about events given up while the user was asked', async () => {
+    const { reporter } = setup();
+    await reporter.configure(true, endpoint);
+    post.mockResolvedValue(503);
+    reporter.enqueue(event);
+    await settle();
+    const other = 'https://other.example';
+    await expect(reporter.configure(true, other)).rejects.toThrow('queue');
+    await jest.advanceTimersByTimeAsync(600000);
+    expect(ids(reporter)).toEqual([]);
+    await reporter.configure(true, other, undefined, 'send');
+    expect(reporter.snapshot()).toMatchObject({ endpoint: other, failed: true });
+    await reporter.configure(true, other);
+    expect(reporter.snapshot().failed).toBe(false);
+  });
+
   it('goes on after a result could not be saved', async () => {
     saved(endpoint);
     const { reporter, failNextWrite } = setup();
