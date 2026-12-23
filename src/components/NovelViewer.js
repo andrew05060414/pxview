@@ -1322,13 +1322,25 @@ class NovelPage extends PureComponent {
     return true;
   }
 
+  // iOS reports elastic overscroll. Compare both samples within the same
+  // native content range; never count the spring outside it as reading.
+  getRecoveryDelta(fromY, toY, event) {
+    const { contentSize, layoutMeasurement } = event?.nativeEvent || {};
+    const height = contentSize?.height ?? this.contentHeight;
+    const viewport = layoutMeasurement?.height ?? this.containerHeight;
+    if (!(height > 0 && viewport > 0)) return 0;
+    const maxY = Math.max(0, height - viewport);
+    const clamp = (value) => Math.max(0, Math.min(value, maxY));
+    return clamp(toY) - clamp(fromY);
+  }
+
   recordRecoveryMotion(e) {
     const motion = this.recoveryMotion;
     const y = e?.nativeEvent?.contentOffset?.y;
     if (!this.unconfirmedPlace || motion.lastY === null ||
         !Number.isFinite(y) || !(this.containerHeight > 0) ||
         !(this.contentHeight > 0)) return;
-    motion.travel += y - motion.lastY;
+    motion.travel += this.getRecoveryDelta(motion.lastY, y, e);
     motion.lastY = y;
     // A page can be too short to ever scroll by a whole screen. One that hardly
     // scrolls shows all of its text anyway, so a touch there changes nothing.
@@ -1421,7 +1433,7 @@ class NovelPage extends PureComponent {
     const motion = this.recoveryMotion;
     const y = e?.nativeEvent?.contentOffset?.y;
     motion.momentumEligible = this.isDragging && Number.isFinite(y) &&
-      motion.dragY !== null && y !== motion.dragY;
+      motion.dragY !== null && this.getRecoveryDelta(motion.dragY, y, e) !== 0;
     motion.dragY = null;
     this.isDragging = false;
     this.readScrollY(e);

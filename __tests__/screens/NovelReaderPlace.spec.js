@@ -1072,6 +1072,43 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     expect(store.getState().readingProgress).toEqual(progress);
   });
 
+  test.each([
+    ['top', 552], ['bottom', 552],
+    ['top', 800], ['bottom', 800],
+  ])(
+    'elastic bounce at the %s (text size %i) does not replace an unrestored bookmark',
+    async (edge, length) => {
+      const { progress, store, reader } = openIgnoringNativeRestore({
+        text: makeText(length),
+        place: { page: 0, block: 0, offset: 0.1 },
+      });
+      await reader.run(RESTORE_TIME_LIMIT + 1000);
+      const page = reader.getPage();
+      const list = reader.device.getList(page);
+      expect(page.instance.unconfirmedPlace).toBeTruthy();
+      const at = edge === 'top' ? 0 : list.contentHeight - list.containerHeight;
+      const outside = at + (edge === 'top' ? -1 : 1) * list.containerHeight;
+      const handlers = page.findByType('RCTScrollView').props;
+      // The mock driver's scrollNative clamps all events, unlike UIKit.
+      const event = (y) => reader.device.getEvent({ ...list, scrollY: y });
+      await act(async () => {
+        handlers.onScrollBeginDrag(event(at));
+        handlers.onScroll(event(outside));
+        handlers.onScrollEndDrag(event(outside));
+        expect(page.instance.recoveryMotion.travel).toBe(0);
+        expect(page.instance.recoveryMotion.momentumEligible).toBe(false);
+        handlers.onMomentumScrollBegin(event(outside));
+        handlers.onScroll(event(at));
+        handlers.onMomentumScrollEnd(event(at));
+        list.scrollY = at;
+      });
+      await emitAppState('background');
+      await reader.close();
+      expect(store.saves).toEqual([]);
+      expect(store.getState().readingProgress).toEqual(progress);
+    },
+  );
+
   test('saves a fling whose finger moved less than two pixels', async () => {
     const { store, reader } = openIgnoringNativeRestore();
     await reader.run(RESTORE_TIME_LIMIT + 1000);
