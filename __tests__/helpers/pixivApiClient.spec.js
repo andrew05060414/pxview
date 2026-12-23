@@ -107,6 +107,27 @@ describe('PixivApi (native fetch client)', () => {
     expect(client.authInfo()).toBeNull();
   });
 
+  it('does not repeat a refused request with the token of another account', async () => {
+    let refuse;
+    global.fetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = () =>
+            resolve({ ok: false, status: 400, text: async () => '{"a":1}' });
+        }),
+    );
+    const client = new PixivApi();
+    client.restoreSession({ accessToken: 'at-a', refreshToken: 'rt-a' });
+    const request = client.illustDetail(1);
+
+    client.logout();
+    client.restoreSession({ accessToken: 'at-b', refreshToken: 'rt-b' });
+    refuse();
+
+    await expect(request).rejects.toEqual({ a: 1 });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
   describe('request timeout', () => {
     beforeEach(() => {
       jest.useFakeTimers();

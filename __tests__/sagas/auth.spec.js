@@ -46,7 +46,7 @@ import {
   handleLogout,
   signUp,
 } from '../../src/common/sagas/auth';
-import { getAuthUser, getLang } from '../../src/common/selectors';
+import { getAuth, getAuthUser, getLang } from '../../src/common/selectors';
 import {
   AUTH_LOGIN,
   AUTH_LOGOUT,
@@ -359,17 +359,21 @@ describe('watchRehydrate', () => {
 
   describe('refresh access token if user is logged in', () => {
     test('request refresh access token', () => {
-      expect(generator.next(mockAuthUser).value).toEqual(
+      expect(generator.next(mockAuthUser).value).toEqual(select(getAuth));
+      expect(generator.next({ user: mockAuthUser }).value).toEqual(
         put(refreshAccessToken(mockAuthUser.refreshToken)),
       );
     });
     test('request refresh access token success', () => {
       expect(generator.next().value).toEqual(
-        take([
-          AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
-          AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
-          AUTH_LOGOUT.SUCCESS,
-        ]),
+        race({
+          settled: take([
+            AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
+            AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
+            AUTH_LOGOUT.SUCCESS,
+          ]),
+          timeout: delay(10000),
+        }),
       );
     });
   });
@@ -787,5 +791,199 @@ describe('cold-start refresh failure & invalid_grant handling', () => {
     ).toHaveLength(0);
     expect(state.auth.user?.id).toBe(456);
     expect(state.auth.user?.refreshToken).toBe('rt-user-b');
+  });
+});
+
+describe('cold start of a logged-in user', () => {
+  const now = new Date('2026-06-01T12:00:00Z').getTime();
+  const MINUTE = 60 * 1000;
+  const originalFetch = global.fetch;
+  let state;
+  let dispatched;
+  let io;
+  let tasks;
+  let tokenAnswers;
+  let apiRequests;
+
+  const answer = (status, body) => ({
+    ok: status < 400,
+    status,
+    text: async () => JSON.stringify(body),
+  });
+  const newToken = (n) => ({
+    response: {
+      user: { id: '123', name: 'U' },
+      access_token: `at-${n}`,
+      refresh_token: `rt-${n}`,
+      expires_in: 3600,
+    },
+  });
+  const flush = () => jest.advanceTimersByTimeAsync(0);
+  const count = (type) => dispatched.filter((a) => a.type === type).length;
+
+  // The real reducer, sagas and API client; only fetch is replaced.
+  const launch = async (savedAuth) => {
+    const user = {
+      id: 123,
+      accessToken: 'at-saved',
+      refreshToken: 'rt-saved',
+      expiresIn: 3600,
+    };
+    io.dispatch({
+      type: REHYDRATE,
+      payload: { auth: { user, timestamp: now, ...savedAuth } },
+    });
+    await flush();
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now });
+    // earlier tests put mocks on the shared client
+    ['refreshAccessToken', 'tokenRequest', 'logout'].forEach((method) => {
+      delete pixiv[method];
+    });
+    pixiv.logout();
+    tokenAnswers = [];
+    apiRequests = [];
+    global.fetch = jest.fn((url, { headers }) => {
+      if (url === 'https://oauth.secure.pixiv.net/auth/token') {
+        return new Promise((resolve, reject) => {
+          tokenAnswers.push({ resolve, reject });
+        });
+      }
+      apiRequests.push(headers.Authorization);
+      return Promise.resolve(
+        headers.Authorization === 'Bearer at-1'
+          ? answer(200, { illust: { id: 1 } })
+          : answer(400, { error: { message: 'OAuth: invalid_grant' } }),
+      );
+    });
+
+    state = {
+      auth: authReducer(undefined, { type: 'INIT' }),
+      i18n: { lang: 'en' },
+    };
+    dispatched = [];
+    const channel = stdChannel();
+    io = {
+      channel,
+      dispatch: (action) => {
+        dispatched.push(action);
+        state.auth = authReducer(state.auth, action);
+        channel.put(action);
+      },
+      getState: () => state,
+    };
+    tasks = [
+      watchRehydrate,
+      watchRefreshAccessTokenRequest,
+      watchTokenExpiry,
+      watchNetworkRestore,
+    ].map((saga) => runSaga(io, saga));
+  });
+
+  afterEach(() => {
+    tasks.forEach((task) => task.cancel());
+    global.fetch = originalFetch;
+    jest.useRealTimers();
+  });
+
+  test('opens at once with a valid saved token and refreshes it in the background', async () => {
+    await launch({ timestamp: now - 30 * MINUTE });
+
+    expect(state.auth.rehydrated).toBe(true);
+    expect(pixiv.authInfo()).toEqual({
+      access_token: 'at-saved',
+      refresh_token: 'rt-saved',
+    });
+    expect(tokenAnswers).toHaveLength(1);
+
+    tokenAnswers[0].resolve(answer(200, newToken(1)));
+    await flush();
+    expect(pixiv.authInfo().access_token).toBe('at-1');
+    expect(state.auth.user.accessToken).toBe('at-1');
+
+    // and the next refresh is scheduled from the new token
+    await jest.advanceTimersByTimeAsync(54 * MINUTE);
+    expect(tokenAnswers).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    expect(tokenAnswers).toHaveLength(2);
+  });
+
+  test('a request refused with the saved token is repeated with the new one', async () => {
+    await launch({ timestamp: now - 30 * MINUTE });
+
+    const detail = pixiv.illustDetail(1);
+    await flush();
+    expect(apiRequests).toEqual(['Bearer at-saved']);
+
+    tokenAnswers[0].resolve(answer(200, newToken(1)));
+    await expect(detail).resolves.toEqual({ illust: { id: 1 } });
+    expect(apiRequests).toEqual(['Bearer at-saved', 'Bearer at-1']);
+  });
+
+  test('a session revoked on the server ends in one logout', async () => {
+    await launch({ timestamp: now - 30 * MINUTE });
+
+    const detail = pixiv.illustDetail(1);
+    detail.catch(() => {});
+    tokenAnswers[0].resolve(answer(400, { error: 'invalid_grant' }));
+
+    await expect(detail).rejects.toEqual({
+      error: { message: 'OAuth: invalid_grant' },
+    });
+    expect(apiRequests).toHaveLength(1);
+    expect(count(AUTH_LOGOUT.SUCCESS)).toBe(1);
+    expect(state.auth.user).toBeNull();
+    expect(state.auth.loading).toBe(false);
+    expect(pixiv.authInfo()).toBeNull();
+  });
+
+  test('keeps the saved token when a Wi-Fi login page answers the refresh', async () => {
+    await launch({ timestamp: now - 30 * MINUTE });
+
+    tokenAnswers[0].resolve({ ok: true, text: async () => '<html></html>' });
+    await flush();
+
+    expect(count(AUTH_REFRESH_ACCESS_TOKEN.FAILURE)).toBe(1);
+    expect(pixiv.authInfo().access_token).toBe('at-saved');
+    expect(state.auth.user.accessToken).toBe('at-saved');
+  });
+
+  test.each([
+    ['has expired', { timestamp: now - 61 * MINUTE }],
+    ['is about to expire', { timestamp: now - 56 * MINUTE }],
+    ['is from the future because the clock was set back', { timestamp: now + MINUTE }],
+    ['has no date', { timestamp: undefined }],
+    ['has no lifetime', { user: { id: 123, accessToken: 'at-saved', refreshToken: 'rt-saved' } }],
+    ['is missing', { user: { id: 123, refreshToken: 'rt-saved', expiresIn: 3600 } }],
+  ])('waits for the refresh when the saved token %s', async (_name, savedAuth) => {
+    await launch(savedAuth);
+
+    expect(state.auth.rehydrated).toBe(false);
+    expect(pixiv.authInfo()).toBeNull();
+
+    tokenAnswers[0].resolve(answer(200, newToken(1)));
+    await flush();
+    expect(state.auth.rehydrated).toBe(true);
+    expect(pixiv.authInfo().access_token).toBe('at-1');
+  });
+
+  test('opens after 10 seconds when the refresh gets no answer', async () => {
+    await launch({ timestamp: now - 61 * MINUTE });
+
+    await jest.advanceTimersByTimeAsync(9000);
+    expect(state.auth.rehydrated).toBe(false);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(state.auth.rehydrated).toBe(true);
+
+    // the refresh was not given up: what the screens ask for now waits for it
+    const detail = pixiv.illustDetail(1);
+    await flush();
+    expect(tokenAnswers).toHaveLength(1);
+    tokenAnswers[0].resolve(answer(200, newToken(1)));
+    await expect(detail).resolves.toEqual({ illust: { id: 1 } });
+    expect(apiRequests).toEqual([undefined, 'Bearer at-1']);
+    expect(state.auth.user.accessToken).toBe('at-1');
   });
 });

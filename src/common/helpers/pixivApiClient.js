@@ -59,6 +59,7 @@ async function requestJson(url, options = {}) {
     parsed = text;
   }
   if (!response.ok) {
+    options.failedStatus = response.status;
     throw parsed;
   }
   return parsed;
@@ -157,6 +158,15 @@ class PixivApi {
   startSession(auth) {
     this.session += 1;
     this.auth = auth;
+    this.refreshing = null;
+  }
+
+  // Use the token saved by an earlier run until it is refreshed.
+  restoreSession({ accessToken, refreshToken }) {
+    this.startSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
   }
 
   logout() {
@@ -191,14 +201,24 @@ class PixivApi {
       data,
     };
     const { session } = this;
-    return requestJson('https://oauth.secure.pixiv.net/auth/token', options).then(
-      data => {
-        if (this.session === session) {
-          this.auth = data.response;
-        }
-        return data.response;
-      },
-    );
+    const refreshing = requestJson(
+      'https://oauth.secure.pixiv.net/auth/token',
+      options,
+    ).then(data => {
+      // without a token this is not Pixiv's answer but e.g. a Wi-Fi login page
+      if (this.session === session && data.response) {
+        this.auth = data.response;
+      }
+      return data.response;
+    });
+    this.refreshing = refreshing;
+    const done = () => {
+      if (this.refreshing === refreshing) {
+        this.refreshing = null;
+      }
+    };
+    refreshing.then(done, done);
+    return refreshing;
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -1130,12 +1150,14 @@ class PixivApi {
       this.getDefaultHeaders(),
       options.headers || {}
     );
-    if (this.auth && this.auth.access_token) {
-      options.headers.Authorization = `Bearer ${this.auth.access_token}`;
+    const { session } = this;
+    const accessToken = this.auth && this.auth.access_token;
+    if (accessToken) {
+      options.headers.Authorization = `Bearer ${accessToken}`;
     }
     return callApi(url, options)
       .then(json => json)
-      .catch(err => {
+      .catch(async err => {
         if (this.rememberPassword) {
           if (this.username && this.password) {
             return this.login(this.username, this.password).then(() => {
@@ -1144,6 +1166,23 @@ class PixivApi {
               }`;
               return callApi(url, options);
             });
+          }
+        }
+        // The app starts with the saved token, or none, while a new one is
+        // fetched. If that is why the server refused, ask again with the new
+        // one.
+        if (options.failedStatus === 400 || options.failedStatus === 401) {
+          if (this.refreshing) {
+            await this.refreshing.catch(() => {});
+          }
+          const newToken = this.auth && this.auth.access_token;
+          if (
+            this.session === session &&
+            newToken &&
+            newToken !== accessToken
+          ) {
+            options.headers.Authorization = `Bearer ${newToken}`;
+            return callApi(url, options);
           }
         }
         throw err;

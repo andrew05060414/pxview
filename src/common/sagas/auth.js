@@ -336,6 +336,21 @@ export function* watchSignUpRequest() {
   }
 }
 
+const REHYDRATE_REFRESH_TIMEOUT_MS = 10 * 1000;
+
+// timestamp is this phone's clock in ms when the token arrived, expiresIn is
+// in seconds. A clock set back gives a negative age: do not trust that token.
+// Within 5 min before expiry a refresh is due, as in refreshAccessTokenOnExpiry.
+export const hasValidAccessToken = ({ user, timestamp }) => {
+  const age = Date.now() - timestamp;
+  return Boolean(
+    user.accessToken &&
+      typeof user.expiresIn === 'number' &&
+      age >= 0 &&
+      age < (user.expiresIn - 300) * 1000,
+  );
+};
+
 // wait rehydrate complete, login if authUser exist, then run other api
 export function* watchRehydrate() {
   while (true) {
@@ -343,12 +358,23 @@ export function* watchRehydrate() {
       yield take(REHYDRATE);
       const user = yield select(getAuthUser);
       if (user) {
+        const auth = yield select(getAuth);
+        const canStartNow = hasValidAccessToken(auth);
+        if (canStartNow) {
+          yield apply(pixiv, pixiv.restoreSession, [user]);
+        }
         yield put(refreshAccessToken(user.refreshToken));
-        yield take([
-          AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
-          AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
-          AUTH_LOGOUT.SUCCESS,
-        ]);
+        if (!canStartNow) {
+          // the refresh goes on after the timeout
+          yield race({
+            settled: take([
+              AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
+              AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
+              AUTH_LOGOUT.SUCCESS,
+            ]),
+            timeout: delay(REHYDRATE_REFRESH_TIMEOUT_MS),
+          });
+        }
       }
       const lang = yield select(getLang);
       yield put(setLanguage(lang));
