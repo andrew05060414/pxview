@@ -2,7 +2,7 @@
 param(
     [string]$Apk,
     [string]$Package = "com.utopia.pxviewr.exp",
-    [string]$Device = "127.0.0.1:16384"
+    [string]$Device = "emulator-5570"
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,6 +12,9 @@ $ErrorActionPreference = "Stop"
 # Safety guard: NEVER touch production package
 try {
     Assert-ExpPackageName -Package $Package
+    # Installs, clears logcat and launches: only on a dedicated test AVD.
+    $avd = Assert-DedicatedEmulator -Device $Device
+    Write-Host "Dedicated emulator verified: $Device (AVD $avd)"
 } catch {
     Write-Host "$_" -ForegroundColor Red
     exit 2

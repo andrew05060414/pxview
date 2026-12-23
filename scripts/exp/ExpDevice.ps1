@@ -1,13 +1,43 @@
 # Shared helpers for the .exp test-app scripts (dot-source this file).
-# Everything here refuses to act on the production package com.utopia.pxviewr.
+# They only ever act on the exact test package on a dedicated Android emulator
+# (AVD), never on the production package com.utopia.pxviewr or a real phone.
 
 $script:ExpProductionPackage = "com.utopia.pxviewr"
+$script:ExpTestPackage = "com.utopia.pxviewr.exp"
+# AVDs created for these scripts. Override with $env:PXVIEW_EXP_AVDS="name1,name2".
+$script:ExpDedicatedAvds = if ($env:PXVIEW_EXP_AVDS) { @($env:PXVIEW_EXP_AVDS -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } else { @("pxread-test") }
+# Device-side scratch space: app-private to the adb shell user, not shared storage.
+$script:ExpRemoteTmpRoot = "/data/local/tmp/pxview-exp"
 
 function Assert-ExpPackageName {
     param([Parameter(Mandatory)][string]$Package)
-    if ($Package -eq $script:ExpProductionPackage -or -not $Package.EndsWith(".exp")) {
-        throw "Safety guard: '$Package' is not a .exp test package; refusing to touch it."
+    if ($Package -ne $script:ExpTestPackage) {
+        throw "Safety guard: '$Package' is not the test package $($script:ExpTestPackage); refusing to touch it."
     }
+}
+
+# Refuses anything that is not one of the dedicated emulators: real phones and
+# third-party emulators (MuMu etc.) do not report ro.boot.qemu.avd_name.
+function Assert-DedicatedEmulator {
+    param([Parameter(Mandatory)][string]$Device)
+    $state = "$(adb -s $Device get-state 2>$null)".Trim()
+    if ($state -ne "device") { throw "Device $Device is not ready (state: '$state')." }
+    $qemu = "$(adb -s $Device shell getprop ro.boot.qemu 2>$null)".Trim()
+    $kernelQemu = "$(adb -s $Device shell getprop ro.kernel.qemu 2>$null)".Trim()
+    $avd = "$(adb -s $Device shell getprop ro.boot.qemu.avd_name 2>$null)".Trim()
+    if ($qemu -ne "1" -and $kernelQemu -ne "1") {
+        throw "Safety guard: $Device is not an Android emulator (ro.boot.qemu='$qemu'); refusing to run on a real device."
+    }
+    if ($script:ExpDedicatedAvds -notcontains $avd) {
+        throw "Safety guard: $Device runs AVD '$avd', not a dedicated test AVD ($($script:ExpDedicatedAvds -join ', ')); refusing."
+    }
+    return $avd
+}
+
+# Remote path for one-off files; everything lives under ExpRemoteTmpRoot.
+function Get-RemoteTmpPath {
+    param([Parameter(Mandatory)][string]$Name)
+    return "$($script:ExpRemoteTmpRoot)/$Name"
 }
 
 function Find-Aapt {
@@ -53,7 +83,8 @@ function Assert-ExpApk {
 
 function Get-UiDump {
     param([Parameter(Mandatory)][string]$Device, [string]$SaveTo)
-    $remote = "/sdcard/px-exp-ui.xml"
+    adb -s $Device shell mkdir -p $script:ExpRemoteTmpRoot | Out-Null
+    $remote = Get-RemoteTmpPath "ui.xml"
     for ($i = 0; $i -lt 3; $i++) {
         adb -s $Device shell uiautomator dump $remote 2>&1 | Out-Null
         $xml = (adb -s $Device shell cat $remote 2>$null) -join "`n"
@@ -143,7 +174,8 @@ function Wait-ForegroundPackage {
 
 function Save-Screenshot {
     param([Parameter(Mandatory)][string]$Device, [Parameter(Mandatory)][string]$Path)
-    $remote = "/sdcard/px-exp-shot.png"
+    adb -s $Device shell mkdir -p $script:ExpRemoteTmpRoot | Out-Null
+    $remote = Get-RemoteTmpPath "shot.png"
     adb -s $Device shell screencap -p $remote | Out-Null
     adb -s $Device pull $remote $Path 2>&1 | Out-Null
     adb -s $Device shell rm -f $remote | Out-Null

@@ -4,6 +4,7 @@
   "data": {
     "theme": { "name": "DARK" },
     "highlightTags": { "items": ["PX1695TAG"] },
+    "muteTags": { "items": ["PX1695MUTE"] },
     "searchHistory": { "items": ["px1695-query"] }
   }
 }
