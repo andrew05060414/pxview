@@ -71,8 +71,12 @@ public class SystemBarsModule extends ReactContextBaseJavaModule {
                 insets.getInsets(
                     WindowInsetsCompat.Type.statusBars()
                         | WindowInsetsCompat.Type.displayCutout());
-            if (v.getPaddingTop() != topBars.top || v.getPaddingBottom() != 0) {
-              v.setPadding(v.getPaddingLeft(), topBars.top, v.getPaddingRight(), 0);
+            // adjustResize no longer resizes a window that draws behind the system
+            // bars, so the room for the keyboard has to be made here. It is 0 while
+            // the keyboard is hidden: content runs under the navigation bar.
+            int keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            if (v.getPaddingTop() != topBars.top || v.getPaddingBottom() != keyboard) {
+              v.setPadding(v.getPaddingLeft(), topBars.top, v.getPaddingRight(), keyboard);
             }
             return insets;
           });

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
@@ -27,6 +28,8 @@ const AppTabNavigator = ({ initialRouteName }) => {
       initialRouteName={initialRouteName}
       screenOptions={{
         headerShown: false,
+        // on Android it would move up and stay on top of the keyboard
+        tabBarHideOnKeyboard: Platform.OS === 'android',
         tabBarActiveTintColor: '#ffffff',
         tabBarInactiveTintColor: 'rgba(255, 255, 255, 0.7)',
         tabBarStyle: {
