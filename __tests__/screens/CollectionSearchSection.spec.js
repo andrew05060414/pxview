@@ -10,7 +10,9 @@ jest.mock('react-native-paper', () => ({
   Chip: 'Chip',
   Caption: 'Caption',
   Divider: 'Divider',
-  Card: Object.assign('Card', {}),
+  Card: Object.assign(({ children }) => children, {
+    Content: ({ children }) => children,
+  }),
   Subheading: 'Subheading',
 }));
 jest.mock('../../src/components/Localization', () => ({
