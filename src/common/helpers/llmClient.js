@@ -7,7 +7,11 @@ export const DEFAULT_MAX_BATCH = 40;
 
 // RN 0.63 has no streaming fetch; everything is a plain request/response.
 export const buildChatRequest = (config, messages, options = {}) => {
-  const trimmedBase = (config.baseUrl || '').replace(/\/+$/, '');
+  const trimmedBase = (config.baseUrl || '').trim().replace(/\/+$/, '');
+  // A saved setting or a caller may bypass the settings screen entirely.
+  if (!/^https:\/\/[^/\\?#\s]+(?:\/|$)/i.test(trimmedBase)) {
+    throw new Error('AI endpoint must use an absolute HTTPS URL');
+  }
   const base = trimmedBase.endsWith('/v1') ? trimmedBase : `${trimmedBase}/v1`;
   return {
     url: `${base}/chat/completions`,
@@ -44,7 +48,13 @@ export const extractJsonContent = (response) => {
 };
 
 const defaultFetcher = (method, url, headers, body, timeoutMs) => {
-  const task = RNFetchBlob.fetch(method, url, headers, body);
+  // A redirect is a different request: never forward a provider key implicitly.
+  const task = RNFetchBlob.config({ followRedirect: false }).fetch(
+    method,
+    url,
+    headers,
+    body,
+  );
   let timeout;
   const timer = new Promise((resolve, reject) => {
     timeout = setTimeout(() => {

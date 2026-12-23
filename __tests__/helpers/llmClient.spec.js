@@ -8,7 +8,7 @@ import {
 
 jest.mock('react-native-blob-util', () => ({
   __esModule: true,
-  default: { fetch: jest.fn() },
+  default: { config: jest.fn().mockReturnThis(), fetch: jest.fn() },
 }));
 
 const config = {
@@ -27,6 +27,26 @@ describe('llmClient', () => {
       [],
     );
     expect(withV1.url).toBe('https://api.example.com/v1/chat/completions');
+  });
+
+  test.each(['http://localhost:8080', 'http://provider.example', '/relative'])(
+    'rejects insecure or relative provider %s before calling the transport',
+    (baseUrl) => {
+      const fetcher = jest.fn();
+      expect(() =>
+        sendChatRequest({ ...config, baseUrl }, [], {}, { fetcher }),
+      ).toThrow(/HTTPS/);
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
+
+  test('never follows redirects on a credentialed request', async () => {
+    RNFetchBlob.fetch.mockResolvedValueOnce({
+      info: () => ({ status: 307 }),
+      text: jest.fn(),
+    });
+    await expect(sendChatRequest(config, [], {})).rejects.toThrow(/status 307/);
+    expect(RNFetchBlob.config).toHaveBeenCalledWith({ followRedirect: false });
   });
 
   test('request body includes model, messages and defaults', () => {
