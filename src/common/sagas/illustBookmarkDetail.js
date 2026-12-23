@@ -1,4 +1,4 @@
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { takeLatest, apply, put } from 'redux-saga/effects';
 import {
   fetchIllustBookmarkDetailSuccess,
   fetchIllustBookmarkDetailFailure,
@@ -21,7 +21,9 @@ export function* handleFetchIllustBookmarkDetail(action) {
 }
 
 export function* watchFetchIllustBookmarkDetail() {
-  yield takeEvery(
+  // Only one dialog is open at a time: a late response for the previous work
+  // must not fill in the dialog of the next one.
+  yield takeLatest(
     ILLUST_BOOKMARK_DETAIL.REQUEST,
     handleFetchIllustBookmarkDetail,
   );

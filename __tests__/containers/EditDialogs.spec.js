@@ -197,4 +197,17 @@ describe.each([...LIKE_DIALOGS, followDialog])('$name', (dialog) => {
     press(tree, labels.create);
     expect(actions).toContainEqual(dialog.save(2, types.PUBLIC, []));
   });
+
+  test('ignores a late detail of the dialog that was open before', async () => {
+    open(1, true);
+    act(() => tree.unmount());
+    open(2, true);
+
+    await respond(0, createDetail('public', 'dog'));
+    expect(findButton(tree, labels.save)).toBeUndefined();
+
+    await respond(1, createDetail('private', 'cat'));
+    press(tree, labels.save);
+    expect(actions).toContainEqual(dialog.save(2, types.PRIVATE, ['cat']));
+  });
 });
