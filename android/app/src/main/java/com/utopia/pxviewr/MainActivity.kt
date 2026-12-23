@@ -26,7 +26,14 @@ class MainActivity : ReactActivity() {
   override fun getMainComponentName(): String = "PxViewR"
 
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-    DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
+    object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled) {
+      // Test builds (com.utopia.pxviewr.exp) accept `am start --es test_screen <name>`.
+      override fun getLaunchOptions(): Bundle? {
+        if (!packageName.endsWith(".exp")) return null
+        val testScreen = intent?.getStringExtra("test_screen") ?: return null
+        return Bundle().apply { putString("test_screen", testScreen) }
+      }
+    }
 
   override fun onNewIntent(intent: Intent?) {
     super.onNewIntent(intent)

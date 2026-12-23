@@ -4,9 +4,14 @@ apply plugin: "com.facebook.react"
 
 import groovy.json.JsonSlurper
 
+// -PpxviewExp=true builds a side-by-side test app (com.utopia.pxviewr.exp) that
+// enables the login-free test screens in src/common/helpers/expTestHarness.js.
+def pxviewExpBuild = (findProperty("pxviewExp") ?: "false").toString().toBoolean()
+
 def googleServicesFile = file("google-services.json")
+def useGoogleServices = googleServicesFile.exists() && !pxviewExpBuild
 def hasRealGoogleServices = false
-if (googleServicesFile.exists()) {
+if (useGoogleServices) {
     try {
         def gsJson = new JsonSlurper().parseText(googleServicesFile.getText("UTF-8"))
         def projectId = gsJson?.project_info?.project_id?.toString()?.trim() ?: ""
@@ -39,7 +44,7 @@ android {
 
     namespace "com.utopia.pxviewr"
     defaultConfig {
-        applicationId "com.utopia.pxviewr"
+        applicationId pxviewExpBuild ? "com.utopia.pxviewr.exp" : "com.utopia.pxviewr"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 603
@@ -102,7 +107,7 @@ dependencies {
 
 apply from: file("../../node_modules/react-native-vector-icons/fonts.gradle")
 
-if (googleServicesFile.exists()) {
+if (useGoogleServices) {
     apply plugin: "com.google.gms.google-services"
     apply plugin: "com.google.firebase.crashlytics"
     android {
