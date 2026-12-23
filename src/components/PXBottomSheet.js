@@ -7,6 +7,7 @@ import {
   Animated,
 } from 'react-native';
 import { withTheme } from 'react-native-paper';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { globalStyleVariables } from '../styles';
 
 const styles = StyleSheet.create({
@@ -19,9 +20,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
+  content: {
+    flexShrink: 1,
+  },
 });
 
 class PXBottomSheet extends Component {
+  static contextType = SafeAreaInsetsContext;
+
   static defaultProps = {
     duration: 300,
     height: null,
@@ -104,13 +110,15 @@ class PXBottomSheet extends Component {
               style={[
                 styles.innerContainer,
                 {
+                  // A Modal draws under the navigation bar and home indicator
+                  paddingBottom: 8 + (this.context?.bottom || 0),
                   maxHeight: animatedHeight,
                   backgroundColor: theme.colors.background,
                 },
               ]}
             >
               <TouchableWithoutFeedback>
-                <View>{children}</View>
+                <View style={styles.content}>{children}</View>
               </TouchableWithoutFeedback>
             </Animated.View>
           </View>
