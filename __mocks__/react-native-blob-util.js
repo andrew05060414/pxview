@@ -1,4 +1,5 @@
 export default {
+  config: jest.fn().mockReturnThis(),
   fetch: jest.fn(),
   base64: {
     encode: jest.fn(),
