@@ -56,6 +56,9 @@ const styles = StyleSheet.create({
   footer: {
     marginBottom: 20,
   },
+  failedFooterLoader: {
+    opacity: 0,
+  },
 });
 
 class UserList extends Component {
@@ -121,13 +124,14 @@ class UserList extends Component {
 
   renderFooter = () => {
     const {
-      userList: { nextUrl },
+      userList: { nextUrl, loading, error },
     } = this.props;
+    // A failed page keeps the footer's height, see IllustList.
     return (
       <>
-        {nextUrl ? (
+        {nextUrl && (loading || error) ? (
           <View style={styles.footer}>
-            <Loader />
+            <Loader style={loading ? null : styles.failedFooterLoader} />
           </View>
         ) : null}
         <BottomInset />

@@ -81,6 +81,7 @@ describe('a failed next page', () => {
     ['illustCommentReplies', 'ILLUST_COMMENT_REPLIES', keyed, true],
     ['novelCommentReplies', 'NOVEL_COMMENT_REPLIES', keyed, true],
     ['novelSeries', 'NOVEL_SERIES', keyed, true],
+    ['searchUsersAutoComplete', 'SEARCH_USERS_AUTOCOMPLETE', single, true],
   ];
 
   it.each(lists)('keeps %s loaded', (slice, typeName, getList, isLoadedOnFailure = false) => {
