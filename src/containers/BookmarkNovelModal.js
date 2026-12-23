@@ -26,6 +26,11 @@ class BookmarkNovelModal extends Component {
     fetchNovelBookmarkDetail(novelId);
   }
 
+  handleOnPressRetry = () => {
+    const { novelId, fetchNovelBookmarkDetail } = this.props;
+    fetchNovelBookmarkDetail(novelId);
+  };
+
   handleOnPressBookmarkButton = (novelId, bookmarkType, selectedTags) => {
     const { bookmarkNovel } = this.props;
     bookmarkNovel(novelId, bookmarkType, selectedTags);
@@ -45,7 +50,7 @@ class BookmarkNovelModal extends Component {
 
   render() {
     const {
-      novelBookmarkDetail: { item },
+      novelBookmarkDetail: { item, loading, loaded },
       novelId,
       isBookmark,
     } = this.props;
@@ -54,6 +59,9 @@ class BookmarkNovelModal extends Component {
         item={item}
         id={novelId}
         isBookmark={isBookmark}
+        loading={loading}
+        loaded={loaded}
+        onRetry={this.handleOnPressRetry}
         onPressBookmark={this.handleOnPressBookmarkButton}
         onPressRemoveBookmark={this.handleOnPressRemoveButton}
         onModalClose={this.handleOnModalClose}

@@ -25,7 +25,7 @@ export default function userFollowDetail(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: true,
+        loaded: false,
       };
     default:
       return state;

@@ -32,6 +32,9 @@ describe('BookmarkModal', () => {
             id={1}
             isBookmark
             item={{ tags, restrict: 'public' }}
+            loading={false}
+            loaded
+            onRetry={jest.fn()}
             onPressBookmark={onPressBookmark}
             onPressRemoveBookmark={jest.fn()}
             onModalClose={jest.fn()}
