@@ -55,7 +55,9 @@ const list = [
     icon: 'github',
     type: 'font-awesome',
   },
-];
+].filter(
+  ({ id }) => id !== 'rateApp' || Platform.OS !== 'ios' || appStoreUrl,
+);
 
 class About extends Component {
   handleOnPressListItem = (item) => {
@@ -65,10 +67,7 @@ class About extends Component {
         break;
       }
       case 'rateApp': {
-        const url = Platform.OS === 'ios' ? appStoreUrl : googlePlayUrl;
-        if (Platform.OS === 'android') {
-          this.openUrl(url);
-        }
+        this.openUrl(Platform.OS === 'ios' ? appStoreUrl : googlePlayUrl);
         break;
       }
       case 'sourceCode': {
