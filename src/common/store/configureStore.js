@@ -1,4 +1,5 @@
 import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
+import { AppState } from 'react-native';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import { createNetworkMiddleware } from 'react-native-offline';
@@ -14,6 +15,7 @@ import {
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
 import getStoredStateMigrateV4 from 'redux-persist/lib/integration/getStoredStateMigrateV4';
 import applyAppStateListener from './appStateEnhancer';
+import createSafeFileStorage from './safeFileStorage';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
@@ -29,6 +31,21 @@ import getStoredStateMigrateToFileSystemStorage, {
   writePendingLegacyKeys,
 } from './getStoredStateMigrateToFileSystemStorage';
 import { SCREENS } from '../constants';
+
+// Nothing that is still there after a restart refers to the rest (comments,
+// user previews, user profiles, trending tags, open requests): the lists that
+// do are loaded again. The emptied types stay, as in the initial state.
+const PERSISTED_ENTITY_TYPES = ['illusts', 'novels', 'users'];
+
+const emptyOtherEntityTypes = (entities) => {
+  if (!entities || typeof entities !== 'object') {
+    return entities;
+  }
+  return Object.keys(entities).reduce((prev, type) => {
+    prev[type] = PERSISTED_ENTITY_TYPES.includes(type) ? entities[type] : {};
+    return prev;
+  }, {});
+};
 
 const myTransform = createTransform(
   (inboundState, key, fullState) => {
@@ -68,7 +85,7 @@ const myTransform = createTransform(
           ...selectedUsersEntities2,
         };
         return {
-          ...inboundState,
+          ...emptyOtherEntityTypes(inboundState),
           illusts: selectedIllustsEntities,
           novels: selectedNovelsEntities,
           users: finalSelectedUsersEntities,
@@ -104,6 +121,10 @@ const myTransform = createTransform(
   },
   (outboundState, key, fullState) => {
     switch (key) {
+      case 'entities':
+        // Also when reading, so that files of older versions shrink and the
+        // migration finds the same entities in the store and in the file.
+        return emptyOtherEntityTypes(outboundState);
       case 'browsingHistoryIllusts': {
         try {
           const entities = JSON.parse(fullState.entities);
@@ -438,9 +459,12 @@ const filterVerifiedBaselinePatch = (patch, verification) => {
 };
 
 export default function configureStore(options = {}) {
-  const fileStorage = options.fileStorage || FileSystemStorage;
   const legacyStorage = options.legacyStorage || AsyncStorage;
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
+  const fileStorage = createSafeFileStorage(
+    options.fileStorage || FileSystemStorage,
+    fileSystem,
+  );
   const runSagas = options.runSagas !== false;
 
   let enhancer;
@@ -591,6 +615,9 @@ export default function configureStore(options = {}) {
       'theme',
     ],
     storage: fileStorage,
+    // fileStorage does this itself, only when it really writes the file. The
+    // stored format is the default one.
+    serialize: false,
     transforms: [myTransform],
     getStoredState: getStoredStateMigrateToFileSystemStorage(
       v5Config,
@@ -780,6 +807,21 @@ export default function configureStore(options = {}) {
 
   const persistor = persistStore(store, undefined, verifyAndClearLegacyStorage);
   persistor.legacyCleanupPromise = legacyCleanupPromise;
+  // redux-persist hands the state over at once, but fileStorage may hold it
+  // back for a moment.
+  const handOverState = persistor.flush;
+  persistor.flush = async () => {
+    const handedOver = handOverState();
+    await fileStorage.flush();
+    return handedOver;
+  };
+  // Android can kill the app any time after it left the screen, and runs no JS
+  // timers until it comes back.
+  AppState.addEventListener('change', (nextAppState) => {
+    if (nextAppState !== 'active') {
+      persistor.flush();
+    }
+  });
   if (module.hot) {
     // eslint-disable-next-line global-require
     const nextRootReducer = require('../reducers');

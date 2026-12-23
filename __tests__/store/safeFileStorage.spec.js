@@ -1,0 +1,558 @@
+// The app state lives in one file. These specs run the real store and the real
+// redux-persist-filesystem-storage on a fake native file system that behaves
+// as react-native-blob-util does on Android: a write empties the file first,
+// writes may overlap, and a move deletes its target before the rename.
+import { AppState, Platform } from 'react-native';
+import RNFetchBlob from 'react-native-blob-util';
+import FileSystemStorage from 'redux-persist-filesystem-storage';
+import createSafeFileStorage from '../../src/common/store/safeFileStorage';
+import {
+  addSearchHistory,
+  clearSearchHistory,
+} from '../../src/common/actions/searchHistory';
+import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
+import { AUTH_LOGIN, BOOKMARK_ILLUST } from '../../src/common/constants/actionTypes';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getAllKeys: jest.fn(() => Promise.resolve([])),
+  getItem: jest.fn(() => Promise.resolve(null)),
+  removeMany: jest.fn(() => Promise.resolve()),
+}));
+jest.mock('react-native-offline', () => ({
+  createNetworkMiddleware: () => () => (next) => next,
+  reducer: (state = { isConnected: true }) => state,
+}));
+jest.mock('../../src/common/helpers/i18n', () => ({
+  getLanguage: () => 'en',
+  setLanguage: () => {},
+}));
+
+// eslint-disable-next-line global-require
+const configureStore = require('../../src/common/store/configureStore')
+  .default;
+
+const ROOT = '/persistStore/persist-root';
+const ROOT_TEMP = `${ROOT}.tmp`;
+const WRITE_MS = 40;
+
+const originalPlatform = Platform.OS;
+const originalFs = { ...RNFetchBlob.fs };
+
+let files;
+let writes;
+let moves;
+let running;
+let maxRunning;
+let failWrites;
+let dieDuringMove;
+
+const writeAt = (path, offset, chunk) => {
+  const content = files.get(path) || '';
+  files.set(
+    path,
+    content.slice(0, offset).padEnd(offset, '\0') +
+      chunk +
+      content.slice(offset + chunk.length),
+  );
+};
+
+const androidFs = {
+  exists: async (path) => path === '/persistStore' || files.has(path),
+  ls: async () =>
+    Array.from(files.keys()).map((path) => path.slice('/persistStore/'.length)),
+  readFile: async (path) => {
+    if (!files.has(path)) {
+      throw new Error(`ENOENT ${path}`);
+    }
+    return files.get(path);
+  },
+  unlink: async (path) => {
+    files.delete(path);
+  },
+  writeFile: (path, text) =>
+    new Promise((resolve, reject) => {
+      const half = Math.ceil(text.length / 2);
+      writes.push({ path, text });
+      running += 1;
+      maxRunning = Math.max(maxRunning, running);
+      files.set(path, '');
+      setTimeout(() => writeAt(path, 0, text.slice(0, half)), WRITE_MS / 2);
+      setTimeout(() => {
+        running -= 1;
+        if (failWrites) {
+          reject(new Error('ENOSPC'));
+          return;
+        }
+        writeAt(path, half, text.slice(half));
+        resolve(text.length);
+      }, WRITE_MS);
+    }),
+  mv: async (path, dest) => {
+    moves.push(dest);
+    if (!files.has(path)) {
+      throw new Error(`Source file at path \`${path}\` does not exist`);
+    }
+    files.delete(dest);
+    if (dieDuringMove) {
+      await new Promise(() => {});
+    }
+    files.set(dest, files.get(path));
+    files.delete(path);
+  },
+};
+
+const tick = (ms) => jest.advanceTimersByTimeAsync(ms);
+
+const launch = async () => {
+  AppState.addEventListener.mockClear();
+  const app = configureStore({ runSagas: false });
+  let ready = false;
+  app.persistor.legacyCleanupPromise.then(() => {
+    ready = true;
+  });
+  while (!ready) {
+    // eslint-disable-next-line no-await-in-loop
+    await tick(10);
+  }
+  return app;
+};
+
+// Nothing that was still going on, native or JS, ever finishes.
+const kill = () => {
+  jest.clearAllTimers();
+  running = 0;
+  dieDuringMove = false;
+};
+
+const emitAppState = (state) =>
+  AppState.addEventListener.mock.calls
+    .filter(([event]) => event === 'change')
+    .forEach(([, listener]) => listener(state));
+
+const savedSlice = (name) => JSON.parse(JSON.parse(files.get(ROOT))[name]);
+const history = ({ store }) => store.getState().searchHistory.items;
+
+const login = {
+  type: AUTH_LOGIN.SUCCESS,
+  payload: {
+    user: { id: '7', name: 'Artist', accessToken: 'token' },
+    timestamp: 1,
+  },
+};
+
+// A launch that logged in, saved everything and has been idle for a while.
+const launchLoggedIn = async () => {
+  const app = await launch();
+  app.store.dispatch(login);
+  app.store.dispatch(addSearchHistory('first'));
+  await tick(5000);
+  return app;
+};
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  files = new Map();
+  writes = [];
+  moves = [];
+  running = 0;
+  maxRunning = 0;
+  failWrites = false;
+  dieDuringMove = false;
+  Object.assign(RNFetchBlob.fs, androidFs);
+  Platform.OS = 'android';
+});
+
+afterEach(() => {
+  kill();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+  delete RNFetchBlob.fs.mv;
+  delete RNFetchBlob.fs.ls;
+  Object.assign(RNFetchBlob.fs, originalFs);
+  Platform.OS = originalPlatform;
+});
+
+describe('app state file on Android', () => {
+  test('overlapping saves do not corrupt it', async () => {
+    const { store } = await launchLoggedIn();
+    writes = [];
+    maxRunning = 0;
+
+    // A long state right before a short one: written in place at the same
+    // time, the end of the long text would stay behind the short one.
+    store.dispatch(addSearchHistory('x'.repeat(5000)));
+    await tick(WRITE_MS / 4);
+    store.dispatch(clearSearchHistory());
+    await tick(WRITE_MS / 4);
+    store.dispatch(addSearchHistory('latest'));
+    await tick(5000);
+
+    expect(maxRunning).toBe(1);
+    expect(savedSlice('searchHistory').items).toEqual(['latest']);
+    kill();
+    const next = await launch();
+    expect(next.store.getState().auth.user.id).toBe('7');
+    expect(history(next)).toEqual(['latest']);
+  });
+
+  test('an app killed while saving keeps the state saved before', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(addSearchHistory('second'));
+    await tick(WRITE_MS * 0.75);
+    expect(running).toBe(1);
+    kill();
+
+    const next = await launch();
+    expect(next.store.getState().auth.user.id).toBe('7');
+    expect(history(next)).toEqual(['first']);
+  });
+
+  test('an app killed between the write and the move keeps the new state', async () => {
+    const { store } = await launchLoggedIn();
+    dieDuringMove = true;
+    store.dispatch(addSearchHistory('second'));
+    await tick(5000);
+    expect(files.has(ROOT)).toBe(false);
+    kill();
+
+    const next = await launch();
+    expect(next.store.getState().auth.user.id).toBe('7');
+    expect(history(next)).toEqual(['second', 'first']);
+    await tick(5000);
+    expect(savedSlice('searchHistory').items).toEqual(['second', 'first']);
+    expect(files.has(ROOT_TEMP)).toBe(false);
+  });
+
+  test('a corrupted file is replaced by a complete temporary one, also when the app is killed again', async () => {
+    await launchLoggedIn();
+    kill();
+    files.set(ROOT_TEMP, files.get(ROOT));
+    files.set(ROOT, `${files.get(ROOT)}tail of an overlapping write`);
+
+    const app = configureStore({ runSagas: false });
+    // Killed as soon as the first save after the start is half done.
+    writes = [];
+    while (!writes.some(({ path }) => path === ROOT_TEMP)) {
+      // eslint-disable-next-line no-await-in-loop
+      await tick(1);
+    }
+    await tick(WRITE_MS * 0.75);
+    expect(history(app)).toEqual(['first']);
+    kill();
+
+    const next = await launch();
+    expect(next.store.getState().auth.user.id).toBe('7');
+    expect(history(next)).toEqual(['first']);
+  });
+
+  test('a complete file wins over a temporary one left by an older crash', async () => {
+    const { store } = await launchLoggedIn();
+    const older = files.get(ROOT);
+    store.dispatch(addSearchHistory('newer'));
+    await tick(5000);
+    kill();
+    files.set(ROOT_TEMP, older);
+
+    const next = await launch();
+    expect(history(next)).toEqual(['newer', 'first']);
+    await tick(5000);
+    expect(files.has(ROOT_TEMP)).toBe(false);
+    expect(savedSlice('searchHistory').items).toEqual(['newer', 'first']);
+  });
+
+  test('reads the file of the previous app version, written without a temporary one', async () => {
+    files.set(
+      ROOT,
+      JSON.stringify({
+        auth: JSON.stringify({ user: { id: '9' } }),
+        searchHistory: JSON.stringify({ items: ['old'] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }),
+    );
+
+    const app = await launch();
+    expect(app.store.getState().auth.user.id).toBe('9');
+    expect(history(app)).toEqual(['old']);
+  });
+
+  test('a full disk leaves the saved state alone, and the next save repairs it', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { store } = await launchLoggedIn();
+    const before = files.get(ROOT);
+    failWrites = true;
+    store.dispatch(addSearchHistory('second'));
+    await tick(5000);
+    expect(files.get(ROOT)).toBe(before);
+    expect(error).toHaveBeenCalledWith(
+      'Error storing data',
+      expect.objectContaining({ message: 'ENOSPC' }),
+    );
+
+    failWrites = false;
+    store.dispatch(addSearchHistory('third'));
+    await tick(5000);
+    expect(savedSlice('searchHistory').items).toEqual([
+      'third',
+      'second',
+      'first',
+    ]);
+  });
+});
+
+describe('safe file storage', () => {
+  const create = () =>
+    createSafeFileStorage(FileSystemStorage, RNFetchBlob.fs);
+  const settle = async (promise) => {
+    const result = promise.then(
+      () => 'written',
+      (err) => err.message,
+    );
+    await tick(5000);
+    return result;
+  };
+
+  test('keeps one write in flight and settles every caller by the write that covers its value', async () => {
+    const storage = create();
+    const results = ['1', '2', '3', '4'].map((value) =>
+      storage.setItem('record', value),
+    );
+    await tick(WRITE_MS / 2);
+    results.push(storage.setItem('record', '5'), storage.setItem('record', '6'));
+    await tick(5000);
+    await Promise.all(results);
+
+    expect(maxRunning).toBe(1);
+    expect(writes.map(({ text }) => text)).toEqual(['4', '6']);
+    expect(files.get('/persistStore/record')).toBe('6');
+  });
+
+  test('a record is on disk when its write resolves, and can be read back', async () => {
+    const storage = create();
+    storage.setItem('record', '["a"]');
+    const write = storage.setItem('record', '["b"]');
+    const read = storage.getItem('record');
+    await tick(WRITE_MS);
+    await write;
+    expect(files.get('/persistStore/record')).toBe('["b"]');
+    expect(await read).toBe('["b"]');
+  });
+
+  test('a failed write rejects for every waiting caller and is not skipped afterwards', async () => {
+    const storage = create();
+    expect(await settle(storage.setItem('record', '"kept"'))).toBe('written');
+    failWrites = true;
+    const first = settle(storage.setItem('record', '"a"'));
+    const second = settle(storage.setItem('record', '"b"'));
+    expect([await first, await second]).toEqual(['ENOSPC', 'ENOSPC']);
+    expect(files.get('/persistStore/record')).toBe('"kept"');
+    const read = storage.getItem('record');
+    await tick(0);
+    expect(await read).toBe('"kept"');
+
+    failWrites = false;
+    expect(await settle(storage.setItem('record', '"b"'))).toBe('written');
+    expect(files.get('/persistStore/record')).toBe('"b"');
+  });
+
+  test('a failed move rejects, but its value is not lost', async () => {
+    const storage = create();
+    await settle(storage.setItem('record', '"old"'));
+    RNFetchBlob.fs.mv = async (path, dest) => {
+      files.delete(dest);
+      throw new Error('mv failed for unknown reasons');
+    };
+    expect(await settle(storage.setItem('record', '"new"'))).toBe(
+      'mv failed for unknown reasons',
+    );
+    // The temporary file is the only copy now, so it is not written over.
+    expect(await settle(storage.setItem('record', '"newer"'))).toBe(
+      'mv failed for unknown reasons',
+    );
+    expect(files.get('/persistStore/record.tmp')).toBe('"new"');
+    const read = storage.getItem('record');
+    await tick(0);
+    expect(await read).toBe('"new"');
+  });
+
+  test('a removed key does not come back from a temporary file and can be written again', async () => {
+    files.set('/persistStore/record.tmp', '"left over"');
+    const storage = create();
+    await settle(storage.setItem('record', '"a"'));
+    files.set('/persistStore/record.tmp', '"left over"');
+    await settle(storage.removeItem('record'));
+    expect(files.size).toBe(0);
+    const read = create().getItem('record');
+    await tick(0);
+    expect(await read).toBeNull();
+
+    await settle(storage.setItem('record', '"a"'));
+    expect(files.get('/persistStore/record')).toBe('"a"');
+  });
+
+  test('getAllKeys lists a key once and no temporary files', async () => {
+    files.set('/persistStore/persist-root', '{}');
+    files.set('/persistStore/persist-root.tmp', '{}');
+    files.set('/persistStore/moved.tmp', '"only copy"');
+    files.set('/persistStore/partial.tmp', '"cut o');
+    const keys = create().getAllKeys();
+    await tick(0);
+    expect((await keys).sort()).toEqual(['moved', 'persist:root']);
+  });
+
+  test('writes the file directly on iOS, where that is atomic and a move cannot replace a file', async () => {
+    Platform.OS = 'ios';
+    const storage = create();
+    await settle(storage.setItem('record', '"a"'));
+    await settle(storage.setItem('record', '"b"'));
+    expect(moves).toEqual([]);
+    expect(Array.from(files.entries())).toEqual([
+      ['/persistStore/record', '"b"'],
+    ]);
+  });
+});
+
+describe('number and size of the saves', () => {
+  const feedPage = (page) => ({
+    type: 'FEED_PAGE',
+    payload: {
+      entities: {
+        illusts: { [page]: { id: page, user: page, title: `Illust ${page}` } },
+        users: { [page]: { id: page, name: `User ${page}` } },
+        illustComments: { [page]: { id: page, comment: 'c'.repeat(100) } },
+        novelComments: { [page]: { id: page, comment: 'c'.repeat(100) } },
+        userPreviews: { [page]: { id: page, user: page, illusts: [page] } },
+        userProfiles: { [page]: { id: page, user: { id: page } } },
+        illustTags: { [`tag${page}`]: { tag: `tag${page}`, illust: page } },
+      },
+    },
+  });
+
+  test('a state that is saved already is not written again', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(feedPage(1));
+    await tick(5000);
+    writes = [];
+    store.dispatch(feedPage(2));
+    await tick(5000);
+    store.dispatch(feedPage(3));
+    await tick(5000);
+    expect(writes).toEqual([]);
+  });
+
+  test('many changes are saved about once per second, the last one included', async () => {
+    const { store } = await launchLoggedIn();
+    writes = [];
+    for (let i = 0; i < 30; i += 1) {
+      store.dispatch(addSearchHistory(`word ${i}`));
+      // eslint-disable-next-line no-await-in-loop
+      await tick(100);
+    }
+    await tick(1100);
+    expect(writes.length).toBeGreaterThanOrEqual(3);
+    expect(writes.length).toBeLessThanOrEqual(5);
+    expect(savedSlice('searchHistory').items[0]).toBe('word 29');
+  });
+
+  test.each(['background', 'inactive'])(
+    'the last changes are saved at once when the app becomes %s',
+    async (state) => {
+      const { store } = await launchLoggedIn();
+      store.dispatch(addSearchHistory('second'));
+      await tick(100);
+      store.dispatch(addSearchHistory('third'));
+      await tick(10);
+      emitAppState(state);
+      // Only the native write, not the rest of the second.
+      await tick(WRITE_MS);
+      kill();
+      expect(savedSlice('searchHistory').items).toEqual([
+        'third',
+        'second',
+        'first',
+      ]);
+    },
+  );
+
+  test('persistor.flush() waits until the change is on disk', async () => {
+    const { store, persistor } = await launchLoggedIn();
+    store.dispatch(addSearchHistory('second'));
+    await tick(WRITE_MS / 2);
+    store.dispatch(addSearchHistory('third'));
+    let onDisk = null;
+    persistor.flush().then(() => {
+      onDisk = savedSlice('searchHistory').items;
+    });
+    await tick(WRITE_MS * 3);
+    expect(onDisk).toEqual(['third', 'second', 'first']);
+  });
+
+  test('a device clock that was set back does not hold the save back', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(addSearchHistory('second'));
+    await tick(100);
+    jest.setSystemTime(Date.now() - 86400000);
+    store.dispatch(addSearchHistory('third'));
+    await tick(1200);
+    expect(savedSlice('searchHistory').items[0]).toBe('third');
+  });
+
+  test('comments, user previews and profiles are not saved, history and its artists are', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(feedPage(1));
+    store.dispatch(addBrowsingHistoryIllusts(1));
+    // A request that is never answered.
+    store.dispatch({ type: BOOKMARK_ILLUST.REQUEST, payload: { illustId: 1 } });
+    await tick(5000);
+    const size = files.get(ROOT).length;
+    for (let page = 2; page < 40; page += 1) {
+      store.dispatch(feedPage(page));
+    }
+    // Something else changes, so the file is written again.
+    store.dispatch(addSearchHistory('later'));
+    await tick(5000);
+    expect(savedSlice('searchHistory').items[0]).toBe('later');
+    expect(files.get(ROOT).length - size).toBeLessThan(50);
+    kill();
+
+    const { illusts, users, ...others } = savedSlice('entities');
+    expect(illusts).toEqual({
+      1: { id: 1, user: 1, title: 'Illust 1', is_bookmarked: true },
+    });
+    expect(users).toEqual({ 1: { id: 1, name: 'User 1' } });
+    expect(Object.values(others).filter((x) => Object.keys(x).length)).toEqual(
+      [],
+    );
+    const next = (await launch()).store.getState();
+    expect(next.browsingHistoryIllusts.items).toEqual([1]);
+    expect(next.entities).toMatchObject({ illusts, users });
+    expect(next.entities.illustComments).toEqual({});
+    expect(next.entities.userProfiles).toEqual({});
+  });
+
+  test('the comments and profiles an older version saved are dropped on start', async () => {
+    files.set(
+      ROOT,
+      JSON.stringify({
+        browsingHistoryNovels: JSON.stringify({ items: [5] }),
+        entities: JSON.stringify({
+          illusts: {},
+          novels: { 5: { id: 5, user: 6 } },
+          users: { 6: { id: 6 } },
+          novelComments: { 1: { id: 1 } },
+          userProfiles: { 6: { id: 6 } },
+        }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }),
+    );
+    const { store } = await launch();
+    const { entities, browsingHistoryNovels } = store.getState();
+    expect(browsingHistoryNovels.items).toEqual([5]);
+    expect(entities.novels).toEqual({ 5: { id: 5, user: 6 } });
+    expect(entities.novelComments).toEqual({});
+    expect(entities.userProfiles).toEqual({});
+    await tick(5000);
+    expect(savedSlice('entities').novelComments).toEqual({});
+    expect(savedSlice('entities').novels).toEqual({ 5: { id: 5, user: 6 } });
+  });
+});
