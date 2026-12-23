@@ -53,7 +53,7 @@ export default connect(() => {
       userIllusts: userIllusts[userId],
       items: getUserIllustsItems(state, props),
       userId,
-      listKey: props.route.key,
+      listKey: `${props.route.key}-userIllusts`,
     };
   };
 }, userIllustsActionCreators)(UserIllusts);
