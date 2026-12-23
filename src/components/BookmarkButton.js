@@ -9,10 +9,8 @@ const AnimatableIcon = Animatable.createAnimatableComponent(Icon);
 
 class BookmarkButton extends Component {
   constructor(props) {
-    const { item } = props;
     super(props);
     this.state = {
-      isBookmark: item.is_bookmarked,
       scaleAnim: new Animated.Value(0),
     };
   }
@@ -20,30 +18,19 @@ class BookmarkButton extends Component {
   componentDidUpdate(prevProps) {
     const { item } = this.props;
     const { item: prevItem } = prevProps;
-    const { isBookmark } = this.state;
-    if (
-      item.is_bookmarked !== prevItem.is_bookmarked &&
-      item.is_bookmarked !== isBookmark
-    ) {
-      if (item.is_bookmarked && !isBookmark) {
-        this.animateBookmark();
-      }
-      this.setState({
-        isBookmark: item.is_bookmarked,
-      });
+    // A tap has started the animation already; this is for a like that was
+    // given somewhere else.
+    if (item.is_bookmarked && !prevItem.is_bookmarked && !this.isAnimating) {
+      this.animateBookmark();
     }
   }
 
   handleOnPress = () => {
     const { onPress, actionType } = this.props;
-    const { isBookmark } = this.state;
     if (actionType === LIKE_BUTTON_ACTION_TYPES.EDIT_LIKE) {
       this.handleOnLongPress();
     } else {
       this.animateBookmark();
-      this.setState({
-        isBookmark: !isBookmark,
-      });
       onPress();
     }
   };
@@ -55,19 +42,23 @@ class BookmarkButton extends Component {
 
   animateBookmark = () => {
     const { scaleAnim } = this.state;
+    this.isAnimating = true;
     Animated.spring(scaleAnim, {
       toValue: 1,
       friction: 3,
       useNativeDriver: true,
     }).start(() => {
       scaleAnim.setValue(0);
+      this.isAnimating = false;
     });
   };
 
   render() {
-    const { size, onLongPress } = this.props;
-    const { isBookmark, scaleAnim } = this.state;
-    const color = isBookmark ? 'rgb(255,102,102)' : 'rgb(210, 212, 216)';
+    const { item, size, onLongPress } = this.props;
+    const { scaleAnim } = this.state;
+    const color = item.is_bookmarked
+      ? 'rgb(255,102,102)'
+      : 'rgb(210, 212, 216)';
     const scale = scaleAnim.interpolate({
       inputRange: [0, 0.5, 1],
       outputRange: [1, 0.8, 1],
