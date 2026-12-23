@@ -170,6 +170,43 @@ describe('PixivApi (native fetch client)', () => {
       expect(jest.getTimerCount()).toBe(0);
     });
 
+    describe('when the app was in the background meanwhile', () => {
+      // timers stand still there, the clock does not
+      const returnAfterAMinute = async () => {
+        jest.setSystemTime(Date.now() + 60000);
+        await jest.advanceTimersByTimeAsync(30000);
+      };
+
+      it('still takes the answer that has arrived', async () => {
+        let endBody;
+        global.fetch.mockResolvedValueOnce({
+          ok: true,
+          text: () =>
+            new Promise((resolve) => {
+              endBody = resolve;
+            }),
+        });
+        const outcome = outcomeOf(new PixivApi().illustDetail(1));
+        await returnAfterAMinute();
+        expect(outcome).toEqual({});
+
+        endBody('{"a":1}');
+        await jest.advanceTimersByTimeAsync(0);
+        expect(outcome).toEqual({ value: { a: 1 } });
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('gives up soon if there is none', async () => {
+        global.fetch.mockImplementationOnce(() => new Promise(() => {}));
+        const outcome = outcomeOf(new PixivApi().illustDetail(1));
+        await returnAfterAMinute();
+        await jest.advanceTimersByTimeAsync(10000);
+        expect(outcome).toEqual({ error: 'Network request timed out' });
+        expect(global.fetch.mock.calls[0][1].signal.aborted).toBe(true);
+        expect(jest.getTimerCount()).toBe(0);
+      });
+    });
+
     it('leaves no timer behind once a request has ended', async () => {
       const client = new PixivApi();
 

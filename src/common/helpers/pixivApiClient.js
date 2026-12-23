@@ -15,14 +15,26 @@ const HASH_SECRET =
 // fetch has no timeout of its own: on Android a request that gets no answer
 // stays pending forever.
 const REQUEST_TIMEOUT_MS = 30 * 1000;
+// Android runs no timers while the app is in the background, and fetch needs
+// one to hand over its answer. After a longer break the time is therefore up
+// before an answer that has long arrived could be read, so wait a bit more.
+const TIMEOUT_AFTER_BREAK_MS = 10 * 1000;
 
 async function fetchText(url, fetchOptions) {
   const controller = new AbortController();
   let timer;
   const timeout = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => {
+    const giveUp = () => {
       reject(new Error('Network request timed out'));
       controller.abort();
+    };
+    const dueAt = Date.now() + REQUEST_TIMEOUT_MS;
+    timer = setTimeout(() => {
+      if (Date.now() - dueAt > 1000) {
+        timer = setTimeout(giveUp, TIMEOUT_AFTER_BREAK_MS);
+      } else {
+        giveUp();
+      }
     }, REQUEST_TIMEOUT_MS);
   });
   const request = async () => {
