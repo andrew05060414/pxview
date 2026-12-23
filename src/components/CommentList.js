@@ -5,6 +5,7 @@ import { withTheme, Text } from 'react-native-paper';
 import Color from 'color';
 import moment from 'moment';
 import { connectLocalization } from './Localization';
+import BottomInset from './BottomInset';
 import NoResult from './NoResult';
 import Loader from './Loader';
 import PXTouchable from './PXTouchable';
@@ -153,12 +154,19 @@ class CommentList extends Component {
   renderFooter = () => {
     const {
       data: { nextUrl, loading },
+      renderCommentReplies,
     } = this.props;
-    return nextUrl && loading ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
+    return (
+      <>
+        {nextUrl && loading ? (
+          <View style={styles.footer}>
+            <Loader />
+          </View>
+        ) : null}
+        {/* the list of replies inside a comment has no replies itself */}
+        {renderCommentReplies && <BottomInset />}
+      </>
+    );
   };
 
   renderList = () => {

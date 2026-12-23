@@ -9,6 +9,7 @@ import {
   Subheading,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import { filterByRule } from '../../../common/helpers/bookmarkRuleFilter';
@@ -118,6 +119,7 @@ const CollectionRulesSection = ({ navigation }) => {
           keyExtractor={(r) => r.id}
           renderItem={renderRuleAccordion}
           ItemSeparatorComponent={Divider}
+          ListFooterComponent={BottomInset}
         />
       )}
     </View>

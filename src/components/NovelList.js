@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Divider } from 'react-native-paper';
+import BottomInset from './BottomInset';
 import NovelItem from './NovelItem';
 import Loader from './Loader';
 import { globalStyles } from '../styles';
@@ -76,12 +77,19 @@ export class NovelList extends Component {
   renderFooter = () => {
     const {
       data: { nextUrl, loading },
+      maxItems,
     } = this.props;
-    return nextUrl && loading ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
+    return (
+      <>
+        {nextUrl && loading ? (
+          <View style={styles.footer}>
+            <Loader />
+          </View>
+        ) : null}
+        {/* a preview with maxItems is followed by other content */}
+        {!maxItems && <BottomInset />}
+      </>
+    );
   };
 
   handleOnPressItem = (item, index) => {

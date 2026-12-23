@@ -3,6 +3,7 @@ import { View, StyleSheet, FlatList, DeviceEventEmitter } from 'react-native';
 import { withTheme, TextInput } from 'react-native-paper';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import { connectLocalization } from '../components/Localization';
+import BottomInset from '../components/BottomInset';
 import PXTouchable from '../components/PXTouchable';
 import PXListItem from '../components/PXListItem';
 import PXListItemRemoveButton from '../components/PXListItemRemoveButton';
@@ -107,6 +108,7 @@ class TagSettings extends Component {
           data={items}
           keyExtractor={(item) => item}
           renderItem={this.renderItem}
+          ListFooterComponent={BottomInset}
         />
       </View>
     );

@@ -17,6 +17,7 @@ import NovelSeries from '../screens/Shared/NovelSeries';
 import RelatedIllusts from '../screens/Shared/RelatedIllusts';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
 import { connectLocalization } from './Localization';
+import BottomInset from './BottomInset';
 import Tags from './Tags';
 import PXTouchable from './PXTouchable';
 import PXThumbnail from './PXThumbnail';
@@ -353,6 +354,7 @@ class DetailInfoModal extends Component {
                   />
                 </View>
               )}
+              <BottomInset />
             </ScrollView>
           </Animated.View>
         </View>

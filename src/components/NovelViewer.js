@@ -14,6 +14,7 @@ import HtmlView from 'react-native-htmlview';
 import { decodeHTML } from 'entities';
 import { Text } from 'react-native-paper';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import BottomInset from './BottomInset';
 import PXTabView from './PXTabView';
 import NovelInlineImage, { prefetchIllustDetail } from './NovelInlineImage';
 import {
@@ -1145,6 +1146,7 @@ class NovelPage extends PureComponent {
           extraData={this.getListExtraData()}
           renderItem={this.renderBlock}
           keyExtractor={this.keyExtractor}
+          ListFooterComponent={BottomInset}
           scrollEventThrottle={64}
           onScroll={this.handleScroll}
           onScrollBeginDrag={this.handleScrollBeginDrag}

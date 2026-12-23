@@ -3,6 +3,7 @@ import { View, FlatList, DeviceEventEmitter } from 'react-native';
 import { connect } from 'react-redux';
 import { withTheme } from 'react-native-paper';
 import { connectLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import PXListItem from '../../../components/PXListItem';
 import PXListItemRemoveButton from '../../../components/PXListItemRemoveButton';
 import PXThumbnail from '../../../components/PXThumbnail';
@@ -57,6 +58,7 @@ class MuteUsersSettings extends Component {
             data={items}
             keyExtractor={(item) => item.id.toString()}
             renderItem={this.renderItem}
+            ListFooterComponent={BottomInset}
           />
         ) : (
           <EmptyStateView

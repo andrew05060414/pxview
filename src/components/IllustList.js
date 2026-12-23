@@ -11,6 +11,7 @@ import {
 import { useSelector } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Button } from 'react-native-paper';
+import BottomInset from './BottomInset';
 import IllustItem from './IllustItem';
 import Loader from './Loader';
 import EmptyStateView from './EmptyStateView';
@@ -102,11 +103,16 @@ export class IllustList extends Component {
     const {
       data: { nextUrl, loading },
     } = this.props;
-    return nextUrl && loading ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
+    return (
+      <>
+        {nextUrl && loading ? (
+          <View style={styles.footer}>
+            <Loader />
+          </View>
+        ) : null}
+        <BottomInset />
+      </>
+    );
   };
 
   handleOnPressItem = (item, index) => {

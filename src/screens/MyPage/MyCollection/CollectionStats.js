@@ -11,6 +11,7 @@ import {
   Chip,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import CollectionExportSection from '../../../components/CollectionExportSection';
 import CollectionSearchSection from './CollectionSearchSection';
 import CollectionGroupingSection from './CollectionGroupingSection';
@@ -493,6 +494,7 @@ const CollectionStats = ({ navigation }) => {
             <Subheading>{i18n.backup}</Subheading>
             <CollectionExportSection />
           </Card>
+          <BottomInset />
         </ScrollView>
       )}
     </View>

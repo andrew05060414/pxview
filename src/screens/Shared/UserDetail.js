@@ -2,7 +2,6 @@ import React, { Component } from 'react';
 import {
   StyleSheet,
   View,
-  SafeAreaView,
   ScrollView,
   RefreshControl,
   Platform,
@@ -18,6 +17,7 @@ import Share from 'react-native-share';
 import FollowButtonContainer from '../../containers/FollowButtonContainer';
 import { connectLocalization } from '../../components/Localization';
 import PremiumBadge from '../../components/PremiumBadge';
+import BottomInset from '../../components/BottomInset';
 import PXHeader from '../../components/PXHeader';
 import IllustCollection from '../../components/IllustCollection';
 import NovelCollection from '../../components/NovelCollection';
@@ -547,7 +547,7 @@ class UserDetail extends Component {
       userBookmarkNovelsItems,
     } = this.props;
     return (
-      <SafeAreaView>
+      <View>
         {this.renderProfile(detail)}
         {userIllusts &&
         !userIllusts.loading &&
@@ -579,7 +579,8 @@ class UserDetail extends Component {
         userBookmarkNovels.items.length
           ? this.renderBookmarkNovels(userBookmarkNovelsItems)
           : null}
-      </SafeAreaView>
+        <BottomInset />
+      </View>
     );
   };
 

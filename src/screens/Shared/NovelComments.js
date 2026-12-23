@@ -1,7 +1,6 @@
 import React, { Component } from 'react';
 import {
   View,
-  SafeAreaView,
   StyleSheet,
   } from 'react-native';
 import { connect } from 'react-redux';
@@ -158,7 +157,7 @@ class NovelComments extends Component {
       maxItems,
     } = this.props;
     return (
-      <SafeAreaView style={globalStyles.container}>
+      <View style={globalStyles.container}>
         {isFeatureInDetailPage && !isDetailPageReady && <Loader />}
         {(!isFeatureInDetailPage || isDetailPageReady) && (
           <CommentList
@@ -185,7 +184,7 @@ class NovelComments extends Component {
           />
         )}
         <OverlaySpinner visible={verificationEmail.loading} />
-      </SafeAreaView>
+      </View>
     );
   }
 }

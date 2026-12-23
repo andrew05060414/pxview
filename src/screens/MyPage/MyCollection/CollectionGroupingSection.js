@@ -3,6 +3,7 @@ import { StyleSheet, View, FlatList, ScrollView } from 'react-native';
 import { useSelector } from 'react-redux';
 import { useTheme, Chip, List, Divider } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import {
@@ -165,6 +166,7 @@ const CollectionGroupingSection = ({ navigation }) => {
             keyExtractor={(item) => String(item.userId)}
             renderItem={renderAuthorGroup}
             ItemSeparatorComponent={Divider}
+            ListFooterComponent={BottomInset}
           />
         ))}
 
@@ -181,6 +183,7 @@ const CollectionGroupingSection = ({ navigation }) => {
             keyExtractor={(item) => String(item.seriesId || item.seriesTitle)}
             renderItem={renderSeriesGroup}
             ItemSeparatorComponent={Divider}
+            ListFooterComponent={BottomInset}
           />
         ))}
 
@@ -197,6 +200,7 @@ const CollectionGroupingSection = ({ navigation }) => {
             keyExtractor={(item) => item.key}
             renderItem={renderDuplicateCluster}
             ItemSeparatorComponent={Divider}
+            ListFooterComponent={BottomInset}
           />
         ))}
     </View>
