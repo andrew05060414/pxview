@@ -100,7 +100,7 @@ launch() {
   touch "$launch_marker"
   for attempt in 1 2 3; do
     # A failed attempt may still have written the route marker.
-    rm -f "$shown_screen_file"
+    rm -f "$shown_screen_file" || { echo "cannot clear the previous route marker" >&2; return 1; }
     # prints "<bundle id>: <pid>"; a simulated app is a normal process here
     launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$@")"
     app_pid="$(printf '%s\n' "$launched" | sed -n 's/^.*: \([0-9][0-9]*\)$/\1/p')"
@@ -115,7 +115,7 @@ launch() {
 take_screenshot() {
   rm -f "$1" &&
     with_timeout 60 xcrun simctl io "$device" screenshot --type=png "$1" >"$work_dir/screenshot.log" 2>&1 &&
-    [ -s "$1" ] && return
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] && return
   echo "simctl screenshot failed:"
   cat "$work_dir/screenshot.log"
   rm -f "$1"

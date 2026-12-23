@@ -114,6 +114,7 @@ case "$2" in
       *" $name:error "*) echo partial >"$6"; echo "no display" >&2; exit 1 ;;
       *" $name:empty "*) : >"$6"; exit ;;
       *" $name:missing "*) exit ;;
+      *" $name:directory "*) mkdir -p "$6"; exit ;;
       *" $name:error-once "*)
         [ -e "$FAKE_DIR/failed" ] || { touch "$FAKE_DIR/failed"; exit 1; } ;;
       *" $name:app-dies "*) kill -9 "$(cat "$FAKE_DIR/pid")" ;;
@@ -181,6 +182,16 @@ const runCheck = (t, env = {}, { withBundle = true } = {}) => {
   const fake = (name, script) =>
     fs.writeFileSync(at('bin', name), script, { mode: 0o755 });
   fake('xcrun', FAKE_XCRUN);
+  if (env.FAKE_MARKER_BUSY) {
+    // The first simctl attempt wrote Auth without returning a PID. The OS
+    // refuses to remove its still-readable marker once, just before retry.
+    fake('rm', `#!/bin/sh
+if [ "$2" = "$FAKE_DIR/container/Library/Caches/exp-shown-screen.txt" ] &&
+   [ -f "$2" ] && [ -d "$FAKE_DIR/failed-launch" ] &&
+   mkdir "$FAKE_DIR/marker-busy-once" 2>/dev/null; then exit 1; fi
+command -p rm "$@"
+`);
+  }
   if (env.FAKE_COMPARE_ERROR) fake('cmp', '#!/bin/sh\nexit 2\n');
   fake(
     'plutil',
@@ -372,4 +383,23 @@ test('refuses an app without its JavaScript', { skip: !hasSh }, (t) => {
 
   assert.equal(status, 1);
   assert.match(summary, /no main\.jsbundle/);
+});
+
+test('rejects a stale marker when cleanup before retry fails', { skip: !hasSh }, (t) => {
+  const { status, summary, output } = runCheck(t, {
+    FAKE_FAILED_LAUNCH: 'login',
+    FAKE_STUCK: 'login',
+    FAKE_MARKER_BUSY: 'yes',
+  });
+  assert.equal(status, 1);
+  assert.match(output, /cannot clear the previous route marker/);
+  assert.match(summary, /FAIL {2}login: simctl could not start the app/);
+  assert.doesNotMatch(summary, /ok {4}login/);
+});
+
+test('rejects a directory instead of a screenshot', { skip: !hasSh }, (t) => {
+  const { status, summary, artifacts } = runCheck(t, { FAKE_SCREENSHOTS: 'app:directory' });
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}app: could not capture a nonempty screenshot/);
+  assert.ok(!artifacts.includes('app.png'));
 });
