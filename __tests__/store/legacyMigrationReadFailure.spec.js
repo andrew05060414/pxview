@@ -20,6 +20,7 @@ import {
 import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
 import { setInitialRoute } from '../../src/common/actions/initialScreenSettings';
 import { SCREENS } from '../../src/common/constants';
+import { refreshAccessTokenSuccess } from '../../src/common/actions/auth';
 import { AUTH_LOGIN, AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
 jest.mock('redux-persist-filesystem-storage', () => ({
@@ -1249,6 +1250,118 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
       ],
     ]);
 
+  const rewriteAuthGeneration = (
+    fileStorage,
+    { fileGeneration, baselineGeneration },
+  ) => {
+    const root = JSON.parse(fileStorage.map.get('persist:root'));
+    const fileAuth = JSON.parse(root.auth);
+    if (fileGeneration === undefined) {
+      delete fileAuth.sessionGeneration;
+    } else {
+      fileAuth.sessionGeneration = fileGeneration;
+    }
+    root.auth = JSON.stringify(fileAuth);
+    fileStorage.map.set('persist:root', JSON.stringify(root));
+
+    const baseline = JSON.parse(fileStorage.map.get(LEGACY_BASELINE_KEY));
+    if (baselineGeneration === undefined) {
+      delete baseline.auth.sessionGeneration;
+    } else {
+      baseline.auth.sessionGeneration = baselineGeneration;
+    }
+    fileStorage.map.set(LEGACY_BASELINE_KEY, JSON.stringify(baseline));
+  };
+
+  const prepareExplicitRelogin = async (v5Auth) => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth(v5Auth);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v4User, timestamp: 1 },
+    });
+    await first.persistor.flush();
+    first.persistor.pause();
+    restoreReads(legacyStorage);
+    return { fileStorage, legacyStorage };
+  };
+
+  test('PX-3396: old auth without generation keeps an explicit relogin over delayed v5 logout', async () => {
+    const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+      user: null,
+      loaded: true,
+    });
+    rewriteAuthGeneration(fileStorage, {
+      fileGeneration: undefined,
+      baselineGeneration: undefined,
+    });
+
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test('PX-3396: old auth without generation keeps an explicit relogin over delayed v5 account B', async () => {
+    const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+      user: { id: 'legacy-b', account: 'new', accessToken: 'b-token' },
+      loaded: true,
+    });
+    rewriteAuthGeneration(fileStorage, {
+      fileGeneration: undefined,
+      baselineGeneration: undefined,
+    });
+
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test.each([null, -1, ''])(
+    'PX-3396: invalid file session generation %p keeps the current relogin',
+    async (fileGeneration) => {
+      const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+        user: null,
+        loaded: true,
+      });
+      rewriteAuthGeneration(fileStorage, {
+        fileGeneration,
+        baselineGeneration: 0,
+      });
+
+      const second = await boot({ fileStorage, legacyStorage });
+
+      expect(second.store.getState().auth.user).toEqual(v4User);
+      expect(second.store.getState().auth.loggedOut).toBe(false);
+      expect(legacyStorage.map.has('persist:root')).toBe(true);
+    },
+  );
+
+  test('PX-3396: one-sided missing generation keeps the current relogin', async () => {
+    const { fileStorage, legacyStorage } = await prepareExplicitRelogin({
+      user: null,
+      loaded: true,
+    });
+    rewriteAuthGeneration(fileStorage, {
+      fileGeneration: undefined,
+      baselineGeneration: 0,
+    });
+
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
   test('a delayed v5 logout replaces the untouched v4 login', async () => {
     const fileStorage = createInMemoryKv();
     const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });
@@ -1280,6 +1393,153 @@ describe('PX2581-F11: delayed v5 auth on retry', () => {
     expect(second.store.getState().auth.user).toEqual(v5User);
     expect(second.store.getState().searchHistory.items).toEqual(['v5 search']);
     expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('PX-2650: delayed v5 logout wins after an automatic token refresh', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'reduxPersist:auth',
+        JSON.stringify({
+          user: { id: 42, account: 'old', refreshToken: 'old-refresh' },
+          loaded: true,
+        }),
+      ],
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({ user: null, loaded: true }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch(
+      refreshAccessTokenSuccess({
+        user: { id: 42, account: 'old' },
+        access_token: 'new-access',
+        refresh_token: 'new-refresh',
+        expires_in: 3600,
+      }),
+    );
+    expect(first.store.getState().auth.sessionGeneration).toBe(0);
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toBeNull();
+    expect(second.store.getState().auth.loggedOut).toBe(true);
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('PX-2650: same-account refresh keeps the newest token and confirms legacy auth', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = createInMemoryKv([
+      [
+        'reduxPersist:auth',
+        JSON.stringify({
+          user: { id: 42, account: 'old', refreshToken: 'old-refresh' },
+          loaded: true,
+        }),
+      ],
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({
+            user: {
+              id: 42,
+              account: 'old',
+              accessToken: 'legacy-access',
+              refreshToken: 'legacy-refresh',
+            },
+            loaded: true,
+          }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+    ]);
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch(
+      refreshAccessTokenSuccess({
+        user: { id: 42, account: 'old' },
+        access_token: 'new-access',
+        refresh_token: 'new-refresh',
+        expires_in: 3600,
+      }),
+    );
+    expect(first.store.getState().auth.sessionGeneration).toBe(0);
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+    const user = second.store.getState().auth.user;
+
+    expect(user.id).toBe(42);
+    expect(user.accessToken).toBe('new-access');
+    expect(user.refreshToken).toBe('new-refresh');
+    expect(legacyStorage.map.has('persist:root')).toBe(false);
+  });
+
+  test('PX-3396: same-account relogin wins over a delayed v5 logout', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v4User, timestamp: 1 },
+    });
+    expect(first.store.getState().auth.sessionGeneration).toBe(2);
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
+  });
+
+  test('PX-3396: switching to B and back to A keeps the final explicit login', async () => {
+    const fileStorage = createInMemoryKv();
+    const legacyStorage = legacyWithV5Auth({ user: null, loaded: true });
+    failReads(legacyStorage, 'persist:root');
+
+    const first = await boot({ fileStorage, legacyStorage });
+    first.persistor.persist();
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v5User, timestamp: 1 },
+    });
+    first.store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    first.store.dispatch({
+      type: AUTH_LOGIN.SUCCESS,
+      payload: { user: v4User, timestamp: 2 },
+    });
+    expect(first.store.getState().auth.sessionGeneration).toBe(4);
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    restoreReads(legacyStorage);
+    const second = await boot({ fileStorage, legacyStorage });
+
+    expect(second.store.getState().auth.user).toEqual(v4User);
+    expect(second.store.getState().auth.loggedOut).toBe(false);
+    expect(legacyStorage.map.has('persist:root')).toBe(true);
   });
 
   test('a login made after the upgrade is kept and persist:root is not deleted', async () => {
@@ -1630,6 +1890,130 @@ describe('PX-2949: ENTITY_GROUP parse corruption vs transient read failure', () 
     expect(legacyStorage.map.has('reduxPersist:browsingHistoryIllusts')).toBe(
       true,
     );
+  });
+
+  test('PX-2952: cleared history does not replay quarantined v4 IDs after cached entities appear', async () => {
+    const fileStorage = createInMemoryKv();
+    const illustKey = 'reduxPersist:browsingHistoryIllusts';
+    const novelKey = 'reduxPersist:browsingHistoryNovels';
+    const rawHistory = JSON.stringify({ items: [101] });
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', '{corrupt'],
+      [illustKey, rawHistory],
+      [novelKey, rawHistory],
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['seed'] })],
+    ]);
+
+    const first = await boot({ fileStorage, legacyStorage });
+    expect(first.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(first.store.getState().browsingHistoryNovels.items).toEqual([]);
+
+    first.persistor.persist();
+    first.store.dispatch(addBrowsingHistoryIllusts(101));
+    first.store.dispatch(clearBrowsingHistoryIllusts());
+    await first.persistor.flush();
+    first.persistor.pause();
+
+    // Model the exact restart inputs: history is cleared on disk while a
+    // pre-existing entities cache can now resolve the otherwise orphan IDs.
+    const persisted = JSON.parse(fileStorage.map.get('persist:root'));
+    persisted.entities = JSON.stringify({
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: { 101: { id: 101, user: 1, title: 'I101' } },
+      novels: { 101: { id: 101, user: 1, title: 'N101' } },
+    });
+    fileStorage.map.set('persist:root', JSON.stringify(persisted));
+
+    const second = await boot({ fileStorage, legacyStorage });
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(second.store.getState().browsingHistoryNovels.items).toEqual([]);
+    expect(legacyStorage.map.get(illustKey)).toBe(rawHistory);
+    expect(legacyStorage.map.get(novelKey)).toBe(rawHistory);
+    expect(legacyStorage.map.get('reduxPersist:entities')).toBe('{corrupt');
+
+    // An explicit new visit can still record the very same numeric ID.
+    second.store.dispatch(addBrowsingHistoryIllusts(101));
+    expect(second.store.getState().browsingHistoryIllusts.items).toEqual([101]);
+    expect(second.store.getState().browsingHistoryNovels.items).toEqual([]);
+  });
+
+  test('PX-2952: a failed quarantine write does not replay retained IDs after entities recovery', async () => {
+    const fileStorage = createInMemoryKv();
+    const oldSetItem = fileStorage.setItem;
+    fileStorage.setItem = jest.fn(async (key, value) => {
+      if (key !== 'pxviewLegacyV4HistoryQuarantine') {
+        await oldSetItem(key, value);
+      }
+    });
+    const historyKey = 'reduxPersist:browsingHistoryIllusts';
+    const history = JSON.stringify({ items: [101] });
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', '{corrupt'],
+      [historyKey, history],
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['seed'] })],
+    ]);
+    await boot({ fileStorage, legacyStorage });
+    expect(pendingRecord(fileStorage)).toContain('reduxPersist:entities');
+
+    const stored = JSON.parse(fileStorage.map.get('persist:root'));
+    stored.entities = JSON.stringify({
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: { 101: { id: 101, user: 1, title: 'I101' } },
+      novels: {},
+    });
+    fileStorage.map.set('persist:root', JSON.stringify(stored));
+    // The raw entities key may become readable too; only the proven orphan
+    // is kept out. A genuine transient entities read is covered separately.
+    legacyStorage.map.set('reduxPersist:entities', stored.entities);
+
+    // A failed pending receipt read must not undo its fallback quarantine.
+    const readItem = fileStorage.getItem;
+    fileStorage.getItem = jest.fn(async (key) => {
+      if (key === LEGACY_PENDING_KEY) {
+        throw new Error('simulated pending receipt read failure');
+      }
+      return readItem(key);
+    });
+    const withoutReceipt = await boot({ fileStorage, legacyStorage });
+    expect(withoutReceipt.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.get(historyKey)).toBe(history);
+
+    fileStorage.getItem = readItem;
+    const after = await boot({ fileStorage, legacyStorage });
+    expect(after.store.getState().browsingHistoryIllusts.items).toEqual([]);
+    expect(legacyStorage.map.get(historyKey)).toBe(history);
+  });
+
+  test('PX-2952: prior verified v4 history remains cleared after entities repair on upgrade', async () => {
+    const entities = {
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: { 202: { id: 202, user: 1, title: 'I202' } },
+      novels: {},
+    };
+    const legacyStorage = createInMemoryKv([
+      ['reduxPersist:entities', JSON.stringify(entities)],
+      [
+        'reduxPersist:browsingHistoryIllusts',
+        JSON.stringify({ items: [202] }),
+      ],
+    ]);
+    const fileStorage = createInMemoryKv([
+      [
+        'persist:root',
+        JSON.stringify({
+          entities: JSON.stringify(entities),
+          browsingHistoryIllusts: JSON.stringify({ items: [] }),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        }),
+      ],
+      [LEGACY_PENDING_KEY, JSON.stringify(['reduxPersist:entities'])],
+      [
+        LEGACY_BASELINE_KEY,
+        JSON.stringify({ _v4HistoryWritten: { browsingHistoryIllusts: ['202'] } }),
+      ],
+    ]);
+    const after = await boot({ fileStorage, legacyStorage });
+    expect(after.store.getState().browsingHistoryIllusts.items).toEqual([]);
   });
 
   test('kept persist:root with entities already in _v5Written does not leak orphan v4 browsing history id back into memory after clear and logout', async () => {

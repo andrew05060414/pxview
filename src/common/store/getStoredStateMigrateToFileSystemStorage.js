@@ -364,6 +364,19 @@ function normalizeLegacyAuth(authSlice) {
   return authSlice;
 }
 
+const getSessionGeneration = (authSlice) => {
+  if (
+    !authSlice ||
+    !Object.prototype.hasOwnProperty.call(authSlice, 'sessionGeneration') ||
+    typeof authSlice.sessionGeneration !== 'number' ||
+    !Number.isInteger(authSlice.sessionGeneration) ||
+    authSlice.sessionGeneration < 0
+  ) {
+    return null;
+  }
+  return authSlice.sessionGeneration;
+};
+
 // Baseline field listing the slices already written from v5 (first launch or
 // a later retry); a v4-only value read afterwards never replaces them.
 const BASELINE_V5_KEYS = '_v5Keys';
@@ -462,6 +475,53 @@ function mergeRetriedSlice(
   if (untouched) {
     return merge(legacySlice);
   }
+
+  if (key === 'auth' && baseline && baseline.auth) {
+    const baselineGeneration = getSessionGeneration(baseline.auth);
+    const fileGeneration = getSessionGeneration(fileSlice);
+    if (baselineGeneration === null || fileGeneration === null) {
+      // Old or malformed auth records have no reliable ordering. Preserve the
+      // current file session and keep the legacy key for a future retry.
+      return { value: fileSlice, written: false, confirmed: false };
+    }
+    if (fileGeneration > baselineGeneration) {
+      // A successful login or logout after the first migration is an explicit
+      // user decision. Keep it over a delayed v5 value, even when the account
+      // id is unchanged. The legacy key remains pending for a later cleanup.
+      return { value: fileSlice, written: false, confirmed: false };
+    }
+  }
+
+  if (key === 'auth' && baseline && baseline.auth) {
+    const baselineUserId = baseline.auth.user?.id;
+    const fileUserId = fileSlice.user?.id;
+    const legacyUserId = legacySlice.user?.id;
+    const fileStillUsesMigratedAccount =
+      baselineUserId != null &&
+      fileUserId != null &&
+      String(fileUserId) === String(baselineUserId);
+
+    if (fileStillUsesMigratedAccount) {
+      // A delayed v5 logout is an explicit session decision and must win over
+      // an access-token refresh that happened after the first launch.
+      if (legacySlice.user == null || legacySlice.loggedOut) {
+        return merge(legacySlice);
+      }
+      // Refreshing the same account changes only credentials and timestamps.
+      // Keep the newest valid token already persisted in the file store while
+      // confirming the legacy slice so it cannot block cleanup forever.
+      if (
+        legacyUserId != null &&
+        String(legacyUserId) === String(baselineUserId)
+      ) {
+        return merge(fileSlice);
+      }
+      // A different legacy account is a newer login state than the migrated
+      // account, so it should replace the file value.
+      return merge(legacySlice);
+    }
+  }
+
   return { value: fileSlice, written: false, confirmed: false };
 }
 
@@ -472,6 +532,8 @@ function mergeRetriedSlice(
 export const LEGACY_PENDING_KEY = 'pxviewLegacyMigrationPending';
 export const LEGACY_CONFIRMED_KEY = 'pxviewLegacyMigrationConfirmed';
 export const LEGACY_BASELINE_KEY = 'pxviewLegacyMigrationBaseline';
+const LEGACY_V4_HISTORY_QUARANTINE_KEY = 'pxviewLegacyV4HistoryQuarantine';
+const QUARANTINE_PENDING_PREFIX = `${LEGACY_V4_HISTORY_QUARANTINE_KEY}/`;
 
 const uniqueSorted = (keys) =>
   Array.from(new Set(keys.filter((k) => typeof k === 'string'))).sort();
@@ -673,6 +735,11 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let v5Migrated = false;
     let v4Attempted = false;
     let knownV4Keys = null;
+    const quarantinedV4History = new Set();
+    let historyQuarantineReadable = true;
+    let historyQuarantinePresent = false;
+    let historyQuarantineChanged = false;
+    let fallbackHistoryKeys = [];
     // Slices this launch restored from a readable v5 root (first launch only).
     let v5SliceKeys = [];
     // Browsing history ids migrated from a kept v4 key during initial migration.
@@ -691,19 +758,22 @@ export default function getStoredStateMigrateToFileSystemStorage(
         previousPending.filter((key) => !resolved.has(key)),
       );
 
-    // When legacy entities are corrupt/pending, keep orphan browsing history
-    // ids (whose entity/user cannot be resolved) out of Redux memory so the
-    // history screen cannot crash or re-inject cleared items, while keeping
-    // the raw legacy key unconfirmed and undeleted. Any resolved ids already
-    // merged in an earlier launch (`previouslyWritten`) are skipped so user
-    // clears/deletes stay cleared.
+    // A v4 ID first seen without a usable entity/user is a cold-backup entry.
+    // Keep its raw key, but never restore that ID from v4 merely because a
+    // search or another session later populates the entity cache. Explicit
+    // visits still add history through the normal Redux actions.
     const filterOrphanV4HistorySlices = (
       v4State,
       availableEntities,
       previouslyWritten = null,
     ) => {
       const newlyWritten = {};
-      if (!v4State || !isEntitiesPending()) {
+      const entitiesPending = isEntitiesPending();
+      // A temporary v5 failure is not proof an older ID has no entity.
+      const v5StillPending =
+        failed.has(v5Key) ||
+        (!resolved.has(v5Key) && isPendingLegacyKey(v5Key, previousPending));
+      if (!v4State) {
         return { state: v4State, newlyWritten };
       }
       const nextState = { ...v4State };
@@ -712,9 +782,22 @@ export default function getStoredStateMigrateToFileSystemStorage(
         if (!slice || typeof slice !== 'object' || !Array.isArray(slice.items)) {
           return;
         }
-        const resolvedItems = slice.items.filter((id) =>
-          hasBrowsingHistoryEntity(availableEntities, sliceKey, id),
-        );
+        const resolvedItems = slice.items.filter((id) => {
+          if (!historyQuarantineReadable || !markerReadable) return false;
+          const token = `${sliceKey}:${String(id)}`;
+          if (quarantinedV4History.has(token)) return false;
+          if (
+            entitiesPending &&
+            !hasBrowsingHistoryEntity(availableEntities, sliceKey, id)
+          ) {
+            if (!v5StillPending) {
+              quarantinedV4History.add(token);
+              historyQuarantineChanged = true;
+            }
+            return false;
+          }
+          return true;
+        });
         const droppedAny = resolvedItems.length < slice.items.length;
         if (droppedAny) {
           succeeded.delete(`${v4Prefix}${sliceKey}`);
@@ -765,6 +848,25 @@ export default function getStoredStateMigrateToFileSystemStorage(
     const buildInitialBaseline = (state) => toPersistedForm(state);
 
     const finish = async (source, state) => {
+      let cleanupBlocked = !markerReadable || !historyQuarantineReadable;
+      if (historyQuarantineChanged) {
+        try {
+          await writeVerifiedJson(
+            markerStorage,
+            LEGACY_V4_HISTORY_QUARANTINE_KEY,
+            uniqueSorted(Array.from(quarantinedV4History)),
+            false,
+          );
+          fallbackHistoryKeys.forEach((key) => resolved.add(key));
+        } catch (_err) {
+          cleanupBlocked = true;
+          // If this record cannot be verified, keep the exact decisions in
+          // the already-verified pending receipt before Redux can write.
+          quarantinedV4History.forEach((token) =>
+            failed.add(`${QUARANTINE_PENDING_PREFIX}${token}`),
+          );
+        }
+      }
       const pendingKeys = uniqueSorted([
         ...failed,
         ...previousPending.filter((key) => !resolved.has(key)),
@@ -778,7 +880,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
       }
       const migratedKeys = uniqueSorted(Array.from(migratedSet));
       let markerKeys = previousPending;
-      let cleanupBlocked = !markerReadable;
       // Grow the record before any new state is persisted; it only shrinks
       // after the matching legacy keys are deleted (see configureStore).
       const nextMarker = uniqueSorted([...previousPending, ...pendingKeys]);
@@ -997,9 +1098,18 @@ export default function getStoredStateMigrateToFileSystemStorage(
           : null;
       const effectiveV5Entities =
         v5Written.indexOf('entities') !== -1 ? undefined : v5Slices.entities;
+      // An older release (or an unverified quarantine write) may already
+      // have marked v4 entities pending. In that case a warmed file cache
+      // alone is not evidence that a retained legacy ID was safe to import.
+      const trustFileEntities =
+        historyQuarantinePresent ||
+        (markerReadable && !isPendingLegacyKey(entitiesV4Key, previousPending));
       const availableEntities = mergeEntities(
         v4Slices.entities,
-        mergeEntities(effectiveV5Entities, fileState.entities),
+        mergeEntities(
+          effectiveV5Entities,
+          trustFileEntities ? fileState.entities : undefined,
+        ),
       );
       const filteredV4 = filterOrphanV4HistorySlices(
         v4Slices,
@@ -1136,6 +1246,38 @@ export default function getStoredStateMigrateToFileSystemStorage(
     } catch (_err) {
       previousConfirmed = null;
     }
+
+    try {
+      const raw = await callStorageMethod(
+        markerStorage,
+        'getItem',
+        LEGACY_V4_HISTORY_QUARANTINE_KEY,
+      );
+      if (raw != null) {
+        const tokens = JSON.parse(raw);
+        if (
+          !Array.isArray(tokens) ||
+          tokens.some((token) => typeof token !== 'string')
+        ) {
+          throw new Error('invalid v4 history quarantine record');
+        }
+        tokens.forEach((token) => quarantinedV4History.add(token));
+        historyQuarantinePresent = true;
+      }
+    } catch (_err) {
+      // Never infer a retained v4 history key is safe to replay or delete
+      // while its quarantine record cannot be read.
+      historyQuarantineReadable = false;
+    }
+
+    fallbackHistoryKeys = previousPending.filter((key) =>
+      key.startsWith(QUARANTINE_PENDING_PREFIX),
+    );
+    fallbackHistoryKeys.forEach((key) =>
+      quarantinedV4History.add(key.slice(QUARANTINE_PENDING_PREFIX.length)),
+    );
+    historyQuarantineChanged =
+      historyQuarantineReadable && fallbackHistoryKeys.length > 0;
 
     if (fileStoreExists) {
       try {
