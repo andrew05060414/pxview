@@ -115,6 +115,8 @@ const SearchResultTabs = require('../../src/screens/Shared/SearchResultTabs').de
 const AddIllustComment = require('../../src/screens/Shared/AddIllustComment').default;
 const PXListItem = require('../../src/components/PXListItem');
 const SingleChoiceDialog = require('../../src/components/SingleChoiceDialog');
+const IllustsRangesDialog = require('../../src/components/SearchIllustsBookmarkRangesPickerDialog');
+const NovelsRangesDialog = require('../../src/components/SearchNovelsBookmarkRangesPickerDialog');
 
 const routerOptions = {
   routeNames: [
@@ -416,4 +418,35 @@ describe('SearchFilterModal options', () => {
       'CUSTOM_DATE',
     );
   });
+
+  it.each([
+    [SEARCH_TYPES.ILLUST, IllustsRangesDialog, 'title_and_caption'],
+    [SEARCH_TYPES.NOVEL, NovelsRangesDialog, 'keyword'],
+  ])(
+    'requests the %s like ranges for the chosen target and applies the choice',
+    (searchType, RangesDialog, target) => {
+      const filter = openFilter(
+        {},
+        {
+          user: { id: 1, is_premium: true },
+          route: {
+            key: 'filter-1',
+            params: { word: 'miku', searchType, searchFilter: {} },
+          },
+        },
+      );
+      filter.choose('Target', target);
+      filter.openRow('Likes');
+      const dialog = filter.tree.root.findByType(RangesDialog).props;
+      expect(dialog.searchOptions.search_target).toBe(target);
+
+      act(() => dialog.onPressOk('bookmarkNumMin=100&bookmarkNumMax=299'));
+      expect(filter.description('Likes')).toBe('100 - 299');
+      expect(filter.apply()).toMatchObject({
+        target,
+        bookmarkNumMin: '100',
+        bookmarkNumMax: '299',
+      });
+    },
+  );
 });

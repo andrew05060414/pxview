@@ -505,7 +505,7 @@ class SearchFilterModal extends Component {
       selectedFilterType,
       selectedPickerValue,
       filterList,
-      searchTarget,
+      target,
       period,
       startDate,
       endDate,
@@ -555,7 +555,7 @@ class SearchFilterModal extends Component {
             navigationStateKey={navigationStateKey}
             word={word}
             searchOptions={{
-              search_target: searchTarget,
+              search_target: target,
               period,
               start_date: startDate,
               end_date: endDate,
@@ -570,7 +570,7 @@ class SearchFilterModal extends Component {
             navigationStateKey={navigationStateKey}
             word={word}
             searchOptions={{
-              search_target: searchTarget,
+              search_target: target,
               period,
               start_date: startDate,
               end_date: endDate,
