@@ -151,6 +151,8 @@ jobs:
             android/app/build/outputs/apk/release/app-universal-release.apk
           if-no-files-found: error
 
+  # One job for both builds: macOS runners are scarce, and a job that waits too
+  # long for one is cancelled.
   ios-simulator:
     name: iOS Simulator Build
     needs: changes
@@ -210,31 +212,6 @@ jobs:
           name: pxviewr-ios-launch-check
           path: ios-launch-check/
           if-no-files-found: error
-
-  ios-ipa:
-    name: iOS Unsigned IPA
-    needs: changes
-    if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node 24
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'npm'
-
-      - name: Install JS dependencies
-        run: npm ci
-
-      - name: Install CocoaPods dependencies
-        working-directory: ios
-        env:
-          LANG: en_US.UTF-8
-        run: pod install
 
       - name: Build the app for a real device
         env:
