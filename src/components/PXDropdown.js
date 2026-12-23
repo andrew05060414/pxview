@@ -44,7 +44,8 @@ const PXDropdown = ({
       onDismiss={() => toggle(false)}
       anchor={
         <TouchableRipple onPress={() => toggle(!isToggle)}>
-          <View>
+          {/* a read-only TextInput would still take the touch */}
+          <View pointerEvents="none">
             <TextInput
               label={label}
               value={selectedItem ? selectedItem.label : items[0].label}
