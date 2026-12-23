@@ -13,6 +13,7 @@ jest.mock('react-native-paper', () => ({
 jest.mock('@react-navigation/native', () => {
   const state = { key: 'tabs' };
   return {
+    ...jest.requireActual('@react-navigation/native'),
     useNavigation: () => ({ push: jest.fn() }),
     useNavigationState: (selector) => selector(state),
     useScrollToTop: () => {},

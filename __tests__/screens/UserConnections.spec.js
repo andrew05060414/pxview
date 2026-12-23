@@ -11,6 +11,7 @@ jest.mock('react-native-paper', () => ({
   Text: 'Text',
 }));
 jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({ push: jest.fn() }),
 }));
 jest.mock('react-native-offline', () => ({ reducer: (state = {}) => state }));

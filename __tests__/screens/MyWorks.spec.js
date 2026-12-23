@@ -18,6 +18,7 @@ const mockPush = jest.fn();
 
 jest.mock('react-native-offline', () => ({ reducer: (state = {}) => state }));
 jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({ push: mockPush }),
 }));
 jest.mock('../../src/common/helpers/i18n', () => ({ getLanguage: () => 'en' }));
