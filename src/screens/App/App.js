@@ -79,8 +79,8 @@ const App = ({ testTarget }) => {
       prefixes: [
         'https://www.pixiv.net/en',
         'https://www.pixiv.net',
-        'http://www.pixiv.net',
         'http://www.pixiv.net/en',
+        'http://www.pixiv.net',
         'https://touch.pixiv.net',
         'pixiv://',
         ...(isExpBuild() ? ['pxview-exp://'] : []),
