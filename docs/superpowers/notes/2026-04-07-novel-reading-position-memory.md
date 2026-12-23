@@ -46,9 +46,15 @@ readingProgress = {
 2. 每行的 `onLayout`（`NovelBlockCell`）给出真实的 `y` 和高度，全部量到后滚到 `y + offset * height`。
 3. 收到位置正确的滚动事件后显示正文。Android 可能在新布局挂载之前执行滚动而被截断，也可能丢掉滚动事件，所以每 80 ms 重试一次，直到收到位置正确的事件，最多约 5 秒。次数不能减少：慢的设备挂载一批块要几百毫秒，这期间的滚动命令全部会被截断。
 4. 半秒后把多渲染的块还给列表。这时如果屏幕上的块没有渲染（`checkList`，例如上方很多图片同时加载，列表用了旧高度），也换一个新列表。
-5. 5 秒还没到位（`RESTORE_TIME_LIMIT`）也会显示正文。
+5. 5 秒还没到位（`RESTORE_TIME_LIMIT`）也会显示正文，并继续重试，直到读者开始滚动或次数用完。
 
 恢复期间不会保存，所以加载失败、中途退出都不会把原来的记录冲成 0。
+
+显示正文不等于到位，只有位置正确的滚动事件才算到位（`isAnchorReached`）。没到位时读者就开始滚动，原来的记录先保留（`screensRead`）：
+
+- 从那时起净滚动满一屏，才算在别处继续读，之后照常保存。
+- 拖动滑块、点页内链接是读者自己选的位置，立即替换。
+- 两次滚动事件之间移动一屏以上的，当作迟到的滚动命令，从落点重新计数，所以落点本身不会被保存。
 
 ## 锚点
 
@@ -69,6 +75,7 @@ readingProgress = {
 
 - 没有恢复：先看 `store.getState().readingProgress[novelId]`。没有 `block` 说明停在页顶，或者没有保存。
 - 一直转圈到 5 秒：有块没量到高度，看 `NovelPage` 的 `measuredCount` 停在哪一块。
+- 正文停在页顶，但记录还在：滚动命令没有生效，看 `isAnchorReached` 和 `requestedScrollY`。
 - 位置不对：比较 `blockLayouts[block]`、`scrollY` 和 `getAnchorScrollY()`。
 - 重启后丢失：确认 `persistConfig.whitelist` 里有 `readingProgress`。
 

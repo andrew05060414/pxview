@@ -815,6 +815,7 @@ class NovelPage extends PureComponent {
     if (openPosition && openPosition !== prevProps.openPosition) {
       this.anchor = limitPosition(openPosition, this.getBlockCount());
       this.reportedPosition = this.anchor;
+      this.screensRead = null;
       this.queueAnchorUpdate();
     }
   }
@@ -929,7 +930,13 @@ class NovelPage extends PureComponent {
     // while the reader moves the text.
     this.anchor = limitPosition(position, this.getBlockCount());
     this.reportedPosition = this.anchor;
+    // Only a scroll event tells that the list got there, not that it was told to.
     this.isAnchorReached = isTopOfPage(this.anchor);
+    // From RESTORE_TIME_LIMIT on, not all blocks have to be measured.
+    this.isRestoreTimeUp = false;
+    // How far the reader has scrolled since taking over from a list that had not
+    // reached the place. Null while there is no such place to keep.
+    this.screensRead = null;
     this.isDragging = false;
     this.hasMomentum = false;
     // The offset that the list was told to scroll to, until a scroll event
@@ -1043,12 +1050,14 @@ class NovelPage extends PureComponent {
       return scrollY;
     }
     const isEndRendered = this.blockLayouts.length === this.getBlockCount();
-    return isEndRendered || this.isAnchorReached ? maxScrollY : null;
+    return isEndRendered || this.isAnchorReached || this.isRestoreTimeUp
+      ? maxScrollY
+      : null;
   }
 
   // Whether everything that decides where the anchor is has been measured.
   isAnchorMeasured() {
-    if (this.isAnchorReached) {
+    if (this.isAnchorReached || this.isRestoreTimeUp) {
       return true;
     }
     if (!(this.containerHeight > 0) || !(this.contentHeight > 0)) {
@@ -1093,17 +1102,21 @@ class NovelPage extends PureComponent {
     if (scrollY === null) {
       return;
     }
-    if (this.isAtAnchor() || !retries) {
+    if (this.isAtAnchor()) {
       this.scrollY = scrollY;
-      this.requestedScrollY = null;
       this.handleAnchorReached();
+      return;
+    }
+    if (!retries) {
+      // The text is still somewhere else. The next change starts over.
+      this.showText();
       return;
     }
     // Android can run this before it has the layout that asked for it, and then
     // limits it to the old height of the content. It also leaves out a scroll
     // event that follows another one closely, and there is none for the same
     // offset again, so every other try is a pixel off.
-    this.requestedScrollY = retries % 2 ? scrollY : Math.max(0, scrollY - 1);
+    this.requestedScrollY = retries % 2 ? scrollY : Math.abs(scrollY - 1);
     list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
     this.anchorTimer = setTimeout(
       this.keepAnchor,
@@ -1160,7 +1173,7 @@ class NovelPage extends PureComponent {
     this.showText();
     // Otherwise it goes on, unless the reader starts to scroll.
     if (this.blockLayouts[this.anchor.block]?.height > 0) {
-      this.isAnchorReached = true;
+      this.isRestoreTimeUp = true;
       this.keepAnchor();
     }
   };
@@ -1178,8 +1191,12 @@ class NovelPage extends PureComponent {
     if (!this.anchor) {
       return;
     }
+    if (!this.isAnchorReached) {
+      this.screensRead = 0;
+    }
     this.anchor = null;
     this.isAnchorReached = true;
+    this.isRestoreTimeUp = false;
     clearTimeout(this.anchorTimer);
     this.anchorTimer = null;
     this.showText();
@@ -1218,7 +1235,30 @@ class NovelPage extends PureComponent {
     );
   }
 
+  // A place that the list never reached stays saved until the reader has clearly
+  // read on from somewhere else, by a whole screen.
+  isSavedPlaceKept() {
+    return this.screensRead !== null && Math.abs(this.screensRead) < 1;
+  }
+
+  trackReading(distance) {
+    if (this.screensRead === null) {
+      return;
+    }
+    if (Math.abs(distance) >= this.containerHeight) {
+      // Too far for one scroll event of the reader: it is a late command, and
+      // where that leads to counts as little as the place where the list was. If
+      // it was a fast fling after all, its slow end is long enough to count.
+      this.screensRead = 0;
+    } else if (this.isSavedPlaceKept()) {
+      this.screensRead += distance / this.containerHeight;
+    }
+  }
+
   reportPosition() {
+    if (this.isSavedPlaceKept()) {
+      return;
+    }
     const { onPositionChange, sceneIndex } = this.props;
     const position = this.getCurrentPosition();
     if (position && position !== this.reportedPosition) {
@@ -1253,12 +1293,15 @@ class NovelPage extends PureComponent {
   readScrollY(e) {
     const { contentOffset } = (e && e.nativeEvent) || {};
     if (contentOffset) {
+      const distance = contentOffset.y - this.scrollY;
       this.scrollY = contentOffset.y;
       if (
         this.requestedScrollY !== null &&
         Math.abs(this.scrollY - this.requestedScrollY) <= ANCHOR_TOLERANCE
       ) {
         this.requestedScrollY = null;
+      } else {
+        this.trackReading(distance);
       }
     }
   }
@@ -1472,6 +1515,10 @@ class NovelPage extends PureComponent {
     );
     const targetRatio = nextThumbTop / maxTop;
     const targetOffset = targetRatio * scrollable;
+    if (Math.abs(dy) > ANCHOR_TOLERANCE) {
+      // More than a tap: the reader chooses another place.
+      this.screensRead = null;
+    }
     const materializedScrollable = Math.max(
       0,
       this.contentHeight - this.containerHeight,
