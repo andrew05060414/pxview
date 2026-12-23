@@ -10,7 +10,8 @@ import {
   addSearchHistory,
   clearSearchHistory,
 } from '../../src/common/actions/searchHistory';
-import { AUTH_LOGIN } from '../../src/common/constants/actionTypes';
+import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
+import { AUTH_LOGIN, BOOKMARK_ILLUST } from '../../src/common/constants/actionTypes';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getAllKeys: jest.fn(() => Promise.resolve([])),
@@ -418,6 +419,11 @@ describe('number and size of the saves', () => {
       entities: {
         illusts: { [page]: { id: page, user: page, title: `Illust ${page}` } },
         users: { [page]: { id: page, name: `User ${page}` } },
+        illustComments: { [page]: { id: page, comment: 'c'.repeat(100) } },
+        novelComments: { [page]: { id: page, comment: 'c'.repeat(100) } },
+        userPreviews: { [page]: { id: page, user: page, illusts: [page] } },
+        userProfiles: { [page]: { id: page, user: { id: page } } },
+        illustTags: { [`tag${page}`]: { tag: `tag${page}`, illust: page } },
       },
     },
   });
@@ -489,5 +495,64 @@ describe('number and size of the saves', () => {
     store.dispatch(addSearchHistory('third'));
     await tick(1200);
     expect(savedSlice('searchHistory').items[0]).toBe('third');
+  });
+
+  test('comments, user previews and profiles are not saved, history and its artists are', async () => {
+    const { store } = await launchLoggedIn();
+    store.dispatch(feedPage(1));
+    store.dispatch(addBrowsingHistoryIllusts(1));
+    // A request that is never answered.
+    store.dispatch({ type: BOOKMARK_ILLUST.REQUEST, payload: { illustId: 1 } });
+    await tick(5000);
+    const size = files.get(ROOT).length;
+    for (let page = 2; page < 40; page += 1) {
+      store.dispatch(feedPage(page));
+    }
+    // Something else changes, so the file is written again.
+    store.dispatch(addSearchHistory('later'));
+    await tick(5000);
+    expect(savedSlice('searchHistory').items[0]).toBe('later');
+    expect(files.get(ROOT).length - size).toBeLessThan(50);
+    kill();
+
+    const { illusts, users, ...others } = savedSlice('entities');
+    expect(illusts).toEqual({
+      1: { id: 1, user: 1, title: 'Illust 1', is_bookmarked: true },
+    });
+    expect(users).toEqual({ 1: { id: 1, name: 'User 1' } });
+    expect(Object.values(others).filter((x) => Object.keys(x).length)).toEqual(
+      [],
+    );
+    const next = (await launch()).store.getState();
+    expect(next.browsingHistoryIllusts.items).toEqual([1]);
+    expect(next.entities).toMatchObject({ illusts, users });
+    expect(next.entities.illustComments).toEqual({});
+    expect(next.entities.userProfiles).toEqual({});
+  });
+
+  test('the comments and profiles an older version saved are dropped on start', async () => {
+    files.set(
+      ROOT,
+      JSON.stringify({
+        browsingHistoryNovels: JSON.stringify({ items: [5] }),
+        entities: JSON.stringify({
+          illusts: {},
+          novels: { 5: { id: 5, user: 6 } },
+          users: { 6: { id: 6 } },
+          novelComments: { 1: { id: 1 } },
+          userProfiles: { 6: { id: 6 } },
+        }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }),
+    );
+    const { store } = await launch();
+    const { entities, browsingHistoryNovels } = store.getState();
+    expect(browsingHistoryNovels.items).toEqual([5]);
+    expect(entities.novels).toEqual({ 5: { id: 5, user: 6 } });
+    expect(entities.novelComments).toEqual({});
+    expect(entities.userProfiles).toEqual({});
+    await tick(5000);
+    expect(savedSlice('entities').novelComments).toEqual({});
+    expect(savedSlice('entities').novels).toEqual({ 5: { id: 5, user: 6 } });
   });
 });

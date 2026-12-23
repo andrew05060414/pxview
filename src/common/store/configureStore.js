@@ -32,6 +32,21 @@ import getStoredStateMigrateToFileSystemStorage, {
 } from './getStoredStateMigrateToFileSystemStorage';
 import { SCREENS } from '../constants';
 
+// Nothing that is still there after a restart refers to the rest (comments,
+// user previews, user profiles, trending tags, open requests): the lists that
+// do are loaded again. The emptied types stay, as in the initial state.
+const PERSISTED_ENTITY_TYPES = ['illusts', 'novels', 'users'];
+
+const emptyOtherEntityTypes = (entities) => {
+  if (!entities || typeof entities !== 'object') {
+    return entities;
+  }
+  return Object.keys(entities).reduce((prev, type) => {
+    prev[type] = PERSISTED_ENTITY_TYPES.includes(type) ? entities[type] : {};
+    return prev;
+  }, {});
+};
+
 const myTransform = createTransform(
   (inboundState, key, fullState) => {
     switch (key) {
@@ -70,7 +85,7 @@ const myTransform = createTransform(
           ...selectedUsersEntities2,
         };
         return {
-          ...inboundState,
+          ...emptyOtherEntityTypes(inboundState),
           illusts: selectedIllustsEntities,
           novels: selectedNovelsEntities,
           users: finalSelectedUsersEntities,
@@ -106,6 +121,10 @@ const myTransform = createTransform(
   },
   (outboundState, key, fullState) => {
     switch (key) {
+      case 'entities':
+        // Also when reading, so that files of older versions shrink and the
+        // migration finds the same entities in the store and in the file.
+        return emptyOtherEntityTypes(outboundState);
       case 'browsingHistoryIllusts': {
         try {
           const entities = JSON.parse(fullState.entities);
