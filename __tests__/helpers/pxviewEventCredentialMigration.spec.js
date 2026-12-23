@@ -1,0 +1,163 @@
+import { createReporter } from '../../src/common/helpers/pxviewEvents';
+import { eventCredentials } from '../../src/common/helpers/eventCredentials';
+
+const oldUrl = 'http://reader.test';
+const newUrl = 'https://reader.test';
+const primary = 'pxview.events.token';
+const alternate = primary + '.alternate';
+const queued = [
+  { event: { type: 'private-fixture', item_id: 1 }, attempts: 1, due: 7 },
+];
+
+function fixture() {
+  const slots = new Map([
+    [primary, { username: oldUrl, password: 'fixture-old' }],
+  ]);
+  let raw = JSON.stringify({
+    enabled: true,
+    endpoint: oldUrl,
+    hasToken: true,
+    queue: queued,
+  });
+  let failCommit = false;
+  let failStage = false;
+  let failRetire = false;
+  const keychain = {
+    async getGenericPassword({ service }) {
+      return slots.get(service) || false;
+    },
+    async setGenericPassword(username, password, { service }) {
+      if (failStage) return false;
+      slots.set(service, { username, password });
+      return { service };
+    },
+    async resetGenericPassword({ service }) {
+      if (failRetire) throw Error('cleanup unavailable');
+      slots.delete(service);
+      return true;
+    },
+  };
+  const vault = eventCredentials(keychain);
+  async function boot(onSet) {
+    const reporter = createReporter();
+    const ready = new Promise((resolve) => {
+      const off = reporter.subscribe(() => {
+        off();
+        resolve();
+      });
+    });
+    reporter.start(
+      {
+        getItem: async () => raw,
+        async setItem(_, text) {
+          if (failCommit) throw Error('write unavailable');
+          raw = text;
+          onSet?.();
+        },
+      },
+      vault,
+      { addEventListener: (f) => f({ isConnected: false }) },
+      { addEventListener() {} },
+    );
+    await ready;
+    return reporter;
+  }
+  return {
+    slots,
+    boot,
+    vault,
+    durable: () => JSON.parse(raw),
+    stageFails: (v) => {
+      failStage = v;
+    },
+    commitFails: (v) => {
+      failCommit = v;
+    },
+    retireFails: (v) => {
+      failRetire = v;
+    },
+  };
+}
+
+it('preserves the legacy credential, queued events and authority across a failed commit and restart', async () => {
+  const f = fixture();
+  const reporter = await f.boot();
+  f.commitFails(true);
+  await expect(reporter.configure(true, newUrl, 'fixture-new')).rejects.toThrow(
+    'write unavailable',
+  );
+  expect(f.durable().endpoint).toBe(oldUrl);
+  expect(f.durable().queue).toEqual(queued);
+  expect(f.slots.get(primary).password).toBe('fixture-old');
+  expect(f.slots.get(alternate).password).toBe('fixture-new');
+
+  const restarted = await f.boot();
+  expect(restarted.snapshot().enabled).toBe(true);
+  expect(restarted.snapshot().tokenUnavailable).toBeUndefined();
+  f.commitFails(false);
+  // No reentry: reread the authoritative old token, not the staged credential.
+  await restarted.configure(true, newUrl);
+  expect(f.slots.get(alternate)).toEqual({
+    username: newUrl,
+    password: 'fixture-old',
+  });
+  expect(f.durable().credentialSlot).toBe(1);
+  expect(f.durable().queue.map((row) => row.event)).toEqual(
+    queued.map((row) => row.event),
+  );
+  expect(JSON.stringify(f.durable())).not.toContain('fixture-old');
+  expect(JSON.stringify(f.durable())).not.toContain('fixture-new');
+});
+
+it('leaves the old state intact when keychain staging itself fails', async () => {
+  const f = fixture();
+  const reporter = await f.boot();
+  f.stageFails(true);
+  await expect(reporter.configure(true, newUrl)).rejects.toThrow(
+    'Cannot store',
+  );
+  expect(f.durable().endpoint).toBe(oldUrl);
+  expect(f.slots.size).toBe(1);
+  expect((await f.boot()).snapshot().enabled).toBe(true);
+});
+
+it('uses only the committed slot after cleanup failure or a crash before cleanup', async () => {
+  const f = fixture();
+  const reporter = await f.boot();
+  f.retireFails(true);
+  await reporter.configure(true, newUrl, 'fixture-new');
+  expect(f.slots.size).toBe(2);
+  const restarted = await f.boot();
+  expect(restarted.snapshot().enabled).toBe(true);
+  expect(await f.vault.read(newUrl, f.durable().credentialSlot)).toBe(
+    'fixture-new',
+  );
+  await expect(f.vault.read(newUrl, 0)).rejects.toThrow();
+  await expect(f.vault.read('https://other.test', 1)).rejects.toThrow();
+  await expect(f.vault.read(newUrl, 2)).rejects.toThrow();
+  // If the selected service is missing, never use any stale one.
+  f.slots.delete(alternate);
+  expect((await f.boot()).snapshot().tokenUnavailable).toBe(true);
+});
+
+it('rotates same-endpoint credentials without changing the committed token on write failure', async () => {
+  const f = fixture();
+  let reporter = await f.boot();
+  await reporter.configure(true, newUrl, 'fixture-new');
+  f.commitFails(true);
+  await expect(
+    reporter.configure(true, newUrl, 'fixture-other'),
+  ).rejects.toThrow('write unavailable');
+  reporter = await f.boot();
+  expect(await f.vault.read(newUrl, reporter.snapshot().credentialSlot)).toBe(
+    'fixture-new',
+  );
+  f.commitFails(false);
+  await reporter.configure(true, newUrl, 'fixture-other');
+  expect(f.durable().credentialSlot).toBe(0);
+  expect(await f.vault.read(newUrl, 0)).toBe('fixture-other');
+  await reporter.configure(true, newUrl, '');
+  expect(f.slots.size).toBe(0);
+  expect(f.durable().hasToken).toBe(false);
+  expect(f.durable().queue).toHaveLength(1);
+});

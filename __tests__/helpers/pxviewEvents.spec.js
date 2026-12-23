@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native';
 import {
   createReporter,
   eventMiddleware,
@@ -15,10 +16,11 @@ import {
   followUser,
   followUserSuccess,
 } from '../../src/common/actions/followUser';
+import { AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
 const endpoint = 'https://pxread.example:18000';
 const original = global.fetch;
-let data, network, foreground;
+let data, network, foreground, post, cancel, tokens;
 const settle = async () => {
   await jest.advanceTimersByTimeAsync(0);
 };
@@ -31,7 +33,15 @@ function setup() {
         data = value;
       },
     },
-    { write: async () => {}, read: async () => 'fixture' },
+    {
+      write: async (url, token) => {
+        tokens = { [url]: token };
+      },
+      read: async (url) => {
+        if (!tokens[url]) throw new Error('Missing PXRead token');
+        return tokens[url];
+      },
+    },
     {
       addEventListener: (fn) => {
         network = fn;
@@ -59,10 +69,18 @@ function setup() {
 beforeEach(() => {
   jest.useFakeTimers();
   data = null;
-  global.fetch = jest.fn().mockResolvedValue({ ok: true });
+  tokens = {};
+  post = jest.fn().mockResolvedValue(200);
+  cancel = jest.fn();
+  NativeModules.PXEventTransport = { post, cancel };
+  global.fetch = jest.fn();
 });
 afterEach(() => {
+  const fetched = fetch.mock.calls;
   global.fetch = original;
+  delete NativeModules.PXEventTransport;
+  // React Native's fetch follows redirects, so no event may ever use it.
+  expect(fetched).toEqual([]);
   jest.useRealTimers();
 });
 
@@ -75,7 +93,7 @@ it('reports only new successful actions with cached metadata', async () => {
   dispatch(bookmarkNovelFailure(1));
   dispatch(bookmarkNovel(1, 'PRIVATE'));
   await settle();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
   dispatch(bookmarkNovelSuccess(1));
   dispatch(bookmarkIllust(3));
   dispatch(bookmarkIllustSuccess(3));
@@ -83,11 +101,10 @@ it('reports only new successful actions with cached metadata', async () => {
   dispatch(followUserSuccess(4));
   await settle();
   expect(
-    fetch.mock.calls.map(([url, options]) => {
+    post.mock.calls.map(([url, token, body]) => {
       expect(url).toBe(endpoint + '/api/events/pxview');
-      expect(options.method).toBe('POST');
-      expect(options.headers.Authorization).toBe('Bearer fixture');
-      return JSON.parse(options.body);
+      expect(token).toBe('fixture');
+      return JSON.parse(body);
     }),
   ).toEqual([
     {
@@ -128,8 +145,8 @@ it('ignores disabled actions and resumes a deduplicated outbox after restart', a
   follow();
   await reporter.configure(true, endpoint);
   await settle();
-  expect(fetch).not.toHaveBeenCalled();
-  fetch.mockRejectedValueOnce(new Error('offline'));
+  expect(post).not.toHaveBeenCalled();
+  post.mockRejectedValueOnce(new Error('offline'));
   follow();
   follow();
   await settle();
@@ -141,12 +158,12 @@ it('ignores disabled actions and resumes a deduplicated outbox after restart', a
   network({ isConnected: true });
   await settle();
   expect(restarted.snapshot().queue).toHaveLength(0);
-  expect(fetch.mock.calls[1][1].body).toEqual(fetch.mock.calls[0][1].body);
+  expect(post.mock.calls[1][2]).toEqual(post.mock.calls[0][2]);
 });
 it('backs off, pauses when disabled, and limits retries after foreground recovery', async () => {
   const { reporter, dispatch } = setup();
   await reporter.configure(true, endpoint);
-  fetch.mockResolvedValue({ ok: false });
+  post.mockResolvedValue(500);
   dispatch(followUser(4));
   dispatch(followUserSuccess(4));
   await settle();
@@ -173,8 +190,239 @@ it('keeps events through a long offline period without consuming attempts', asyn
   dispatch(followUserSuccess(4));
   await jest.advanceTimersByTimeAsync(86400000);
   expect(reporter.snapshot().queue[0].attempts).toBe(0);
-  expect(fetch).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
   network({ isConnected: true });
   await settle();
   expect(reporter.snapshot().queue).toEqual([]);
+});
+
+describe('transport safety', () => {
+  const url = endpoint + '/api/events/pxview';
+  const event = {
+    type: 'bookmark_novel',
+    item_id: 1,
+    author_id: 9,
+    bookmark_type: 'private',
+  };
+  // What an older version may have left behind on the device.
+  const saved = (address) => {
+    data = JSON.stringify({
+      enabled: true,
+      endpoint: address,
+      hasToken: true,
+      queue: [
+        { event, attempts: 5, due: 0 },
+        { event: { ...event, item_id: 2 }, attempts: 0, due: 0 },
+      ],
+    });
+    tokens = { [address]: 'fixture' };
+  };
+  const ids = (reporter) =>
+    reporter
+      .snapshot()
+      .queue.map((row) => row.event.item_id)
+      .sort();
+
+  it.each([
+    'http://pxread.example:18000',
+    'HTTP://192.168.1.2',
+    'pxread.example',
+    'https://user@pxread.example',
+  ])('refuses to save %s', async (address) => {
+    const { reporter } = setup();
+    await expect(reporter.configure(true, address, 'fixture')).rejects.toThrow(
+      'URL',
+    );
+    expect(tokens).toEqual({});
+    expect(data).toBeNull();
+  });
+
+  it('holds everything queued for a saved HTTP address', async () => {
+    saved('http://pxread.example:18000');
+    const { reporter, dispatch } = setup();
+    await settle();
+    dispatch(followUser(4));
+    dispatch(followUserSuccess(4));
+    foreground('active');
+    reporter.retry();
+    await jest.advanceTimersByTimeAsync(86400000);
+    expect(post).not.toHaveBeenCalled();
+    expect(ids(reporter)).toEqual([1, 2, 4]);
+    expect(JSON.parse(data).queue).toHaveLength(3);
+    // Turning it off must keep working, turning it back on must not.
+    await reporter.configure(false, 'http://pxread.example:18000');
+    await expect(
+      reporter.configure(true, 'http://pxread.example:18000'),
+    ).rejects.toThrow('URL');
+    expect(ids(reporter)).toEqual([1, 2, 4]);
+  });
+
+  it('sends the held events once the user moves the same host to HTTPS', async () => {
+    saved('http://pxread.example:8080');
+    const { reporter } = setup();
+    await settle();
+    await expect(
+      reporter.configure(true, 'https://other.example:18000'),
+    ).rejects.toThrow('queue');
+    await expect(
+      reporter.configure(true, 'https://pxread.example.evil.test'),
+    ).rejects.toThrow('queue');
+    expect(ids(reporter)).toEqual([1, 2]);
+    expect(post).not.toHaveBeenCalled();
+
+    // Attempts used up on the old address must not cost an event its place.
+    post.mockResolvedValueOnce(502);
+    await reporter.configure(true, endpoint);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
+      Array(3).fill([url, 'fixture']),
+    );
+    expect(ids(reporter)).toEqual([]);
+    expect(tokens).toEqual({ [endpoint]: 'fixture' });
+  });
+
+  it.each([301, 302, 303, 307, 308])(
+    'keeps an event answered with a %i and never contacts another address',
+    async (status) => {
+      saved(endpoint);
+      post.mockResolvedValue(status);
+      const { reporter } = setup();
+      await jest.advanceTimersByTimeAsync(3600000);
+      expect(post.mock.calls.length).toBeGreaterThan(12);
+      expect(post.mock.calls.every(([target]) => target === url)).toBe(true);
+      expect(ids(reporter)).toEqual([1, 2]);
+      expect(reporter.snapshot().redirected).toBe(true);
+      // The user may correct the address, on the same host only.
+      await expect(
+        reporter.configure(true, 'https://other.example'),
+      ).rejects.toThrow('queue');
+      post.mockResolvedValue(200);
+      await reporter.configure(true, 'https://pxread.example/base');
+      await settle();
+      expect(ids(reporter)).toEqual([]);
+      expect(reporter.snapshot().redirected).toBe(false);
+    },
+  );
+
+  it('keeps events while no secure connection can be made', async () => {
+    saved(endpoint);
+    post.mockRejectedValue(new Error('certificate'));
+    const { reporter } = setup();
+    await jest.advanceTimersByTimeAsync(3600000);
+    expect(ids(reporter)).toEqual([1, 2]);
+  });
+
+  it.each([0, 307])(
+    'backs off on %i without spending explicit rejection retries, even after restart',
+    async (heldStatus) => {
+      const { reporter } = setup();
+      await reporter.configure(true, endpoint);
+      post.mockResolvedValue(heldStatus);
+      reporter.enqueue(event);
+      await settle();
+      for (let i = 1; i < 6; i++) {
+        reporter.retry();
+        await settle();
+      }
+      const held = reporter.snapshot().queue[0];
+      expect(held).toMatchObject({ event, attempts: 5, rejections: 0 });
+      expect(held.due - Date.now()).toBe(160000);
+
+      // A restart must not reinterpret the capped backoff as HTTP rejections.
+      jest.clearAllTimers();
+      const restarted = setup().reporter;
+      await settle();
+      post.mockResolvedValue(503);
+      for (let count = 1; count <= 5; count++) {
+        restarted.retry();
+        await settle();
+        expect(restarted.snapshot().queue[0]).toMatchObject({
+          event,
+          rejections: count,
+        });
+      }
+      // An intervening transport failure must not reset the rejection budget.
+      post.mockResolvedValueOnce(heldStatus);
+      restarted.retry();
+      await settle();
+      expect(JSON.parse(data).queue[0].rejections).toBe(5);
+      restarted.retry();
+      await settle();
+      expect(restarted.snapshot().queue).toEqual([]);
+    },
+  );
+
+  it('preserves an ambiguous legacy row on its first explicit rejection', async () => {
+    data = JSON.stringify({
+      enabled: true,
+      endpoint,
+      queue: [{ event, attempts: 5, due: 0 }],
+    });
+    post.mockResolvedValue(503);
+    const { reporter } = setup();
+    await settle();
+    expect(JSON.parse(data).queue[0]).toMatchObject({
+      event,
+      attempts: 5,
+      rejections: 1,
+    });
+    post.mockResolvedValue(200);
+    reporter.retry();
+    await settle();
+    expect(reporter.snapshot().queue).toEqual([]);
+  });
+
+  it('resets both counters after an explicit same-host HTTPS migration', async () => {
+    data = JSON.stringify({
+      enabled: true,
+      endpoint: 'http://pxread.example:8080',
+      queue: [{ event, attempts: 5, rejections: 5, due: Date.now() + 160000 }],
+    });
+    post.mockResolvedValue(503);
+    const { reporter } = setup();
+    await settle();
+    await reporter.configure(true, endpoint);
+    await settle();
+    const row = reporter.snapshot().queue[0];
+    expect(row).toMatchObject({ event, attempts: 1, rejections: 1 });
+    expect(row.due - Date.now()).toBe(5000);
+  });
+
+  it('keeps events when the native transport is missing', async () => {
+    saved(endpoint);
+    delete NativeModules.PXEventTransport;
+    const { reporter } = setup();
+    await jest.advanceTimersByTimeAsync(3600000);
+    expect(ids(reporter)).toEqual([1, 2]);
+  });
+
+  it('cancels the request in flight when turned off and keeps the event', async () => {
+    let fail;
+    post.mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    cancel.mockImplementation(() => fail(new Error('cancelled')));
+    const { reporter, dispatch } = setup();
+    await reporter.configure(true, endpoint);
+    dispatch(followUser(4));
+    dispatch(followUserSuccess(4));
+    await settle();
+    await reporter.configure(false, endpoint);
+    await settle();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(reporter.snapshot().queue[0].attempts).toBe(0);
+  });
+
+  it('does not report a bookmark of the previous account after a logout', async () => {
+    const { reporter, dispatch } = setup();
+    await reporter.configure(true, endpoint, 'fixture');
+    dispatch(bookmarkNovel(1, 'PRIVATE'));
+    dispatch({ type: AUTH_LOGOUT.SUCCESS });
+    dispatch(bookmarkNovelSuccess(1));
+    await settle();
+    expect(post).not.toHaveBeenCalled();
+    expect(ids(reporter)).toEqual([]);
+  });
 });

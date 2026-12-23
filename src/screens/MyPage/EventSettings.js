@@ -8,7 +8,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { useTheme } from 'react-native-paper';
-import { reporter } from '../../common/helpers/pxviewEvents';
+import { isSecure, reporter } from '../../common/helpers/pxviewEvents';
 
 const styles = StyleSheet.create({
   section: { padding: 16, gap: 12 },
@@ -28,6 +28,7 @@ export default function EventSettings() {
   const [secret, setSecret] = useState();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const insecure = !!saved.endpoint && !isSecure(saved.endpoint);
   const text = { color: colors.onSurface || colors.text };
   const input = [
     styles.input,
@@ -50,9 +51,10 @@ export default function EventSettings() {
       setMessage('已保存');
     } catch (error) {
       setMessage(
-        error.message === 'queue'
-          ? '请先重试完待发送事件，再更换地址。'
-          : '保存失败，请检查地址和系统凭据设置。',
+        {
+          queue: '还有待发送事件，不会转发到别的主机。请先发送完，再更换地址。',
+          URL: '保存失败，请填写 https:// 开头的地址。',
+        }[error.message] || '保存失败，请检查地址和系统凭据设置。',
       );
     } finally {
       setBusy(false);
@@ -70,9 +72,21 @@ export default function EventSettings() {
         />
       </View>
       <Text style={text}>
-        只发送新收藏（含私密收藏）和新关注。建议用 HTTPS，HTTP
-        会明文传输事件和令牌。
+        只发送新收藏（含私密收藏）和新关注。只支持 HTTPS 地址。
       </Text>
+      {insecure && (
+        <Text style={text}>
+          已保存的是 HTTP
+          地址，会明文传输事件和令牌，所以已暂停发送，待发送事件都还在。改成同一主机的
+          HTTPS 地址并保存后会继续发送。
+        </Text>
+      )}
+      {saved.redirected && (
+        <Text style={text}>
+          服务器要求跳转到别的地址，已拦下，待发送事件都还在。请改填同一主机上不会跳转的
+          HTTPS 地址。
+        </Text>
+      )}
       <TextInput
         accessibilityLabel="后端地址"
         style={input}
@@ -120,7 +134,7 @@ export default function EventSettings() {
         <Text style={text}>待重试 · {saved.queue.length}</Text>
         <Button
           title="立即重试"
-          disabled={!saved.enabled || !saved.queue.length}
+          disabled={!saved.enabled || !saved.queue.length || insecure}
           onPress={reporter.retry}
         />
       </View>

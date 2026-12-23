@@ -366,7 +366,7 @@ it('checks the 20 MiB UTF-8 boundary with multibyte content', () => {
 
 it('enables PXRead from Backup and retries a pending event manually', async () => {
   const { reporter } = require('../../src/common/helpers/pxviewEvents');
-  const { Switch, TextInput, Button } = require('react-native');
+  const { Switch, TextInput, Button, NativeModules } = require('react-native');
   const events = { addEventListener: () => {} };
   reporter.start(
     { getItem: async () => null, setItem: async () => {} },
@@ -374,8 +374,8 @@ it('enables PXRead from Backup and retries a pending event manually', async () =
     events,
     events,
   );
-  const original = global.fetch;
-  global.fetch = jest.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+  const post = jest.fn().mockResolvedValueOnce(500).mockResolvedValue(200);
+  NativeModules.PXEventTransport = { post };
   let tree;
   try {
     await act(async () => { tree = renderer.create(<Backup />); });
@@ -393,9 +393,9 @@ it('enables PXRead from Backup and retries a pending event manually', async () =
     expect(retry.props.disabled).toBe(false);
     await act(async () => { retry.props.onPress(); });
     expect(retry.props.disabled).toBe(true);
-    expect(fetch).toHaveBeenCalledWith('https://reader.local/api/events/pxview', expect.any(Object));
+    expect(post).toHaveBeenCalledWith('https://reader.local/api/events/pxview', '', expect.any(String));
   } finally {
-    global.fetch = original;
+    delete NativeModules.PXEventTransport;
     act(() => tree?.unmount());
   }
 });

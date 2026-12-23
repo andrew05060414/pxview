@@ -5,6 +5,7 @@ import React, { Component } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import * as Keychain from 'react-native-keychain';
+import { eventCredentials } from '../../common/helpers/eventCredentials';
 import { reporter } from '../../common/helpers/pxviewEvents';
 import { AppRegistry, AppState } from 'react-native';
 import { enableScreens } from 'react-native-screens';
@@ -22,25 +23,7 @@ import {
   setupExpMockEnvironment,
 } from '../../common/helpers/expTestHarness';
 
-const service = { service: 'pxview.events.token' };
-reporter.start(
-  AsyncStorage,
-  {
-    async read(endpoint) {
-      const saved = await Keychain.getGenericPassword(service);
-      if (!saved || saved.username !== endpoint)
-        throw new Error('Missing PXRead token');
-      return saved.password;
-    },
-    async write(endpoint, token) {
-      if (!(await Keychain.setGenericPassword(endpoint, token, service)))
-        throw new Error('Cannot store PXRead token');
-    },
-    clear: () => Keychain.resetGenericPassword(service),
-  },
-  NetInfo,
-  AppState,
-);
+reporter.start(AsyncStorage, eventCredentials(Keychain), NetInfo, AppState);
 
 const { store, persistor } = configureStore();
 
