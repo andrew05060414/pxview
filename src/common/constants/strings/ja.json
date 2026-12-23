@@ -330,6 +330,11 @@
   "backupChooseFile": "ファイルを選択",
   "backupError": "バックアップ操作に失敗しました",
   "backupInvalidFile": "バックアップファイルの形式が正しくありません",
+  "viewMore": "もっと見る",
+  "restoreDefault": "デフォルトに戻す",
+  "visibility": "公開範囲",
+  "novelLoadError": "小説本文の読み込みに失敗しました",
+  "retry": "再試行",
   "collectionExportError": "ブックマークのエクスポートに失敗しました",
   "sessionExpiredRelogin": "セッションの有効期限が切れました。再度ログインしてください"
 }

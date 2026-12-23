@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { StyleSheet, View, ScrollView, Text } from 'react-native';
+import { StyleSheet, View, ScrollView } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   useTheme,
@@ -9,6 +9,7 @@ import {
   Subheading,
   Caption,
   Chip,
+  Text,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
 import CollectionExportSection from '../../../components/CollectionExportSection';

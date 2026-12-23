@@ -330,6 +330,11 @@
   "backupChooseFile": "选择文件",
   "backupError": "备份操作失败，请重试",
   "backupInvalidFile": "备份文件格式无效",
+  "viewMore": "查看更多",
+  "restoreDefault": "恢复默认",
+  "visibility": "公开范围",
+  "novelLoadError": "小说正文加载失败",
+  "retry": "重试",
   "collectionExportError": "导出收藏失败，请重试",
   "sessionExpiredRelogin": "登录状态已失效，请重新登录"
 }
