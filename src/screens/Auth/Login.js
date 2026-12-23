@@ -4,7 +4,14 @@ import PXWebView from '../../components/PXWebView';
 import PKCE from '../../common/helpers/pkce';
 import { tokenRequest } from '../../common/actions/auth';
 
-const Login = ({ route }) => {
+// Pixiv ends its login page with pixiv://account/login?code=...
+const getLoginCode = (url) => {
+  const [, code] =
+    /^pixiv:\/\/account\/login\?(?:.*&)?code=([^&#]+)/.exec(url) || [];
+  return code && decodeURIComponent(code);
+};
+
+const Login = ({ navigation, route }) => {
   const dispatch = useDispatch();
   const { url } = route.params;
 
@@ -30,11 +37,23 @@ const Login = ({ route }) => {
     };
   }, [dispatch, route]);
 
+  // Take the code from the page itself. As a link it would leave the app, and
+  // if the official Pixiv app is installed, iOS may open that one instead.
+  const handleOnShouldStartLoadWithRequest = (request) => {
+    const code = getLoginCode(request.url);
+    if (code) {
+      navigation.setParams({ code });
+    }
+    return !code;
+  };
+
   return (
     <PXWebView
       source={{
         uri: url,
       }}
+      originWhitelist={['http://*', 'https://*', 'intent:*', 'pixiv://*']}
+      onShouldStartLoadWithRequest={handleOnShouldStartLoadWithRequest}
     />
   );
 };
