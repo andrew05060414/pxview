@@ -22,6 +22,7 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: defaultStateByUserFollowingType,
         },
       };
@@ -35,6 +36,7 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: {
             ...state[action.payload.followingType][action.payload.userId],
             loading: true,
@@ -47,6 +49,7 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: {
             loading: false,
             loaded: true,
@@ -71,6 +74,7 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: {
             ...state[action.payload.followingType][action.payload.userId],
             loading: false,
