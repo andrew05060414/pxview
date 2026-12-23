@@ -1533,3 +1533,41 @@ test('the top of the page counts as reached when Android leaves out the event', 
   expect(textOf(pill)).toBe('0.0%');
   await reader.close();
 });
+
+// Until its pictures get their size the whole page can fit on the screen. iOS
+// lets it be pulled all the same, Android then sends nothing.
+test.each([-60, 60])(
+  'the place stays when iOS pulls a page without its pictures by %i',
+  async (pulled) => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const text = `[uploadedimage:1]${makeText(300)}[uploadedimage:2]`;
+    const place = { page: 0, block: 1, offset: 0.4 };
+    const store = makeStore({ text, progress: { [NOVEL_ID]: place } });
+    const reader = openReader(store);
+    const { device } = reader;
+    device.imageHeights = { 1: 20, 2: 20 };
+    await reader.run(300);
+    expect(reader.isLoading()).toBe(false);
+    const list = device.getList(reader.getPage());
+    expect(list.contentHeight).toBeLessThan(WINDOW.height);
+
+    const { props } = reader.getPage().findByType('RCTScrollView');
+    const send = (name, scrollY) =>
+      act(async () => props[name](device.getEvent({ ...list, scrollY })));
+    await send('onScrollBeginDrag', 0);
+    await send('onScroll', pulled);
+    await emitAppState('background');
+    await send('onScrollEndDrag', pulled);
+    await send('onMomentumScrollBegin', pulled);
+    await send('onScroll', 0);
+    await send('onMomentumScrollEnd', 0);
+    await reader.run(300);
+
+    device.imageHeights = { 1: 600, 2: 700 };
+    await reader.run(1000);
+    const shown = reader.getPlace();
+    expectSamePlace(shown, { ...place, height: shown.height });
+    await reader.close();
+    expect(store.saves).toEqual([]);
+  },
+);

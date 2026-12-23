@@ -803,6 +803,7 @@ class NovelPage extends PureComponent {
           this.getBlockCount(),
         );
         this.measuredCount = 0;
+        this.releasedAnchor = null;
         if (this.anchor && this.anchor.block >= this.getBlockCount()) {
           this.anchor = limitPosition(this.anchor, this.getBlockCount());
         }
@@ -931,6 +932,9 @@ class NovelPage extends PureComponent {
     // The place that is kept at the top edge, whatever changes its size. Null
     // while the reader moves the text.
     this.anchor = limitPosition(position, this.getBlockCount());
+    // The anchor that the reader took over from, and the offset at that time.
+    this.releasedAnchor = null;
+    this.releasedScrollY = 0;
     this.reportedPosition = this.anchor;
     // Only a scroll event tells that the list got there, not that it was told to.
     this.isAnchorReached = isTopOfPage(this.anchor);
@@ -1192,7 +1196,7 @@ class NovelPage extends PureComponent {
     }
   }
 
-  releaseAnchor() {
+  releaseAnchor(scrollY = this.scrollY) {
     this.requestedScrollY = null;
     this.listRepairs = 0;
     if (!this.anchor) {
@@ -1201,6 +1205,8 @@ class NovelPage extends PureComponent {
     if (!this.isAnchorReached && this.partRead !== null) {
       this.partRead = 0;
     }
+    this.releasedAnchor = this.isAnchorReached ? this.anchor : null;
+    this.releasedScrollY = scrollY;
     this.anchor = null;
     this.isAnchorReached = true;
     this.isRestoreTimeUp = false;
@@ -1230,16 +1236,21 @@ class NovelPage extends PureComponent {
     if (this.modalTarget && this.modalTarget.block !== undefined) {
       return { block: this.modalTarget.block, offset: 0 };
     }
-    const scrollY = this.modalTarget ? this.modalTarget.scrollY : this.scrollY;
-    return findPositionAt(
-      this.blockLayouts,
-      this.contentHeight > 0 && this.containerHeight > 0
-        ? Math.min(
-            scrollY,
-            Math.max(0, this.contentHeight - this.containerHeight),
-          )
-        : scrollY,
-    );
+    let scrollY = this.modalTarget ? this.modalTarget.scrollY : this.scrollY;
+    if (this.contentHeight > 0 && this.containerHeight > 0) {
+      const maxScrollY = Math.max(0, this.contentHeight - this.containerHeight);
+      scrollY = Math.max(0, Math.min(scrollY, maxScrollY));
+    }
+    // The page can be too short for the anchor to be at the top edge, for now if
+    // its pictures have no size yet. A touch that scrolls nothing keeps it.
+    if (
+      this.releasedAnchor &&
+      !this.modalTarget &&
+      Math.abs(scrollY - this.releasedScrollY) <= ANCHOR_TOLERANCE
+    ) {
+      return this.releasedAnchor;
+    }
+    return findPositionAt(this.blockLayouts, scrollY);
   }
 
   // A place that the list never reached stays saved until the reader has clearly
@@ -1356,7 +1367,7 @@ class NovelPage extends PureComponent {
     this.listScrollY = this.scrollY;
     if (this.anchor) {
       if (!this.isOwnScroll(e.nativeEvent, prevScrollY)) {
-        this.releaseAnchor();
+        this.releaseAnchor(prevScrollY);
       } else if (!this.anchorTimer || this.isAtAnchor()) {
         this.queueAnchorUpdate();
       }
