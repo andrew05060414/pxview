@@ -171,6 +171,8 @@ check() {
     print_log_errors
     return
   fi
+  # the same goes for the screen: the app may have left it again
+  [ "${shown%%/*}" = "$expected" ] && shown="$(cat "$shown_screen_file" 2>/dev/null)"
 
   if [ "${shown%%/*}" != "$expected" ]; then
     fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"

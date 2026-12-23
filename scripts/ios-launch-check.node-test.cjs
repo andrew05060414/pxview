@@ -100,6 +100,7 @@ start_app() {
   exec >/dev/null 2>&1
   wait
 }
+shown_screen="$FAKE_DIR/container/Library/Caches/exp-shown-screen.txt"
 echo "$*" >>"$FAKE_DIR/calls.txt"
 [ "$1" = --sdk ] && { echo 18.5; exit; }
 case "$2" in
@@ -116,6 +117,7 @@ case "$2" in
       *" $name:error-once "*)
         [ -e "$FAKE_DIR/failed" ] || { touch "$FAKE_DIR/failed"; exit 1; } ;;
       *" $name:app-dies "*) kill -9 "$(cat "$FAKE_DIR/pid")" ;;
+      *" $name:app-leaves "*) printf Main/Recommended >"$shown_screen" ;;
     esac
     if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6"
     ;;
@@ -145,7 +147,7 @@ case "$2" in
       images_viewer) route=ImagesViewer ;;
       *) route="$(printf %s "$screen" | cut -c 1 | tr a-z A-Z)$(printf %s "$screen" | cut -c 2-)" ;;
     esac
-    [ "$screen" = app ] || printf %s "$route" >"$FAKE_DIR/container/Library/Caches/exp-shown-screen.txt"
+    [ "$screen" = app ] || printf %s "$route" >"$shown_screen"
     ;;
 esac
 `;
@@ -289,6 +291,15 @@ test('fails when a screen never shows up', { skip: !hasSh }, (t) => {
   assert.equal(status, 1);
   assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
   assert.ok(artifacts.includes('login.png'));
+});
+
+test('fails when the app leaves the screen again', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'detail:app-leaves',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}detail: .* Detail, but .* 'Main\/Recommended'/);
 });
 
 test('ignores the screen of a failed launch', { skip: !hasSh }, (t) => {
