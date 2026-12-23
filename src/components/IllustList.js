@@ -18,6 +18,7 @@ import LoadFailedView from './LoadFailedView';
 import EmptyStateView from './EmptyStateView';
 import { globalStyles, globalStyleVariables } from '../styles';
 import { getResponsiveGridColumns } from '../common/helpers/gridColumns';
+import { useFirstPageCount } from '../common/hooks';
 import { SCREENS } from '../common/constants';
 
 const styles = StyleSheet.create({
@@ -188,6 +189,7 @@ export class IllustList extends Component {
       maxItems,
       theme,
       innerRef,
+      firstPageCount,
     } = this.props;
     const isInitialLoading = !loaded && loading && !refreshing;
     return (
@@ -202,8 +204,9 @@ export class IllustList extends Component {
         {!isInitialLoading ? (
           <FlatList
             // remount when column count changes (fold/unfold) so cells
-            // re-layout immediately instead of waiting for a manual refresh
-            key={`illust-grid-${this.getNumColumns()}`}
+            // re-layout immediately instead of waiting for a manual refresh,
+            // and for each first page, see useFirstPageCount
+            key={`illust-grid-${this.getNumColumns()}-${firstPageCount}`}
             onLayout={this.handleOnLayout}
             ref={(ref) => {
               this.illustList = ref;
@@ -254,6 +257,7 @@ export default forwardRef((props, ref) => {
   const theme = useTheme();
   const navigation = useNavigation();
   const { width: windowWidth } = useWindowDimensions();
+  const firstPageCount = useFirstPageCount(props.data.loaded);
   // const isConnected = useSelector((state) => state.network.isConnected);
   return (
     <IllustList
@@ -263,6 +267,7 @@ export default forwardRef((props, ref) => {
       theme={theme}
       navigation={navigation}
       windowWidth={windowWidth}
+      firstPageCount={firstPageCount}
       innerRef={ref}
     />
   );

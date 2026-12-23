@@ -15,6 +15,7 @@ import Loader from './Loader';
 import LoadFailedView from './LoadFailedView';
 import { globalStyles } from '../styles';
 import { SCREENS } from '../common/constants';
+import { useFirstPageCount } from '../common/hooks';
 
 const styles = StyleSheet.create({
   footer: {
@@ -150,6 +151,7 @@ export class NovelList extends Component {
       maxItems,
       theme,
       innerRef,
+      firstPageCount,
     } = this.props;
     // A preview (maxItems) sits inside another list and has no refresh control
     // of its own that could show a running refresh.
@@ -165,6 +167,7 @@ export class NovelList extends Component {
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
           <FlatList
+            key={firstPageCount}
             onLayout={this.handleOnLayout}
             ref={(ref) => {
               this.novelList = ref;
@@ -207,12 +210,14 @@ export class NovelList extends Component {
 export default forwardRef((props, ref) => {
   const theme = useTheme();
   const navigation = useNavigation();
+  const firstPageCount = useFirstPageCount(props.data.loaded);
   return (
     <NovelList
       // eslint-disable-next-line react/jsx-props-no-spreading
       {...props}
       theme={theme}
       navigation={navigation}
+      firstPageCount={firstPageCount}
       innerRef={ref}
     />
   );

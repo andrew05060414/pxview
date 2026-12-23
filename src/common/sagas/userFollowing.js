@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchUserFollowingSuccess,
   fetchUserFollowingFailure,
@@ -9,6 +9,7 @@ import pixiv from '../helpers/apiClient';
 import { USER_FOLLOWING } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
 import { FOLLOWING_TYPES } from '../constants';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserFollowing(action) {
   const { userId, followingType, nextUrl } = action.payload;
@@ -51,7 +52,11 @@ export function* handleFetchUserFollowing(action) {
 }
 
 export function* watchFetchUserFollowing() {
-  yield takeEvery(USER_FOLLOWING.REQUEST, handleFetchUserFollowing);
+  yield takeLatestPerList(
+    USER_FOLLOWING.REQUEST,
+    handleFetchUserFollowing,
+    ({ followingType, userId }) => `${followingType}-${userId}`,
+  );
 }
 
 // function shouldFetchUserFollowing(state, userId, followingType) {
