@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchUserBookmarkNovelsSuccess,
   fetchUserBookmarkNovelsFailure,
@@ -8,6 +8,7 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { USER_BOOKMARK_NOVELS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserBookmarkNovels(action) {
   const { userId, tag, nextUrl } = action.payload;
@@ -45,5 +46,9 @@ export function* handleFetchUserBookmarkNovels(action) {
 }
 
 export function* watchFetchUserBookmarkNovels() {
-  yield takeEvery(USER_BOOKMARK_NOVELS.REQUEST, handleFetchUserBookmarkNovels);
+  yield takeLatestPerList(
+    USER_BOOKMARK_NOVELS.REQUEST,
+    handleFetchUserBookmarkNovels,
+    ({ userId }) => userId,
+  );
 }

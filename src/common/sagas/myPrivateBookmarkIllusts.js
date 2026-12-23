@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchMyPrivateBookmarkIllustsSuccess,
   fetchMyPrivateBookmarkIllustsFailure,
@@ -8,6 +8,7 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { MY_PRIVATE_BOOKMARK_ILLUSTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchMyPrivateBookmarkIllusts(action) {
   const { userId, tag, nextUrl } = action.payload;
@@ -44,7 +45,7 @@ export function* handleFetchMyPrivateBookmarkIllusts(action) {
 }
 
 export function* watchFetchMyPrivateBookmarkIllusts() {
-  yield takeEvery(
+  yield takeLatestPerList(
     MY_PRIVATE_BOOKMARK_ILLUSTS.REQUEST,
     handleFetchMyPrivateBookmarkIllusts,
   );

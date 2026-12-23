@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchSearchUsersSuccess,
   fetchSearchUsersFailure,
@@ -8,6 +8,7 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { SEARCH_USERS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchSearchUsers(action) {
   const { navigationStateKey, word, nextUrl } = action.payload;
@@ -46,5 +47,9 @@ export function* handleFetchSearchUsers(action) {
 }
 
 export function* watchFetchSearchUsers() {
-  yield takeEvery(SEARCH_USERS.REQUEST, handleFetchSearchUsers);
+  yield takeLatestPerList(
+    SEARCH_USERS.REQUEST,
+    handleFetchSearchUsers,
+    ({ navigationStateKey }) => navigationStateKey,
+  );
 }
