@@ -118,6 +118,7 @@
   "ok": "OK",
   "password": "Password",
   "permissionGrantAppSettings": "App Settings",
+  "permissionPhotos": "Photos",
   "permissionPromptLater": "Not Now",
   "permissionPromptMessage": "To enable this, press App Settings below and activate {0} under the Permissions menu",
   "permissionPromptStorageToSaveImage": "PxView R need access to your storage to save images",

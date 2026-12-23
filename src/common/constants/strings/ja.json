@@ -118,6 +118,7 @@
   "ok": "OK",
   "password": "パスワード",
   "permissionGrantAppSettings": "アプリ設定",
+  "permissionPhotos": "写真",
   "permissionPromptLater": "後で",
   "permissionPromptMessage": "アクセスを許可するには、以下の[アプリ設定]をボタンをタップして、許可メニューで{0}をオンにしてください",
   "permissionPromptStorageToSaveImage": "画像保存には書き込み権限の許可が必要です",

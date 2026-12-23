@@ -118,6 +118,7 @@
   "ok": "确定",
   "password": "密码",
   "permissionGrantAppSettings": "应用设置",
+  "permissionPhotos": "照片",
   "permissionPromptLater": "下一次",
   "permissionPromptMessage": "要启用此功能，请按下面的应用设置，并在应用所需权限下激活{0}",
   "permissionPromptStorageToSaveImage": "PxView需要您的存储空间权限以保存图片",
