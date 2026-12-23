@@ -1,6 +1,7 @@
 import React from 'react';
 import { TouchableWithoutFeedback } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
+import { useIsFocused } from '@react-navigation/native';
 import RNFetchBlob from 'react-native-blob-util';
 import { unzip } from 'react-native-zip-archive';
 import { createStore, combineReducers } from 'redux';
@@ -14,6 +15,7 @@ import UgoiraViewTouchable from '../../src/components/UgoiraViewTouchable';
 import UgoiraView from '../../src/components/UgoiraView';
 import OverlayPlayIcon from '../../src/components/OverlayPlayIcon';
 
+jest.mock('@react-navigation/native', () => ({ useIsFocused: jest.fn() }));
 jest.mock('react-native-zip-archive', () => ({ unzip: jest.fn() }));
 jest.mock('../../src/components/PXCacheImage', () => () => null);
 jest.mock('../../src/components/UgoiraView', () => jest.fn(() => null));
@@ -45,6 +47,13 @@ describe('UgoiraViewTouchable', () => {
   const press = () =>
     settle(() => tree.root.findByType(TouchableWithoutFeedback).props.onPress());
 
+  const element = (props) => (
+    <Provider store={store}>
+      <UgoiraViewTouchable item={item} isCurrentPage {...props} />
+    </Provider>
+  );
+  const isPaused = () => !!tree.root.findByType(UgoiraView).props.paused;
+
   const respondWith = (status) => {
     flush = jest.fn();
     RNFetchBlob.config = jest.fn(() => ({
@@ -58,17 +67,15 @@ describe('UgoiraViewTouchable', () => {
   };
 
   beforeEach(async () => {
+    useIsFocused.mockReturnValue(true);
     unzip.mockReset().mockResolvedValue('/done');
     RNFetchBlob.fs.ls = jest.fn(() => Promise.reject(new Error('missing')));
     RNFetchBlob.fs.unlink = jest.fn(() => Promise.resolve());
+    RNFetchBlob.fs.lstat = jest.fn(() => Promise.resolve([]));
     respondWith(200);
     store = createStore(combineReducers({ ugoiraMeta: ugoiraMetaReducer }));
     await settle(() => {
-      tree = renderer.create(
-        <Provider store={store}>
-          <UgoiraViewTouchable item={item} />
-        </Provider>,
-      );
+      tree = renderer.create(element());
     });
   });
 
@@ -109,6 +116,65 @@ describe('UgoiraViewTouchable', () => {
 
     respondWith(200);
     await press();
+    expect(tree.root.findAllByType(UgoiraView)).toHaveLength(1);
+  });
+
+  test('plays only on the current page of a focused screen', async () => {
+    await press();
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
+    expect(isPaused()).toBe(false);
+
+    await settle(() => tree.update(element({ isCurrentPage: false })));
+    expect(isPaused()).toBe(true);
+    await settle(() => tree.update(element()));
+    expect(isPaused()).toBe(false);
+
+    useIsFocused.mockReturnValue(false);
+    await settle(() => tree.update(element()));
+    expect(isPaused()).toBe(true);
+    useIsFocused.mockReturnValue(true);
+    await settle(() => tree.update(element()));
+    expect(isPaused()).toBe(false);
+  });
+
+  test('stays paused by the user after leaving and coming back', async () => {
+    await press();
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
+    await press();
+    expect(isPaused()).toBe(true);
+
+    await settle(() => tree.update(element({ isCurrentPage: false })));
+    await settle(() => tree.update(element()));
+    expect(isPaused()).toBe(true);
+    await press();
+    expect(isPaused()).toBe(false);
+  });
+
+  test('deletes the oldest frames beyond the limit, never its own', async () => {
+    const path = (id) => `/cache/ugoira/${id}`;
+    // oldest first; Android reports the time as a string
+    const ids = [item.id, ...Array.from({ length: 32 }, (_, i) => 100 + i)];
+    RNFetchBlob.fs.lstat.mockResolvedValue(
+      ids.map((id, i) => ({
+        filename: `${id}`,
+        path: path(id),
+        lastModified: `${999 + i}`,
+      })),
+    );
+    await press();
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
+    const deleted = RNFetchBlob.fs.unlink.mock.calls
+      .map(([deletedPath]) => deletedPath)
+      .filter((deletedPath) => deletedPath.startsWith('/cache/ugoira/'));
+    expect(deleted.sort()).toEqual([path(100), path(101)]);
+    expect(tree.root.findAllByType(UgoiraView)).toHaveLength(1);
+  });
+
+  test('still plays when the old frames cannot be deleted', async () => {
+    RNFetchBlob.fs.lstat.mockRejectedValue(new Error('failed'));
+    await press();
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
+    expect(RNFetchBlob.fs.lstat).toHaveBeenCalled();
     expect(tree.root.findAllByType(UgoiraView)).toHaveLength(1);
   });
 });
