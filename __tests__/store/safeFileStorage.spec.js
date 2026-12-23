@@ -391,6 +391,20 @@ describe('app state file on Android', () => {
     };
   };
 
+  test('a slow read is waited for, and the session saves as usual', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await launchLoggedIn();
+    kill();
+    slowReads(30000);
+
+    const app = await launch();
+    expect(history(app)).toEqual(['first']);
+    expect(alert).not.toHaveBeenCalled();
+    app.store.dispatch(addSearchHistory('second'));
+    await tick(5000);
+    expect(savedSlice('searchHistory').items).toEqual(['second', 'first']);
+  });
+
   test('a read that ends after the app gave up on it does not let the defaults be saved', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     // redux-persist reports the late result in development.

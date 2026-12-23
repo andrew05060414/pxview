@@ -599,7 +599,10 @@ export default function configureStore(options = {}) {
 
   const persistConfig = {
     key: 'root',
-    timeout: 15000, // https://github.com/rt2zz/redux-persist/issues/717
+    // The loader is shown until then. After it nothing is saved in this
+    // session, so a slow device gets plenty of time.
+    // https://github.com/rt2zz/redux-persist/issues/717
+    timeout: 60000,
     stateReconciler: autoMergeLevel2,
     version: 1,
     whitelist: [
