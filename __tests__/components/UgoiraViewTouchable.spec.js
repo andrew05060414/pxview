@@ -175,6 +175,45 @@ describe('UgoiraViewTouchable', () => {
     expect(tree.root.findAllByType(UgoiraView)).toHaveLength(1);
   });
 
+  test('keeps the frames of a ugoira that was closed on another screen', async () => {
+    await press();
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, item.id)));
+    const open = async (props) => {
+      let screen;
+      await settle(() => {
+        screen = renderer.create(element(props));
+      });
+      return screen;
+    };
+    const same = await open();
+    await settle(() => same.unmount());
+    const other = { ...item, id: 8 };
+    const next = await open({ item: other });
+
+    // oldest first
+    const path = (id) => `/cache/ugoira/${id}`;
+    const ids = [
+      item.id,
+      ...Array.from({ length: 30 }, (_, i) => 100 + i),
+      other.id,
+    ];
+    RNFetchBlob.fs.lstat.mockResolvedValue(
+      ids.map((id, i) => ({
+        filename: `${id}`,
+        path: path(id),
+        lastModified: `${100 + i}`,
+      })),
+    );
+    await settle(() =>
+      next.root.findByType(TouchableWithoutFeedback).props.onPress(),
+    );
+    await settle(() => store.dispatch(fetchUgoiraMetaSuccess(meta, other.id)));
+    expect(unzip).toHaveBeenCalledTimes(2);
+    expect(RNFetchBlob.fs.unlink).toHaveBeenCalledWith(path(100));
+    expect(RNFetchBlob.fs.unlink).not.toHaveBeenCalledWith(path(item.id));
+    await settle(() => next.unmount());
+  });
+
   test('still plays when the old frames cannot be deleted', async () => {
     RNFetchBlob.fs.lstat.mockRejectedValue(new Error('failed'));
     await press();
