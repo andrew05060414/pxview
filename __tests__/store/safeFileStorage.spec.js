@@ -112,9 +112,9 @@ const androidFs = {
 
 const tick = (ms) => jest.advanceTimersByTimeAsync(ms);
 
-const launch = async () => {
+const launch = async (options) => {
   AppState.addEventListener.mockClear();
-  const app = configureStore({ runSagas: false });
+  const app = configureStore({ runSagas: false, ...options });
   let ready = false;
   app.persistor.legacyCleanupPromise.then(() => {
     ready = true;
@@ -359,7 +359,7 @@ describe('app state file on Android', () => {
 
       const app = await launch();
       expect(alert.mock.calls).toEqual([
-        [en.savedStateLoadError, en.savedStateLoadErrorInfo],
+        [en.savedStateLoadError, en.savedStateLoadErrorInfo, expect.any(Array)],
       ]);
       app.store.dispatch(addSearchHistory('not kept'));
       await tick(5000);
@@ -394,7 +394,7 @@ describe('app state file on Android', () => {
     expect(alert).not.toHaveBeenCalled();
     emitAppState('active');
     expect(alert.mock.calls).toEqual([
-      [en.savedStateLoadError, en.savedStateLoadErrorInfo],
+      [en.savedStateLoadError, en.savedStateLoadErrorInfo, expect.any(Array)],
     ]);
   });
 
@@ -676,6 +676,203 @@ describe('app state file on iOS', () => {
 
     RNFetchBlob.fs.readFile = read;
     expect(history(await launch())).toEqual(['first']);
+  });
+});
+
+// Damaged for good: what is stored there now can never be read again.
+const breakFile = (path) => {
+  const broken = files.get(path);
+  const read = RNFetchBlob.fs.readFile;
+  RNFetchBlob.fs.readFile = async (target, ...args) => {
+    if (target !== path || files.get(target) !== broken) {
+      return read(target, ...args);
+    }
+    if (Platform.OS === 'ios') {
+      return '';
+    }
+    throw new Error('EIO');
+  };
+};
+
+const oldSearch = (item) => JSON.stringify({ items: [item] });
+
+describe('reset of a state that can never be read again', () => {
+  let alert;
+
+  const titles = () => alert.mock.calls.map(([title]) => title);
+  const lastButtons = () => alert.mock.calls.at(-1)[2];
+  const press = (text) =>
+    lastButtons()
+      .find((button) => button.text === text)
+      .onPress?.();
+
+  // A launch that cannot read the state and shows the notice.
+  const launchBroken = async () => {
+    await launchLoggedIn();
+    kill();
+    breakFile(ROOT);
+    if (Platform.OS === 'android') {
+      files.set(ROOT_TEMP, JSON.stringify({ searchHistory: oldSearch('x') }));
+    }
+    writes = [];
+    return launch();
+  };
+
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+
+  test.each(['android', 'ios'])(
+    'on %s, this session is saved from then on, and the next start has it',
+    async (os) => {
+      Platform.OS = os;
+      RNFetchBlob.fs.stat = async (path) => ({ size: files.get(path).length });
+      const { store } = await launchBroken();
+      store.dispatch({
+        ...login,
+        payload: { ...login.payload, user: { ...login.payload.user, id: '8' } },
+      });
+      const state = store.getState();
+
+      press(en.savedStateReset);
+      expect(alert).toHaveBeenLastCalledWith(
+        en.savedStateReset,
+        en.savedStateResetConfirm,
+        expect.any(Array),
+      );
+      await tick(5000);
+      expect(writes).toEqual([]);
+      press(en.savedStateReset);
+      // No other change is needed, and the state stays as it is.
+      await tick(500);
+      expect(savedSlice('auth').user.id).toBe('8');
+      expect(savedSlice('searchHistory').items).toEqual([]);
+      expect(store.getState()).toEqual(state);
+      expect(Array.from(files.keys())).toEqual([ROOT]);
+
+      // redux-persist gives up on a load after a minute.
+      await tick(70000);
+      store.dispatch(addSearchHistory('new'));
+      await tick(5000);
+      kill();
+
+      const next = await launch();
+      expect(next.store.getState().auth.user.id).toBe('8');
+      expect(history(next)).toEqual(['new']);
+      expect(titles()).toEqual([en.savedStateLoadError, en.savedStateReset]);
+    },
+  );
+
+  test('nothing changes without a confirmation', async () => {
+    const { store } = await launchBroken();
+    const before = Array.from(files.entries());
+    press(en.ok);
+    press(en.savedStateReset);
+    press(en.cancel);
+    store.dispatch(addSearchHistory('not kept'));
+    await tick(5000);
+    expect(writes).toEqual([]);
+    expect(Array.from(files.entries())).toEqual(before);
+  });
+
+  test('a double tap does not confirm it, and a second confirmation does nothing', async () => {
+    const { store } = await launchBroken();
+    const place = () =>
+      lastButtons().findIndex(({ text }) => text === en.savedStateReset);
+    const firstPlace = place();
+    press(en.savedStateReset);
+    expect(place()).not.toBe(firstPlace);
+
+    press(en.savedStateReset);
+    press(en.savedStateReset);
+    await tick(500);
+    press(en.savedStateReset);
+    await tick(500);
+    expect(savedSlice('searchHistory').items).toEqual([]);
+    expect(writes).toHaveLength(1);
+    store.dispatch(addSearchHistory('new'));
+    await tick(5000);
+    expect(savedSlice('searchHistory').items).toEqual(['new']);
+  });
+
+  test('data of an older version does not come back', async () => {
+    const legacy = new Map([
+      [
+        'persist:root',
+        JSON.stringify({
+          auth: JSON.stringify({ user: { id: '5' } }),
+          searchHistory: oldSearch('v5'),
+        }),
+      ],
+      ['reduxPersist:searchHistory', oldSearch('v4')],
+      ['another key', 'kept'],
+    ]);
+    const legacyStorage = {
+      getAllKeys: async () => Array.from(legacy.keys()),
+      getItem: async (key) => legacy.get(key) ?? null,
+      removeMany: async (keys) => keys.forEach((key) => legacy.delete(key)),
+    };
+    // Records of a migration that is not finished.
+    const pending = '/persistStore/pxviewLegacyMigrationPending';
+    const baseline = '/persistStore/pxviewLegacyMigrationBaseline';
+    files.set(pending, '["persist:root","reduxPersist:searchHistory"]');
+    files.set(baseline, '{"auth":{"user":null}}');
+    const launchWithLegacy = () => launch({ legacyStorage });
+    files.set(ROOT, '{}');
+    breakFile(ROOT);
+
+    await launchWithLegacy();
+    press(en.savedStateReset);
+    press(en.savedStateReset);
+    await tick(5000);
+    expect(Array.from(legacy.keys())).toEqual(['another key']);
+    kill();
+
+    const next = await launchWithLegacy();
+    expect(next.store.getState().auth.user).toBeNull();
+    expect(history(next)).toEqual([]);
+    expect(titles()).toEqual([en.savedStateLoadError, en.savedStateReset]);
+    await tick(5000);
+    expect(Array.from(files.keys())).toEqual([ROOT]);
+  });
+
+  test.each([
+    [
+      'the file cannot be removed',
+      () => {
+        RNFetchBlob.fs.unlink = async () => {
+          throw new Error('EACCES');
+        };
+      },
+    ],
+    [
+      'the new state cannot be written',
+      () => {
+        // redux-persist reports it in development.
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        failWrites = true;
+      },
+    ],
+  ])('the user is told when it failed: %s', async (_name, arrange) => {
+    const { store } = await launchBroken();
+    arrange();
+    press(en.savedStateReset);
+    press(en.savedStateReset);
+    AppState.currentState = 'background';
+    await tick(5000);
+    expect(titles()).toEqual([en.savedStateLoadError, en.savedStateReset]);
+    emitAppState('active');
+    expect(alert).toHaveBeenLastCalledWith(
+      en.savedStateReset,
+      en.savedStateResetError,
+    );
+
+    // As the message says, nothing is saved until the next start.
+    failWrites = false;
+    const before = Array.from(files.entries());
+    store.dispatch(addSearchHistory('not kept'));
+    await tick(5000);
+    expect(Array.from(files.entries())).toEqual(before);
   });
 });
 

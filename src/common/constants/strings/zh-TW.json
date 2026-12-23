@@ -344,5 +344,8 @@
   "collectionExportError": "匯出收藏失敗，請重試",
   "sessionExpiredRelogin": "登入狀態已失效，請重新登入",
   "savedStateLoadError": "無法讀取已儲存的資料",
-  "savedStateLoadErrorInfo": "登入狀態、歷史記錄和設定暫時無法讀取，但並未刪除。為保護這些資料，在完全關閉並重新開啟應用程式之前，任何變更都不會儲存。"
+  "savedStateLoadErrorInfo": "登入狀態、歷史記錄和設定暫時無法讀取，但並未刪除。為保護這些資料，在完全關閉並重新開啟應用程式之前，任何變更都不會儲存。",
+  "savedStateReset": "重設已儲存的資料",
+  "savedStateResetConfirm": "此操作會永久刪除儲存在本裝置上的登入狀態、歷史記錄、閱讀進度、屏蔽清單、收藏庫和設定，且無法復原。Pixiv 帳號上的作品、收藏和關注不受影響。請先嘗試完全關閉並重新開啟應用程式，之後資料往往可以正常讀取。",
+  "savedStateResetError": "無法重設已儲存的資料。在完全關閉並重新開啟應用程式之前，任何變更都不會儲存。"
 }
