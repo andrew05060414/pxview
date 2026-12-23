@@ -45,10 +45,17 @@ export const extractJsonContent = (response) => {
 
 const defaultFetcher = (method, url, headers, body, timeoutMs) => {
   const task = RNFetchBlob.fetch(method, url, headers, body);
+  let timeout;
   const timer = new Promise((resolve, reject) => {
-    setTimeout(() => reject(new Error('LLM request timeout')), timeoutMs);
+    timeout = setTimeout(() => {
+      reject(new Error('LLM request timeout'));
+      // Or the provider goes on with an answer nobody waits for, and bills it.
+      task.cancel();
+    }, timeoutMs);
   });
-  const response = Promise.race([task, timer]);
+  const response = Promise.race([task, timer]).finally(() =>
+    clearTimeout(timeout),
+  );
   response.cancel = () => task.cancel();
   return response;
 };

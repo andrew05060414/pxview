@@ -1,9 +1,15 @@
+import RNFetchBlob from 'react-native-blob-util';
 import {
   buildChatRequest,
   extractJsonContent,
   sendChatRequest,
   buildClassificationMessages,
 } from '../../src/common/helpers/llmClient';
+
+jest.mock('react-native-blob-util', () => ({
+  __esModule: true,
+  default: { fetch: jest.fn() },
+}));
 
 const config = {
   baseUrl: 'https://api.example.com',
@@ -105,5 +111,37 @@ describe('llmClient', () => {
     expect(messages[0].content).toContain('"id":"illust:123"');
     expect(messages[1].content).toContain('illust:123 | Pic');
     expect(messages[1].content).toContain('novel:123 | Story');
+  });
+
+  describe('time limit', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    test('stops the request itself when it takes too long', async () => {
+      const task = new Promise(() => {});
+      task.cancel = jest.fn();
+      RNFetchBlob.fetch.mockReturnValue(task);
+      const response = sendChatRequest(config, [], {}, { timeoutMs: 1000 });
+      const result = expect(response).rejects.toThrow('LLM request timeout');
+      await jest.advanceTimersByTimeAsync(999);
+      expect(task.cancel).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await result;
+      expect(task.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    test('leaves an answered request alone', async () => {
+      const task = Promise.resolve({
+        info: () => ({ status: 200 }),
+        text: () => '{"ok":true}',
+      });
+      task.cancel = jest.fn();
+      RNFetchBlob.fetch.mockReturnValue(task);
+      await expect(
+        sendChatRequest(config, [], {}, { timeoutMs: 1000 }),
+      ).resolves.toEqual({ ok: true });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(task.cancel).not.toHaveBeenCalled();
+    });
   });
 });
