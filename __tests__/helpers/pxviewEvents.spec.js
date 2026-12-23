@@ -50,6 +50,10 @@ function setup() {
     },
     illusts: { 3: { user: 8, title: 'Image' } },
     users: { 4: {} },
+    userProfiles: {
+      5: { user: { id: 5, is_followed: true } },
+      6: { user: { id: 6, is_followed: false } },
+    },
   };
   const dispatch = eventMiddleware(reporter)({
     getState: () => ({ entities }),
@@ -197,4 +201,17 @@ it('keeps events through a long offline period without consuming attempts', asyn
   network({ isConnected: true });
   await settle();
   expect(reporter.snapshot().queue).toEqual([]);
+});
+
+it('does not report changing a follow known only from the profile', async () => {
+  const { reporter, dispatch } = setup();
+  await reporter.configure(true, `${endpoint}/`, 'fixture');
+  dispatch(followUser(5, 'PRIVATE'));
+  dispatch(followUserSuccess(5));
+  await settle();
+  expect(fetch).not.toHaveBeenCalled();
+  dispatch(followUser(6));
+  dispatch(followUserSuccess(6));
+  await settle();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

@@ -28,8 +28,12 @@ export const eventMiddleware =
       const id = payload[field];
       const key = type + ':' + id;
       if (action.type === types.REQUEST) {
-        const item = getState().entities?.[collection]?.[id];
         const follow = types === FOLLOW_USER;
+        const { entities } = getState();
+        // An author opened from a link is only known from the profile.
+        const item =
+          entities?.[collection]?.[id] ??
+          (follow ? entities?.userProfiles?.[id]?.user : undefined);
         const author = follow ? id : item?.user?.id ?? item?.user;
         if (author && !(follow ? item?.is_followed : item?.is_bookmarked)) {
           const tags = payload.tags?.length ? payload.tags : item?.tags;
