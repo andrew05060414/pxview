@@ -5,6 +5,7 @@ import {
   AUTH_LOGOUT,
 } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
+import { isBackendUrlAllowed } from './backendUrl';
 
 const actions = [
   [BOOKMARK_NOVEL, 'novelId', 'novels', 'bookmark_novel'],
@@ -73,6 +74,10 @@ export const eventMiddleware =
 const storageKey = 'pxview.events.v1';
 const defaults = { enabled: false, endpoint: '', queue: [] };
 const silent = () => {};
+const isEndpoint = (url) =>
+  isBackendUrlAllowed(url) &&
+  /^https?:\/\/(?:[\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[^?#\s]*)?$/i.test(url);
+const hostOf = (endpoint) => endpoint.split(/[/:]+/)[1]?.toLowerCase();
 
 export function createReporter() {
   let state = defaults;
@@ -98,6 +103,8 @@ export function createReporter() {
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled || !state.queue.length) return;
+    // Held until the user enters another address.
+    if (!isBackendUrlAllowed(state.endpoint)) return;
     const entry = state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
     const delay = entry.due - Date.now();
     if (!force && delay > 0) {
@@ -196,21 +203,31 @@ export function createReporter() {
         const changed = endpoint !== state.endpoint;
         if (state.tokenUnavailable && secret === undefined)
           throw new Error('Token');
-        if (changed && state.queue.length) throw new Error('queue');
-        if (
-          (enabled || endpoint || secret) &&
-          !/^https?:\/\/[\w.-]+(?::\d+)?(?:\/[^?#\s]*)?$/i.test(endpoint)
-        )
+        // Turning it off has to work with a held address too.
+        const turnOff = !enabled && !changed && !secret;
+        if (!turnOff && (enabled || endpoint || secret) && !isEndpoint(endpoint))
           throw new Error('URL');
+        const held = !!state.endpoint && !isBackendUrlAllowed(state.endpoint);
+        const keepsToken =
+          !changed || (held && hostOf(endpoint) === hostOf(state.endpoint));
+        if (changed && state.queue.length) {
+          // Nothing is sent to a held address, so its queue has to move on.
+          if (!held || !endpoint) throw new Error('queue');
+          // Without the token another host would refuse the queue.
+          if (!keepsToken && token && secret === undefined)
+            throw new Error('Token');
+        }
         const nextToken =
-          secret === undefined && !changed ? token : secret || '';
+          secret === undefined && keepsToken ? token : secret || '';
         if (nextToken && (changed || nextToken !== token))
           await credentials.write(endpoint, nextToken);
         await persist({
           enabled,
           endpoint,
           hasToken: !!nextToken,
-          queue: state.queue,
+          queue: changed
+            ? state.queue.map((row) => ({ ...row, attempts: 0, due: 0 }))
+            : state.queue,
         });
         if ((token || secret === '') && !nextToken)
           await credentials.clear?.().catch(silent);

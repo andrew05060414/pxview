@@ -5,7 +5,8 @@ import { Button, TextInput, useTheme } from 'react-native-paper';
 import BottomInset from '../../components/BottomInset';
 import { connectLocalization } from '../../components/Localization';
 import { setAiSettings } from '../../common/actions/aiSettings';
-import { isHttpsUrl, sendChatRequest } from '../../common/helpers/llmClient';
+import { isBackendUrlAllowed } from '../../common/helpers/backendUrl';
+import { sendChatRequest } from '../../common/helpers/llmClient';
 import { globalStyleVariables } from '../../styles';
 
 const styles = StyleSheet.create({
@@ -34,8 +35,8 @@ const AISettings = ({ i18n }) => {
 
   const handleOnPressSave = () => {
     const url = baseUrl.trim();
-    if (url && !isHttpsUrl(url)) {
-      Alert.alert(i18n.aiSettingsTitle, i18n.aiSettingsHttpsRequired);
+    if (url && !isBackendUrlAllowed(url)) {
+      Alert.alert(i18n.aiSettingsTitle, i18n.backendUrlNotAllowed);
       return;
     }
     dispatch(

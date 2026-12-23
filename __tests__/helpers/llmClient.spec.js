@@ -31,29 +31,39 @@ describe('llmClient', () => {
   });
 
   test.each([
-    'http://192.168.1.2:11434',
-    'HTTP://api.example.com/v1',
+    'http://api.example.com/v1',
+    'HTTP://8.8.8.8:11434',
+    'http://192.168.1.2@api.example.com',
     'api.example.com',
     '',
     undefined,
   ])('never sends the API key to the address %s', (baseUrl) => {
     RNFetchBlob.fetch.mockClear();
     expect(() => sendChatRequest({ ...config, baseUrl }, [], {})).toThrow(
-      en.aiSettingsHttpsRequired,
+      en.backendUrlNotAllowed,
     );
     expect(RNFetchBlob.fetch).not.toHaveBeenCalled();
   });
 
-  test('does not pass the API key on when the server redirects', async () => {
-    RNFetchBlob.fetch.mockResolvedValueOnce({
-      info: () => ({ status: 307 }),
-      text: () => '',
-    });
-    await expect(sendChatRequest(config, [], {})).rejects.toThrow(/status 307/);
-    expect(RNFetchBlob.config).toHaveBeenLastCalledWith({
-      followRedirect: false,
-    });
-  });
+  test.each(['http://192.168.1.2:11434', 'https://api.example.com'])(
+    'does not pass the API key on when the server %s redirects',
+    async (baseUrl) => {
+      RNFetchBlob.config.mockClear();
+      RNFetchBlob.fetch.mockResolvedValueOnce({
+        info: () => ({ status: 307 }),
+        text: () => '',
+      });
+      await expect(
+        sendChatRequest({ ...config, baseUrl }, [], {}),
+      ).rejects.toThrow(/status 307/);
+      expect(RNFetchBlob.fetch.mock.lastCall[1]).toBe(
+        `${baseUrl}/v1/chat/completions`,
+      );
+      expect(RNFetchBlob.config.mock.calls).toEqual([
+        [{ followRedirect: false }],
+      ]);
+    },
+  );
 
   test('request body includes model, messages and defaults', () => {
     const messages = [{ role: 'user', content: 'hi' }];

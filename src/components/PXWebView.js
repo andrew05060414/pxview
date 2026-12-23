@@ -82,8 +82,11 @@ class PXWebView extends Component {
     }
 
     const normalizedUrl = url.toLowerCase();
+    // An http page opens in the browser, which shows that it is not secure. The
+    // Android network security config would let it load here. iOS also asks
+    // about the frames of a page, those must not open the browser.
     const isWebUrl =
-      normalizedUrl.startsWith('http://') ||
+      (normalizedUrl.startsWith('http://') && request.isTopFrame === false) ||
       normalizedUrl.startsWith('https://') ||
       normalizedUrl.startsWith('about:blank') ||
       normalizedUrl.startsWith('data:');

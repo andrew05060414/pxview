@@ -1,2 +1,3 @@
 "NSPhotoLibraryUsageDescription"="PxView R need access to your photo library to save images";
 "NSPhotoLibraryAddUsageDescription"="PxView R need access to your photo library to save images";
+"NSLocalNetworkUsageDescription"="PxView R uses the local network to connect to the AI or PXRead server that you enter";
