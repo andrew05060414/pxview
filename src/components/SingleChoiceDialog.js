@@ -1,5 +1,5 @@
 import React, { Component } from 'react';
-import { ScrollView, View, StyleSheet, Modal } from 'react-native';
+import { ScrollView, View, StyleSheet } from 'react-native';
 import {
   Subheading,
   Button,
@@ -8,6 +8,7 @@ import {
   TouchableRipple,
 } from 'react-native-paper';
 import { connectLocalization } from './Localization';
+import ScreenModal from './ScreenModal';
 import withWindowWidth from './withWindowWidth';
 import { globalStyleVariables } from '../styles';
 
@@ -101,7 +102,7 @@ class SingleChoiceDialog extends Component {
     const maxDialogHeight =
       (windowHeight || globalStyleVariables.getWindowHeight()) - 200;
     return (
-      <Modal
+      <ScreenModal
         animationType="fade"
         transparent
         visible={visible}
@@ -145,7 +146,7 @@ class SingleChoiceDialog extends Component {
             )}
           </Dialog.Actions>
         </Dialog>
-      </Modal>
+      </ScreenModal>
     );
   }
 }

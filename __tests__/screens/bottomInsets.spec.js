@@ -62,7 +62,13 @@ describe('screens whose main button is at the bottom', () => {
     ],
   ])('%s keeps it above the navigation bar', (_name, load, params) => {
     const Screen = load();
-    const root = render(<Screen user={{}} route={{ key: 'route', params }} />);
+    const root = render(
+      <Screen
+        user={{}}
+        navigation={{ addListener: () => () => {} }}
+        route={{ key: 'route', params }}
+      />,
+    );
     // The SafeAreaView of react-native is an ordinary View on Android.
     const safeArea = root.findByType(SafeAreaView);
     expect(safeArea.props.edges).toContain('bottom');

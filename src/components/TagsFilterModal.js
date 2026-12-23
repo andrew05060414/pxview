@@ -4,11 +4,11 @@ import {
   StyleSheet,
   FlatList,
   TouchableWithoutFeedback,
-  Modal,
 } from 'react-native';
 import { withTheme, Text } from 'react-native-paper';
 import { connectLocalization } from './Localization';
 import PXTouchable from './PXTouchable';
+import ScreenModal from './ScreenModal';
 import { globalStyleVariables } from '../styles';
 
 const styles = StyleSheet.create({
@@ -82,7 +82,7 @@ class TagsFilterModal extends Component {
       theme,
     } = this.props;
     return (
-      <Modal
+      <ScreenModal
         animationType="fade"
         transparent
         visible={isOpen}
@@ -113,7 +113,7 @@ class TagsFilterModal extends Component {
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
-      </Modal>
+      </ScreenModal>
     );
   }
 }

@@ -35,7 +35,7 @@ import * as browsingHistoryIllustsActionCreators from '../../common/actions/brow
 import * as muteUsersActionCreators from '../../common/actions/muteUsers';
 import * as illustDetailActionCreators from '../../common/actions/illustDetail';
 import getIndexAfterListUpdate from '../../common/helpers/detailIndex';
-import { makeGetDetailItem } from '../../common/selectors';
+import { isHiddenByMute, makeGetDetailItem } from '../../common/selectors';
 import { SCREENS } from '../../common/constants';
 import { globalStyleVariables, globalStyles } from '../../styles';
 
@@ -212,10 +212,16 @@ class Detail extends Component {
       parentListKey,
       items: prevItems,
       index,
+      isHidden,
       navigation: { setParams },
     } = this.props;
-    // keep showing the work when nothing is left to go to
-    if (parentListKey === listKey && items.length) {
+    if (parentListKey !== listKey) {
+      return;
+    }
+    // A reloaded list has only its first page at first. Leave the work only
+    // when it was muted, and only when something is left to go to.
+    const isListed = items.some(({ id }) => id === prevItems[index].id);
+    if (isListed || (isHidden && items.length)) {
       setParams({
         items,
         index: getIndexAfterListUpdate(prevItems, index, items),
@@ -563,6 +569,7 @@ export default withWindowWidth(
               illustDetail: id ? state.illustDetail[id] : undefined, // get illustDetail from api if load from deep link
               item,
               isMuteUser,
+              isHidden: isHiddenByMute(state, item),
               isFromDeepLink: !!id,
               items,
               index,

@@ -37,7 +37,7 @@ import * as muteUsersActionCreators from '../../common/actions/muteUsers';
 import * as novelDetailActionCreators from '../../common/actions/novelDetail';
 import getIndexAfterListUpdate from '../../common/helpers/detailIndex';
 import buildNovelShareOptions from '../../common/helpers/novelShare';
-import { makeGetDetailNovelItem } from '../../common/selectors';
+import { isHiddenByMute, makeGetDetailNovelItem } from '../../common/selectors';
 import { SCREENS } from '../../common/constants';
 import { globalStyles, globalStyleVariables } from '../../styles';
 
@@ -207,10 +207,16 @@ class NovelDetail extends Component {
       parentListKey,
       items: prevItems,
       index,
+      isHidden,
       navigation: { setParams },
     } = this.props;
-    // keep showing the work when nothing is left to go to
-    if (parentListKey === listKey && items.length) {
+    if (parentListKey !== listKey) {
+      return;
+    }
+    // A reloaded list has only its first page at first. Leave the work only
+    // when it was muted, and only when something is left to go to.
+    const isListed = items.some(({ id }) => id === prevItems[index].id);
+    if (isListed || (isHidden && items.length)) {
       setParams({
         items,
         index: getIndexAfterListUpdate(prevItems, index, items),
@@ -559,6 +565,7 @@ export default withWindowWidth(
                 novelDetail: id ? state.novelDetail[id] : undefined, // get novelDetail from api if load from deep link
                 item,
                 isMuteUser,
+                isHidden: isHiddenByMute(state, item),
                 isFromDeepLink: !!id,
                 items,
                 index,

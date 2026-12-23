@@ -77,6 +77,15 @@ class UgoiraViewTouchable extends Component {
       ugoiraMeta.item.frames.length
     ) {
       this.downloadZip();
+    } else if (
+      ugoiraMeta &&
+      ugoiraMeta !== prevUgoiraMeta &&
+      !ugoiraMeta.loading &&
+      !ugoiraMeta.item
+    ) {
+      // failed: show the play button again, so that the next tap can retry
+      // eslint-disable-next-line react/no-did-update-set-state
+      this.setState({ isStartPlaying: false });
     }
   }
 
