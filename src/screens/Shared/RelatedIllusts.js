@@ -120,7 +120,7 @@ class RelatedIllusts extends Component {
       <IllustList
         data={{ ...relatedIllusts, items }}
         listKey={listKey}
-        loadMoreItems={this.loadMoreItem}
+        loadMoreItems={this.loadMoreItems}
         onRefresh={this.handleOnRefresh}
       />
     );
