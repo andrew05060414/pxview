@@ -23,10 +23,13 @@ const TrendingNovelTags = ({ onPressSearchHistoryItem }) => {
   useScrollToTop(ref);
 
   useEffect(() => {
-    if (!trendingNovelTags.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!trendingNovelTags.loaded && !trendingNovelTags.loading) {
       dispatch(clearTrendingNovelTags());
       dispatch(fetchTrendingNovelTags());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, trendingNovelTags.loaded]);
 
   const handleOnRefresh = () => {

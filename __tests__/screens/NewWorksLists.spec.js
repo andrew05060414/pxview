@@ -1,6 +1,6 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { FlatList } from 'react-native';
+import { FlatList, RefreshControl } from 'react-native';
 import { Provider } from 'react-redux';
 import { applyMiddleware, createStore } from 'redux';
 import createSagaMiddleware from 'redux-saga';
@@ -8,6 +8,8 @@ import createSagaMiddleware from 'redux-saga';
 jest.mock('react-native-paper', () => ({
   useTheme: () => ({ colors: { background: '#000000' } }),
   withTheme: (Component) => Component,
+  Text: 'Text',
+  Caption: 'Caption',
 }));
 jest.mock('@react-navigation/native', () => {
   const state = { key: 'tabs' };
@@ -20,6 +22,12 @@ jest.mock('@react-navigation/native', () => {
 jest.mock('react-native-offline', () => ({ reducer: (state = {}) => state }));
 jest.mock('../../src/common/helpers/i18n', () => ({ getLanguage: () => 'en' }));
 jest.mock('../../src/components/IllustItem', () => 'IllustItem');
+jest.mock('../../src/components/NovelItem', () => 'NovelItem');
+jest.mock('../../src/components/SearchHistory', () => 'SearchHistory');
+jest.mock(
+  '../../src/containers/FollowButtonContainer',
+  () => 'FollowButtonContainer',
+);
 jest.mock('../../src/common/helpers/apiClient', () => ({
   __esModule: true,
   default: { illustNew: jest.fn(), requestUrl: jest.fn() },
@@ -27,9 +35,21 @@ jest.mock('../../src/common/helpers/apiClient', () => ({
 
 import rootReducer from '../../src/common/reducers';
 import pixiv from '../../src/common/helpers/apiClient';
-import { NEW_ILLUSTS } from '../../src/common/constants/actionTypes';
+import * as actionTypes from '../../src/common/constants/actionTypes';
 import { watchFetchNewIllusts } from '../../src/common/sagas/newIllusts';
+import FollowingUserIllusts from '../../src/screens/NewWorks/FollowingUserIllusts';
+import FollowingUserNovels from '../../src/screens/NewWorks/FollowingUserNovels';
+import MyPixivIllusts from '../../src/screens/NewWorks/MyPixivIllusts';
+import MyPixivNovels from '../../src/screens/NewWorks/MyPixivNovels';
 import NewIllusts from '../../src/screens/NewWorks/NewIllusts';
+import NewMangas from '../../src/screens/NewWorks/NewMangas';
+import NewNovels from '../../src/screens/NewWorks/NewNovels';
+import RecommendedUsers from '../../src/screens/Shared/RecommendedUsers';
+import TrendingIllustTags from '../../src/screens/Trending/TrendingIllustTags';
+import TrendingNovelTags from '../../src/screens/Trending/TrendingNovelTags';
+import TrendingRecommendedUsers from '../../src/screens/Trending/TrendingRecommendedUsers';
+
+const { NEW_ILLUSTS } = actionTypes;
 
 const flush = () => act(async () => {});
 
@@ -120,6 +140,84 @@ describe('failed requests on New works', () => {
     await flush();
     expect(pixiv.illustNew).toHaveBeenCalledTimes(2);
     expect(tree.root.findByType(FlatList).props.data).toHaveLength(1);
+    act(() => tree.unmount());
+  });
+});
+
+describe.each([
+  ['FollowingUserIllusts', FollowingUserIllusts, 'FOLLOWING_USER_ILLUSTS'],
+  ['FollowingUserNovels', FollowingUserNovels, 'FOLLOWING_USER_NOVELS'],
+  ['MyPixivIllusts', MyPixivIllusts, 'MY_PIXIV_ILLUSTS'],
+  ['MyPixivNovels', MyPixivNovels, 'MY_PIXIV_NOVELS'],
+  ['NewIllusts', NewIllusts, 'NEW_ILLUSTS'],
+  ['NewMangas', NewMangas, 'NEW_MANGAS'],
+  ['NewNovels', NewNovels, 'NEW_NOVELS'],
+  ['RecommendedUsers', RecommendedUsers, 'RECOMMENDED_USERS'],
+  ['TrendingRecommendedUsers', TrendingRecommendedUsers, 'RECOMMENDED_USERS'],
+  ['TrendingIllustTags', TrendingIllustTags, 'TRENDING_ILLUST_TAGS'],
+  ['TrendingNovelTags', TrendingNovelTags, 'TRENDING_NOVEL_TAGS'],
+])('pull to refresh on %s', (_name, Screen, typeName) => {
+  const types = actionTypes[typeName];
+
+  it('sends one request and keeps showing the refresh indicator', async () => {
+    const { store, actions } = createTestStore();
+    const requests = () => actions.filter(({ type }) => type === types.REQUEST);
+    const renderEmpty = jest.fn(() => null);
+    const tree = await mount(
+      store,
+      <Screen active options={{}} renderEmpty={renderEmpty} />,
+    );
+    expect(requests()).toHaveLength(1);
+    await act(async () =>
+      store.dispatch({
+        type: types.SUCCESS,
+        payload: { items: [], nextUrl: null },
+      }),
+    );
+    expect(requests()).toHaveLength(1);
+
+    actions.length = 0;
+    renderEmpty.mockClear();
+    await act(async () =>
+      tree.root.findByType(RefreshControl).props.onRefresh(),
+    );
+    expect(requests()).toHaveLength(1);
+    expect(tree.root.findByType(RefreshControl).props.refreshing).toBe(true);
+    expect(renderEmpty).not.toHaveBeenCalled();
+
+    await act(async () => store.dispatch({ type: types.FAILURE }));
+    expect(requests()).toHaveLength(1);
+    expect(tree.root.findByType(RefreshControl).props.refreshing).toBe(false);
+    act(() => tree.unmount());
+  });
+});
+
+describe.each([
+  ['illusts', FollowingUserIllusts, actionTypes.FOLLOWING_USER_ILLUSTS],
+  ['novels', FollowingUserNovels, actionTypes.FOLLOWING_USER_NOVELS],
+])('visibility filter of followed users\' %s', (_name, Screen, types) => {
+  it('sends one request per filter, also while one is running', async () => {
+    const { store, actions } = createTestStore();
+    const tree = await mount(store, <Screen options={{ restrict: 'all' }} />);
+    const change = (restrict) =>
+      act(async () =>
+        tree.update(
+          <Provider store={store}>
+            <Screen options={{ restrict }} />
+          </Provider>,
+        ),
+      );
+    await change('private');
+    await act(async () =>
+      store.dispatch({ type: types.SUCCESS, payload: { items: [] } }),
+    );
+    await change('public');
+
+    expect(
+      actions
+        .filter(({ type }) => type === types.REQUEST)
+        .map(({ payload }) => payload.options.restrict),
+    ).toEqual(['all', 'private', 'public']);
     act(() => tree.unmount());
   });
 });

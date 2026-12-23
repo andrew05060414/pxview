@@ -22,10 +22,13 @@ const TrendingRecommendedUsers = ({ onPressSearchHistoryItem }) => {
   useScrollToTop(ref);
 
   useEffect(() => {
-    if (!recommendedUsers.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!recommendedUsers.loaded && !recommendedUsers.loading) {
       dispatch(clearRecommendedUsers());
       dispatch(fetchRecommendedUsers());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, recommendedUsers.loaded]);
 
   const loadMoreItems = () => {

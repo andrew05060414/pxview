@@ -101,6 +101,27 @@ describe('failed user list recovery', () => {
   );
 });
 
+describe('refreshing a novel list', () => {
+  const refreshing = { ...failedListData, loading: true, refreshing: true };
+
+  it('shows the refresh indicator, or the loader in a nested preview', () => {
+    let tree;
+    act(() => {
+      tree = renderer.create(<NovelList {...listProps} data={refreshing} />);
+    });
+    expect(tree.root.findAllByType(FlatList)).toHaveLength(1);
+
+    act(() =>
+      tree.update(<NovelList {...listProps} data={refreshing} maxItems={10} />),
+    );
+    expect(tree.root.findAllByType(FlatList)).toHaveLength(0);
+    expect(tree.root.findAllByProps({ testID: 'loader-dot' })).not.toHaveLength(
+      0,
+    );
+    act(() => tree.unmount());
+  });
+});
+
 describe('failed "load more"', () => {
   const VIEWPORT = 600;
   const FOOTER = 30;

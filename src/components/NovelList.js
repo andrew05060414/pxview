@@ -127,7 +127,9 @@ export class NovelList extends Component {
       theme,
       innerRef,
     } = this.props;
-    const isInitialLoading = !loaded && loading;
+    // A preview (maxItems) sits inside another list and has no refresh control
+    // of its own that could show a running refresh.
+    const isInitialLoading = !loaded && loading && (!refreshing || !!maxItems);
     return (
       <View
         style={[
@@ -158,7 +160,8 @@ export class NovelList extends Component {
             onEndReachedThreshold={onEndReachedThreshold || 0.1}
             onEndReached={loadMoreItems}
             contentContainerStyle={styles.contentContainer}
-            ListEmptyComponent={renderEmpty}
+            // a refresh empties the list before the new items arrive
+            ListEmptyComponent={loading ? null : renderEmpty}
             ListHeaderComponent={renderHeader}
             ListFooterComponent={this.renderFooter}
             ItemSeparatorComponent={this.renderSeparator}

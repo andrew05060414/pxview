@@ -137,7 +137,10 @@ export class IllustList extends Component {
   };
 
   renderEmpty = () => {
-    const { renderEmpty } = this.props;
+    const {
+      data: { loading },
+      renderEmpty,
+    } = this.props;
     // if (!isConnected) {
     //   // todo
     //   return (
@@ -154,7 +157,8 @@ export class IllustList extends Component {
     //     />
     //   );
     // }
-    if (renderEmpty) {
+    // A refresh empties the list before the new items arrive.
+    if (renderEmpty && !loading) {
       return renderEmpty();
     }
     return null;
@@ -174,7 +178,7 @@ export class IllustList extends Component {
       theme,
       innerRef,
     } = this.props;
-    const isInitialLoading = !loaded && loading;
+    const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
         style={[

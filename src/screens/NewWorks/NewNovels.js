@@ -20,10 +20,13 @@ const NewNovels = (props) => {
   useScrollToTop(active ? scrollableRef : dummyRef);
 
   useEffect(() => {
-    if (!newNovels.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!newNovels.loaded && !newNovels.loading) {
       dispatch(clearNewNovels());
       dispatch(fetchNewNovels());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, newNovels.loaded]);
 
   const loadMoreItems = () => {

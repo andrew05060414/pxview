@@ -81,7 +81,7 @@ const SimpleUserList = ({
     ) : null;
   };
 
-  const isInitialLoading = !loaded && loading;
+  const isInitialLoading = !loaded && loading && !refreshing;
   return (
     <View
       style={[

@@ -157,7 +157,7 @@ class UserList extends Component {
       innerRef,
       windowWidth,
     } = this.props;
-    const isInitialLoading = !loaded && loading;
+    const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
         style={[styles.container, { backgroundColor: theme.colors.background }]}
