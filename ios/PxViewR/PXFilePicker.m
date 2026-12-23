@@ -4,7 +4,7 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTUtils.h>
 
-@interface PXFilePicker : NSObject <RCTBridgeModule, UIDocumentPickerDelegate>
+@interface PXFilePicker : NSObject <RCTBridgeModule, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, copy) RCTPromiseResolveBlock pendingResolve;
 @property (nonatomic, copy) RCTPromiseRejectBlock pendingReject;
 @property (nonatomic, assign) BOOL isExporting;
@@ -57,6 +57,7 @@ RCT_EXPORT_METHOD(pickJsonFile:(RCTPromiseResolveBlock)resolve
         initForOpeningContentTypes:@[UTTypeJSON, UTTypePlainText]
                             asCopy:YES];
     picker.delegate = self;
+    picker.presentationController.delegate = self;
     picker.allowsMultipleSelection = NO;
     [presenter presentViewController:picker animated:YES completion:nil];
   });
@@ -115,6 +116,7 @@ RCT_EXPORT_METHOD(saveTextFile:(NSString *)fileName
     UIDocumentPickerViewController *picker =
       [[UIDocumentPickerViewController alloc] initForExportingURLs:@[tempFileURL] asCopy:YES];
     picker.delegate = self;
+    picker.presentationController.delegate = self;
     [presenter presentViewController:picker animated:YES completion:nil];
   });
 }
@@ -171,6 +173,18 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
+{
+  [self cancelPending];
+}
+
+// Closing the sheet with a swipe does not always count as cancelled. Without
+// this the picker would stay "open" and refuse every later export or import.
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController
+{
+  [self cancelPending];
+}
+
+- (void)cancelPending
 {
   RCTPromiseResolveBlock resolve = self.pendingResolve;
   self.pendingResolve = nil;
