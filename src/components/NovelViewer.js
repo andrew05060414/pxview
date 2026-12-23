@@ -740,9 +740,6 @@ class NovelPage extends PureComponent {
     this.listRef = React.createRef();
     this.pillRef = React.createRef();
     this.scrollIndicatorRef = React.createRef();
-    this.scrollY = 0;
-    this.contentHeight = 0;
-    this.containerHeight = 0;
     this.touchStartX = 0;
     this.touchStartY = 0;
     this.touchStartTime = 0;
@@ -751,40 +748,20 @@ class NovelPage extends PureComponent {
     this.isModalDragging = false;
     this.prefetchedImageIds = new Set();
     this.estimatedHeights = this.computeEstimatedHeights(props);
-    this.highestRenderedIndex = Math.min(
-      Math.max(0, (props.blocks ? props.blocks.length : 0) - 1),
-      INITIAL_NUM_TO_RENDER - 1,
-    );
-    // Layouts of the blocks in the coordinates of the scroll offset.
-    this.blockLayouts = [];
-    // How many blocks from the start on have been measured.
-    this.measuredCount = 0;
-    // The place that is kept at the top edge, whatever changes its size. Null
-    // while the reader moves the text.
-    this.anchor = limitPosition(props.openPosition, this.getBlockCount());
-    this.reportedPosition = this.anchor;
-    this.isAnchorReached = isTopOfPage(this.anchor);
     this.isAnchorUpdateQueued = false;
     this.anchorTimer = null;
     this.restoreTimer = null;
     this.releaseTimer = null;
     this.settleTimer = null;
-    this.isDragging = false;
-    this.hasMomentum = false;
     this.modalTarget = null;
     this.isIndexScrollShifted = false;
-    // Whether scrollY is from an event, and not what the slider asked for.
-    this.isScrollYReported = true;
-    // The offset in the last scroll event, which is all that the list knows.
-    this.listScrollY = 0;
+    this.startList(props.openPosition);
     this.state = {
       modalOpen: false,
       modalDragging: false,
       modalThumbTop: 0,
-      isRestoring: !this.isAnchorReached,
-      numToRender: this.isAnchorReached
-        ? INITIAL_NUM_TO_RENDER
-        : Math.min(this.getNumToRestore(), RESTORE_BATCH_SIZE),
+      listKey: 0,
+      ...this.getStartState(),
     };
   }
 
@@ -794,20 +771,17 @@ class NovelPage extends PureComponent {
       'change',
       this.handleAppStateChange,
     );
-    if (this.state.isRestoring) {
-      this.restoreTimer = setTimeout(
-        this.handleRestoreTimeout,
-        RESTORE_TIME_LIMIT,
-      );
-    }
+    this.startRestoreTimer();
   }
 
   componentDidUpdate(prevProps) {
-    if (
-      this.props.blocks !== prevProps.blocks ||
+    const isTextResized =
       this.props.fontSize !== prevProps.fontSize ||
       this.props.lineHeight !== prevProps.lineHeight ||
-      this.props.maxWidth !== prevProps.maxWidth ||
+      this.props.maxWidth !== prevProps.maxWidth;
+    if (
+      isTextResized ||
+      this.props.blocks !== prevProps.blocks ||
       this.props.embeddedImages !== prevProps.embeddedImages
     ) {
       this.estimatedHeights = this.computeEstimatedHeights(this.props);
@@ -827,7 +801,11 @@ class NovelPage extends PureComponent {
           this.anchor = limitPosition(this.anchor, this.getBlockCount());
         }
       }
-      this.syncPercentPill();
+      if (isTextResized) {
+        this.restartList();
+      } else {
+        this.syncPercentPill();
+      }
     }
     const { openPosition } = this.props;
     if (openPosition && openPosition !== prevProps.openPosition) {
@@ -840,10 +818,16 @@ class NovelPage extends PureComponent {
   componentWillUnmount() {
     this.reportPosition();
     this.appStateSubscription.remove();
+    this.clearTimers();
+  }
+
+  clearTimers() {
     clearTimeout(this.anchorTimer);
     clearTimeout(this.restoreTimer);
     clearTimeout(this.releaseTimer);
     clearTimeout(this.settleTimer);
+    this.anchorTimer = null;
+    this.releaseTimer = null;
   }
 
   getBlockCount() {
@@ -924,6 +908,66 @@ class NovelPage extends PureComponent {
   }
 
   // --- Reading place ---
+  // For a list that is about to be mounted, and is to open at `position`.
+  startList(position) {
+    this.scrollY = 0;
+    this.contentHeight = 0;
+    this.containerHeight = 0;
+    this.highestRenderedIndex = Math.min(
+      Math.max(0, this.getBlockCount() - 1),
+      INITIAL_NUM_TO_RENDER - 1,
+    );
+    // Layouts of the blocks in the coordinates of the scroll offset.
+    this.blockLayouts = [];
+    // How many blocks from the start on have been measured.
+    this.measuredCount = 0;
+    // The place that is kept at the top edge, whatever changes its size. Null
+    // while the reader moves the text.
+    this.anchor = limitPosition(position, this.getBlockCount());
+    this.reportedPosition = this.anchor;
+    this.isAnchorReached = isTopOfPage(this.anchor);
+    this.isDragging = false;
+    this.hasMomentum = false;
+    // Whether scrollY is from an event, and not what the slider asked for.
+    this.isScrollYReported = true;
+    // The offset in the last scroll event, which is all that the list knows.
+    this.listScrollY = 0;
+  }
+
+  getStartState() {
+    return {
+      isRestoring: !this.isAnchorReached,
+      numToRender: this.isAnchorReached
+        ? INITIAL_NUM_TO_RENDER
+        : Math.min(this.getNumToRestore(), RESTORE_BATCH_SIZE),
+    };
+  }
+
+  // The list keeps the heights of the blocks that it no longer renders, and
+  // finds the blocks on the screen with them. Once all text has another size
+  // that leads to other blocks, and the screen can stay empty. So the page is
+  // opened again at its place, with a new list.
+  restartList() {
+    this.reportPosition();
+    this.clearTimers();
+    this.setScrollIndicatorDragging(false);
+    this.startList(this.reportedPosition);
+    this.setState(
+      ({ listKey }) => ({ listKey: listKey + 1, ...this.getStartState() }),
+      () => this.startRestoreTimer(),
+    );
+  }
+
+  startRestoreTimer() {
+    clearTimeout(this.restoreTimer);
+    if (this.state.isRestoring) {
+      this.restoreTimer = setTimeout(
+        this.handleRestoreTimeout,
+        RESTORE_TIME_LIMIT,
+      );
+    }
+  }
+
   // Also blocks below the place, so that it can get to the top edge.
   getNumToRestore() {
     return Math.min(
@@ -1622,11 +1666,12 @@ class NovelPage extends PureComponent {
 
   renderPage() {
     const { blocks } = this.props;
-    const { isRestoring, numToRender } = this.state;
+    const { isRestoring, listKey, numToRender } = this.state;
 
     return (
       <View style={{ flex: 1 }}>
         <FlatList
+          key={listKey}
           ref={this.listRef}
           style={isRestoring ? [styles.list, styles.hidden] : styles.list}
           contentContainerStyle={styles.container}

@@ -676,6 +676,64 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     },
   );
 
+  // The list keeps the old heights of the blocks that it no longer renders.
+  test.each([
+    ['larger text', {}, { fontSize: 18 }, null],
+    ['more space between the lines', {}, { lineHeight: 2 }, null],
+    ['folding', { width: 700, height: 740 }, null, {}],
+  ])(
+    'stays at the top edge far down in a novel: %s',
+    async (_name, startSize, settings, size) => {
+      await setWindow(startSize);
+      const progress = { [NOVEL_ID]: { page: 0, block: 25, offset: 0.4 } };
+      const store = makeStore({ text: makeText(60000), progress });
+      await setSettings(store, { fontSize: 14, lineHeight: 1.2 });
+      const reader = openReader(store);
+      await reader.run(2000);
+      // Heights of the blocks behind the place are known too.
+      await reader.fling(6000);
+      await reader.fling(-6000);
+      await reader.run(1000);
+      const place = reader.getPlace();
+      expect(place.block).toBeGreaterThan(20);
+      const { length } = store.saves;
+      reader.shown.length = 0;
+
+      await (settings ? setSettings(store, settings) : setWindow(size));
+      await reader.run(2000);
+      expect(reader.shown.length).toBeGreaterThan(100);
+      reader.shown.forEach((shown) => {
+        expect(shown.block).toBe(place.block);
+        expect(shown.offset).toBeCloseTo(place.offset, 2);
+      });
+      expect(reader.isIndicatorShown()).toBe(false);
+      await reader.close();
+      expect(store.saves).toHaveLength(length);
+    },
+  );
+
+  test('stays at the top edge when the window changes in a scroll', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = openReader(store);
+    await reader.run(300);
+    await reader.beginDrag();
+    await reader.move(4000);
+    await reader.run(100);
+    await reader.move(20, 1);
+    const place = reader.getPlace();
+    // The finger is off the text then, and its last events never come.
+    await setWindow({ width: 700, height: 740 });
+    await reader.run(1000);
+    expect(reader.getPlace().block).toBe(place.block);
+    expect(reader.getPlace().offset).toBeCloseTo(place.offset, 2);
+    expectSaved(store, reader.getPlace());
+    await reader.drag(500);
+    await reader.run(300);
+    expect(reader.getPlace()).not.toEqual(place);
+    expectSaved(store, reader.getPlace());
+    await reader.close();
+  });
+
   test('does not move when a picture above it gets its size late', async () => {
     const text = `${makeText(4000)}[uploadedimage:1]${makeText(
       4000,
