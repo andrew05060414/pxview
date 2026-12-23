@@ -1056,6 +1056,22 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     await reader.close();
   });
 
+  test('keeps the saved place after a touch on a page that hardly scrolls', async () => {
+    const { progress, store, reader } = openIgnoringNativeRestore({
+      text: makeText(552),
+      place: { page: 0, block: 0, offset: 0.5 },
+    });
+    await reader.run(RESTORE_TIME_LIMIT + 1000);
+    const { contentHeight, containerHeight } = reader.device.getList(reader.getPage());
+    expect(contentHeight - containerHeight).toBeGreaterThan(0);
+    expect(contentHeight - containerHeight).toBeLessThan(24);
+    await reader.drag(0);
+    await reader.drag(12);
+    await reader.run(300);
+    await reader.close();
+    expect(store.getState().readingProgress).toEqual(progress);
+  });
+
   test('saves a fling whose finger moved less than two pixels', async () => {
     const { store, reader } = openIgnoringNativeRestore();
     await reader.run(RESTORE_TIME_LIMIT + 1000);

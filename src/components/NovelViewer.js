@@ -454,6 +454,8 @@ const LIST_CHECK_DELAY = 500;
 const MAX_LIST_REPAIRS = 3;
 const SCROLL_SETTLE_DELAY = 150;
 const ANCHOR_TOLERANCE = 2;
+// Shorter scrolls after a failed restore can be an accidental touch.
+const MIN_READING_DISTANCE = 40;
 // Longer than the scrollEventThrottle, so that the retry sends a scroll event.
 const ANCHOR_RETRY_DELAY = 80;
 // About as long as RESTORE_TIME_LIMIT. The UI thread of a slow Android device
@@ -1324,14 +1326,14 @@ class NovelPage extends PureComponent {
     const motion = this.recoveryMotion;
     const y = e?.nativeEvent?.contentOffset?.y;
     if (!this.unconfirmedPlace || motion.lastY === null ||
-        !Number.isFinite(y) || !(this.containerHeight > 0)) return;
+        !Number.isFinite(y) || !(this.containerHeight > 0) ||
+        !(this.contentHeight > 0)) return;
     motion.travel += y - motion.lastY;
     motion.lastY = y;
-    // A page can be too short to ever scroll by a whole screen.
-    if (
-      Math.abs(motion.travel) >=
-      Math.min(this.containerHeight, this.getScrollable() / 2)
-    ) {
+    // A page can be too short to ever scroll by a whole screen. One that hardly
+    // scrolls shows all of its text anyway, so a touch there changes nothing.
+    const distance = Math.min(this.containerHeight, this.getScrollable() / 2);
+    if (Math.abs(motion.travel) >= Math.max(distance, MIN_READING_DISTANCE)) {
       this.unconfirmedPlace = null;
     }
   }
