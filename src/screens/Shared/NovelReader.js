@@ -147,12 +147,18 @@ class NovelReader extends Component {
   handleOnPressPageLink = (page) => {
     const { novelReadingDirection, parsedNovelText } = this.props;
     const parsedPage = parseInt(page, 10);
-    this.setState({
-      index:
-        novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-          ? parsedNovelText.length - parsedPage
-          : parsedPage - 1,
-    });
+    if (Number.isNaN(parsedPage)) {
+      return;
+    }
+    const targetPage = Math.min(
+      Math.max(parsedPage, 1),
+      parsedNovelText.length,
+    );
+    this.handleOnIndexChange(
+      novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
+        ? parsedNovelText.length - targetPage
+        : targetPage - 1,
+    );
   };
 
   handleOnPressOpenSettings = () => {
