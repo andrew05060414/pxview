@@ -1,7 +1,7 @@
 import { applyMiddleware, combineReducers, createStore } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import pixiv from '../../src/common/helpers/apiClient';
-import { RANKING_FOR_UI } from '../../src/common/constants';
+import { FOLLOWING_TYPES, RANKING_FOR_UI } from '../../src/common/constants';
 import ranking from '../../src/common/reducers/ranking';
 import userBookmarkIllusts from '../../src/common/reducers/userBookmarkIllusts';
 import userBookmarkNovels from '../../src/common/reducers/userBookmarkNovels';
@@ -12,6 +12,17 @@ import followingUserNovels from '../../src/common/reducers/followingUserNovels';
 import searchIllusts from '../../src/common/reducers/searchIllusts';
 import searchNovels from '../../src/common/reducers/searchNovels';
 import searchUsers from '../../src/common/reducers/searchUsers';
+import newIllusts from '../../src/common/reducers/newIllusts';
+import newMangas from '../../src/common/reducers/newMangas';
+import myPixivIllusts from '../../src/common/reducers/myPixivIllusts';
+import recommendedUsers from '../../src/common/reducers/recommendedUsers';
+import userIllusts from '../../src/common/reducers/userIllusts';
+import userMangas from '../../src/common/reducers/userMangas';
+import userNovels from '../../src/common/reducers/userNovels';
+import userFollowing from '../../src/common/reducers/userFollowing';
+import userFollowers from '../../src/common/reducers/userFollowers';
+import userMyPixiv from '../../src/common/reducers/userMyPixiv';
+import relatedIllusts from '../../src/common/reducers/relatedIllusts';
 import * as rankingActions from '../../src/common/actions/ranking';
 import * as userBookmarkIllustsActions from '../../src/common/actions/userBookmarkIllusts';
 import * as userBookmarkNovelsActions from '../../src/common/actions/userBookmarkNovels';
@@ -22,6 +33,17 @@ import * as followingUserNovelsActions from '../../src/common/actions/followingU
 import * as searchIllustsActions from '../../src/common/actions/searchIllusts';
 import * as searchNovelsActions from '../../src/common/actions/searchNovels';
 import * as searchUsersActions from '../../src/common/actions/searchUsers';
+import * as newIllustsActions from '../../src/common/actions/newIllusts';
+import * as newMangasActions from '../../src/common/actions/newMangas';
+import * as myPixivIllustsActions from '../../src/common/actions/myPixivIllusts';
+import * as recommendedUsersActions from '../../src/common/actions/recommendedUsers';
+import * as userIllustsActions from '../../src/common/actions/userIllusts';
+import * as userMangasActions from '../../src/common/actions/userMangas';
+import * as userNovelsActions from '../../src/common/actions/userNovels';
+import * as userFollowingActions from '../../src/common/actions/userFollowing';
+import * as userFollowersActions from '../../src/common/actions/userFollowers';
+import * as userMyPixivActions from '../../src/common/actions/userMyPixiv';
+import * as relatedIllustsActions from '../../src/common/actions/relatedIllusts';
 import { watchFetchRanking } from '../../src/common/sagas/ranking';
 import { watchFetchUserBookmarkIllusts } from '../../src/common/sagas/userBookmarkIllusts';
 import { watchFetchUserBookmarkNovels } from '../../src/common/sagas/userBookmarkNovels';
@@ -32,6 +54,17 @@ import { watchFetchFollowingUserNovels } from '../../src/common/sagas/followingU
 import { watchFetchSearchIllusts } from '../../src/common/sagas/searchIllusts';
 import { watchFetchSearchNovels } from '../../src/common/sagas/searchNovels';
 import { watchFetchSearchUsers } from '../../src/common/sagas/searchUsers';
+import { watchFetchNewIllusts } from '../../src/common/sagas/newIllusts';
+import { watchFetchNewMangas } from '../../src/common/sagas/newMangas';
+import { watchFetchMyPixivIllusts } from '../../src/common/sagas/myPixivIllusts';
+import { watchFetchRecommendedUsers } from '../../src/common/sagas/recommendedUsers';
+import { watchFetchUserIllusts } from '../../src/common/sagas/userIllusts';
+import { watchFetchUserMangas } from '../../src/common/sagas/userMangas';
+import { watchFetchUserNovels } from '../../src/common/sagas/userNovels';
+import { watchFetchUserFollowing } from '../../src/common/sagas/userFollowing';
+import { watchFetchUserFollowers } from '../../src/common/sagas/userFollowers';
+import { watchFetchUserMyPixiv } from '../../src/common/sagas/userMyPixiv';
+import { watchFetchRelatedIllusts } from '../../src/common/sagas/relatedIllusts';
 
 const illustPage = (id, nextUrl = null) => ({
   illusts: [{ id, visible: true, user: { id: 1 } }],
@@ -48,7 +81,7 @@ const userPage = (id, nextUrl = null) => ({
   next_url: nextUrl,
 });
 
-// `keys` are two lists the reducer stores side by side.
+// `keys` are lists the reducer stores side by side.
 const KEYED_LISTS = [
   {
     name: 'illust ranking',
@@ -124,6 +157,87 @@ const KEYED_LISTS = [
     clear: searchUsersActions.clearSearchUsers,
     fetch: searchUsersActions.fetchSearchUsers,
   },
+  {
+    name: 'user illusts',
+    reducer: userIllusts,
+    watcher: watchFetchUserIllusts,
+    method: 'userIllusts',
+    page: illustPage,
+    keys: [1, 2],
+    clear: userIllustsActions.clearUserIllusts,
+    fetch: (key, filter, nextUrl) =>
+      userIllustsActions.fetchUserIllusts(key, nextUrl),
+  },
+  {
+    name: 'user mangas',
+    reducer: userMangas,
+    watcher: watchFetchUserMangas,
+    method: 'userIllusts',
+    page: illustPage,
+    keys: [1, 2],
+    clear: userMangasActions.clearUserMangas,
+    fetch: (key, filter, nextUrl) =>
+      userMangasActions.fetchUserMangas(key, nextUrl),
+  },
+  {
+    name: 'user novels',
+    reducer: userNovels,
+    watcher: watchFetchUserNovels,
+    method: 'userNovels',
+    page: novelPage,
+    keys: [1, 2],
+    clear: userNovelsActions.clearUserNovels,
+    fetch: (key, filter, nextUrl) =>
+      userNovelsActions.fetchUserNovels(key, nextUrl),
+  },
+  {
+    name: 'user followers',
+    reducer: userFollowers,
+    watcher: watchFetchUserFollowers,
+    method: 'userFollower',
+    page: userPage,
+    keys: [1, 2],
+    clear: userFollowersActions.clearUserFollowers,
+    fetch: (key, filter, nextUrl) =>
+      userFollowersActions.fetchUserFollowers(key, nextUrl),
+  },
+  {
+    name: 'user my pixiv',
+    reducer: userMyPixiv,
+    watcher: watchFetchUserMyPixiv,
+    method: 'userMyPixiv',
+    page: userPage,
+    keys: [1, 2],
+    clear: userMyPixivActions.clearUserMyPixiv,
+    fetch: (key, filter, nextUrl) =>
+      userMyPixivActions.fetchUserMyPixiv(key, nextUrl),
+  },
+  {
+    name: 'user following',
+    reducer: userFollowing,
+    watcher: watchFetchUserFollowing,
+    method: 'userFollowing',
+    page: userPage,
+    keys: [
+      [1, FOLLOWING_TYPES.PUBLIC],
+      [1, FOLLOWING_TYPES.PRIVATE],
+      [2, FOLLOWING_TYPES.PUBLIC],
+    ],
+    getList: (state, [userId, type]) => state[type][userId],
+    clear: (key) => userFollowingActions.clearUserFollowing(...key),
+    fetch: (key, filter, nextUrl) =>
+      userFollowingActions.fetchUserFollowing(...key, nextUrl),
+  },
+  {
+    name: 'related illusts',
+    reducer: relatedIllusts,
+    watcher: watchFetchRelatedIllusts,
+    method: 'illustRelated',
+    page: illustPage,
+    keys: [1, 2],
+    clear: relatedIllustsActions.clearRelatedIllusts,
+    fetch: relatedIllustsActions.fetchRelatedIllusts,
+  },
 ];
 
 const SINGLE_LISTS = [
@@ -181,12 +295,50 @@ const SINGLE_LISTS = [
         nextUrl,
       ),
   },
+  {
+    name: 'new illusts',
+    reducer: newIllusts,
+    watcher: watchFetchNewIllusts,
+    method: 'illustNew',
+    page: illustPage,
+    clear: newIllustsActions.clearNewIllusts,
+    fetch: (key, filter, nextUrl) => newIllustsActions.fetchNewIllusts(nextUrl),
+  },
+  {
+    name: 'new mangas',
+    reducer: newMangas,
+    watcher: watchFetchNewMangas,
+    method: 'mangaNew',
+    page: illustPage,
+    clear: newMangasActions.clearNewMangas,
+    fetch: (key, filter, nextUrl) => newMangasActions.fetchNewMangas(nextUrl),
+  },
+  {
+    name: 'my pixiv illusts',
+    reducer: myPixivIllusts,
+    watcher: watchFetchMyPixivIllusts,
+    method: 'illustMyPixiv',
+    page: illustPage,
+    clear: myPixivIllustsActions.clearMyPixivIllusts,
+    fetch: (key, filter, nextUrl) =>
+      myPixivIllustsActions.fetchMyPixivIllusts(nextUrl),
+  },
+  {
+    name: 'recommended users',
+    reducer: recommendedUsers,
+    watcher: watchFetchRecommendedUsers,
+    method: 'userRecommended',
+    page: userPage,
+    clear: recommendedUsersActions.clearRecommendedUsers,
+    fetch: (key, filter, nextUrl) =>
+      recommendedUsersActions.fetchRecommendedUsers(null, nextUrl),
+  },
 ];
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 // Runs the real watcher and reducer; responses are answered by hand.
-const setup = ({ reducer, watcher, method, page, keys }) => {
+const setup = ({ reducer, watcher, method, page, keys, getList }) => {
   const sagaMiddleware = createSagaMiddleware();
   const store = createStore(
     combineReducers({ list: reducer, auth: () => ({ user: { id: 1 } }) }),
@@ -214,12 +366,13 @@ const setup = ({ reducer, watcher, method, page, keys }) => {
     },
     getList: (key) => {
       const { list } = store.getState();
+      if (getList) return getList(list, key);
       return keys ? list[key] : list;
     },
   };
 };
 
-describe('list requests after a filter change', () => {
+describe('list requests after a filter change or a refresh', () => {
   let app;
 
   afterEach(() => {
@@ -278,6 +431,7 @@ describe('list requests after a filter change', () => {
       app.dispatch(fetch(key, 'new'));
 
       await app.respond(1, 12, 'old-page-3');
+      expect(app.getList(key).loading).toBe(true);
       await app.respond(2, 21, 'new-page-2');
       expect(app.getList(key)).toMatchObject({
         loading: false,
@@ -326,15 +480,14 @@ describe('list requests after a filter change', () => {
         app.dispatch(fetch(key, 'any'));
       });
 
-      await app.respond(0, 11);
-      await app.respond(1, 21);
-      expect(app.getList(keys[0])).toMatchObject({
-        loading: false,
-        items: [11],
-      });
-      expect(app.getList(keys[1])).toMatchObject({
-        loading: false,
-        items: [21],
+      await Promise.all(
+        keys.map((key, index) => app.respond(index, 11 + index)),
+      );
+      keys.forEach((key, index) => {
+        expect(app.getList(key)).toMatchObject({
+          loading: false,
+          items: [11 + index],
+        });
       });
     },
   );
