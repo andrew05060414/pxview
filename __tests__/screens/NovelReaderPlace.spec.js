@@ -977,6 +977,28 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     },
   );
 
+  test('is not reopened again and again when the list stays wrong', async () => {
+    const progress = { [NOVEL_ID]: { page: 0, block: 25, offset: 0.4 } };
+    const store = makeStore({ text: makeText(60000), progress });
+    const reader = openReader(store);
+    const { instance } = reader.getPage();
+    jest.spyOn(instance, 'isScreenRendered').mockReturnValue(false);
+    const restartList = jest.spyOn(instance, 'restartList');
+    await reader.run(8000);
+    expect(restartList).toHaveBeenCalledTimes(3);
+    expect(reader.isLoading()).toBe(false);
+    expect(reader.getMountedBlockCount()).toBeGreaterThan(25);
+    expect(reader.getPlace().block).toBe(25);
+    expect(reader.getPlace().offset).toBeCloseTo(0.4, 2);
+
+    // The next place gets as many tries.
+    await reader.drag(300);
+    await reader.run(8000);
+    expect(restartList).toHaveBeenCalledTimes(6);
+    expect(reader.isLoading()).toBe(false);
+    await reader.close();
+  });
+
   test('a tap still toggles the header while the place is looked for', async () => {
     const store = makeStore({
       text: LONG_PAGE,

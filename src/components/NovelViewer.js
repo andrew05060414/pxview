@@ -28,7 +28,6 @@ import {
   findPositionAt,
   isTopOfPage,
   limitPosition,
-  TOP_OF_PAGE,
 } from '../common/helpers/novelReadingPosition';
 import { MODAL_TYPES } from '../common/constants';
 
@@ -451,6 +450,8 @@ const RESTORE_BATCH_SIZE = 20;
 export const RESTORE_TIME_LIMIT = 5000;
 // This long after the place is reached the list has rendered what is around it.
 const LIST_CHECK_DELAY = 500;
+// So many new lists may follow each other without the reader scrolling.
+const MAX_LIST_REPAIRS = 3;
 const SCROLL_SETTLE_DELAY = 150;
 const ANCHOR_TOLERANCE = 2;
 // Longer than the scrollEventThrottle, so that the retry sends a scroll event.
@@ -757,6 +758,7 @@ class NovelPage extends PureComponent {
     this.settleTimer = null;
     this.modalTarget = null;
     this.isIndexScrollShifted = false;
+    this.listRepairs = 0;
     this.startList(props.openPosition);
     this.state = {
       modalOpen: false,
@@ -1140,8 +1142,13 @@ class NovelPage extends PureComponent {
     if (Math.abs(this.listScrollY - this.scrollY) >= this.containerHeight) {
       return;
     }
+    if (this.listRepairs >= MAX_LIST_REPAIRS) {
+      // The list keeps all blocks down to the place, so the screen is not empty.
+      return;
+    }
     if (this.anchor && this.isAnchorReached && !this.isScreenRendered()) {
       // Many pictures that got their size at once can mislead it as well.
+      this.listRepairs += 1;
       this.restartList();
     } else {
       // The blocks above the place are no longer needed.
@@ -1167,6 +1174,7 @@ class NovelPage extends PureComponent {
 
   releaseAnchor() {
     this.requestedScrollY = null;
+    this.listRepairs = 0;
     if (!this.anchor) {
       return;
     }
