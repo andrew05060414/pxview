@@ -1,4 +1,5 @@
 import RNFetchBlob from 'react-native-blob-util';
+import en from '../../src/common/constants/strings/en.json';
 import {
   buildChatRequest,
   extractJsonContent,
@@ -29,24 +30,34 @@ describe('llmClient', () => {
     expect(withV1.url).toBe('https://api.example.com/v1/chat/completions');
   });
 
-  test.each(['http://localhost:8080', 'http://provider.example', '/relative'])(
-    'rejects insecure or relative provider %s before calling the transport',
-    (baseUrl) => {
-      const fetcher = jest.fn();
-      expect(() =>
-        sendChatRequest({ ...config, baseUrl }, [], {}, { fetcher }),
-      ).toThrow(/HTTPS/);
-      expect(fetcher).not.toHaveBeenCalled();
-    },
-  );
+  test.each([
+    'http://localhost:8080',
+    'http://provider.example',
+    'http://192.168.1.2:11434',
+    'HTTP://api.example.com/v1',
+    'api.example.com',
+    '/relative',
+    '',
+    undefined,
+  ])('never sends the API key to the address %s', (baseUrl) => {
+    RNFetchBlob.fetch.mockClear();
+    const fetcher = jest.fn();
+    expect(() =>
+      sendChatRequest({ ...config, baseUrl }, [], {}, { fetcher }),
+    ).toThrow(en.aiSettingsHttpsRequired);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(RNFetchBlob.fetch).not.toHaveBeenCalled();
+  });
 
-  test('never follows redirects on a credentialed request', async () => {
+  test('does not pass the API key on when the server redirects', async () => {
     RNFetchBlob.fetch.mockResolvedValueOnce({
       info: () => ({ status: 307 }),
-      text: jest.fn(),
+      text: () => '',
     });
     await expect(sendChatRequest(config, [], {})).rejects.toThrow(/status 307/);
-    expect(RNFetchBlob.config).toHaveBeenCalledWith({ followRedirect: false });
+    expect(RNFetchBlob.config).toHaveBeenLastCalledWith({
+      followRedirect: false,
+    });
   });
 
   test('request body includes model, messages and defaults', () => {

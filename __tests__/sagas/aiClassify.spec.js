@@ -23,6 +23,7 @@ import {
   buildClassificationMessages,
 } from '../../src/common/helpers/llmClient';
 import { AUTH_LOGIN, AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
+import en from '../../src/common/constants/strings/en.json';
 
 describe('aiClassify saga', () => {
   const validAiSettings = {
@@ -203,7 +204,7 @@ describe('aiClassify watcher', () => {
   };
 
   let task;
-  const setup = ({ count, maxBatchSize }) => {
+  const setup = ({ count, maxBatchSize, baseUrl = 'https://llm.test' }) => {
     const sagaMiddleware = createSagaMiddleware();
     const store = createStore(
       combineReducers({
@@ -212,7 +213,7 @@ describe('aiClassify watcher', () => {
         bookmarkLibrary: (state = {}) => state,
       }),
       {
-        aiSettings: { baseUrl: 'https://llm.test', apiKey: 'k', maxBatchSize },
+        aiSettings: { baseUrl, apiKey: 'k', maxBatchSize },
         bookmarkLibrary: { items: bookmarks(count) },
       },
       applyMiddleware(sagaMiddleware),
@@ -240,6 +241,18 @@ describe('aiClassify watcher', () => {
     expect(Object.keys(items)).toHaveLength(200);
     expect(progress).toEqual({ done: 200, total: 200 });
     expect(classifying).toBe(false);
+  });
+
+  test('says why an http address saved earlier is not used', async () => {
+    const store = setup({ count: 2, baseUrl: 'http://llm.test' });
+    store.dispatch(classifyStart());
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(RNFetchBlob.fetch).not.toHaveBeenCalled();
+    expect(store.getState().classifications).toMatchObject({
+      classifying: false,
+      error: en.aiSettingsHttpsRequired,
+    });
   });
 
   test.each([

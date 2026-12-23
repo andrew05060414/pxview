@@ -1225,10 +1225,16 @@ export default function getStoredStateMigrateToFileSystemStorage(
 
     // A failed directory probe is not evidence of a first install.
     const documentDir = fileSystem?.dirs?.DocumentDir;
-    const fileStoreExists =
-      documentDir != null && typeof fileSystem.exists === 'function'
-        ? await fileSystem.exists(`${documentDir}/persistStore`)
-        : false;
+    let fileStoreExists = false;
+    if (documentDir != null && typeof fileSystem.exists === 'function') {
+      try {
+        fileStoreExists = await fileSystem.exists(`${documentDir}/persistStore`);
+      } catch (_err) {
+        // An unknown directory probe must not turn an existing installation
+        // into a first start. Try the state file and let its read decide.
+        fileStoreExists = true;
+      }
+    }
 
     try {
       previousPending = await readPendingLegacyKeys(markerStorage);

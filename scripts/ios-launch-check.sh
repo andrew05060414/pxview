@@ -161,6 +161,8 @@ check() {
     return
   fi
 
+  # The app may have left the expected screen after the initial check.
+  [ "${shown%%/*}" = "$expected" ] && shown="$(cat "$shown_screen_file" 2>/dev/null)"
   if [ -z "$expected" ]; then
     say "ok    $name: process alive; release screen not verified"
     return

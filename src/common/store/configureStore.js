@@ -19,6 +19,7 @@ import createSafeFileStorage, { guardStartupStorage } from './safeFileStorage';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
+import i18n from '../helpers/i18n';
 import rootReducer from '../reducers';
 import rootSaga from '../sagas';
 import getStoredStateMigrateToFileSystemStorage, {
@@ -594,7 +595,9 @@ export default function configureStore(options = {}) {
 
   const persistConfig = {
     key: 'root',
-    timeout: 15000, // https://github.com/rt2zz/redux-persist/issues/717
+    // The loader is shown until then. After it nothing is saved in this
+    // session, so a slow device gets plenty of time.
+    timeout: 60000, // https://github.com/rt2zz/redux-persist/issues/717
     stateReconciler: autoMergeLevel2,
     version: 1,
     whitelist: [
@@ -659,10 +662,7 @@ export default function configureStore(options = {}) {
   const verifyAndClearLegacyStorage = async () => {
     try {
       if (startup.isBlocked()) {
-        Alert.alert(
-          'Saved data could not be loaded',
-          'Saving is paused to protect your data. Changes in this session will not be saved. Close and reopen the app to try again.',
-        );
+        Alert.alert(i18n.savedStateLoadError, i18n.savedStateLoadErrorInfo);
         return false;
       }
       const pendingKeys = migrationResult.pendingKeys || [];

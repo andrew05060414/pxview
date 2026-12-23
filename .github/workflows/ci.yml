@@ -210,3 +210,40 @@ jobs:
           name: pxviewr-ios-launch-check
           path: ios-launch-check/${{ steps.launch_check.outputs.evidence_dir }}/
           if-no-files-found: error
+
+  ios-ipa:
+    name: iOS Unsigned IPA
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        env:
+          LANG: en_US.UTF-8
+        run: pod install
+
+      - name: Build the app for a real device
+        env:
+          LANG: en_US.UTF-8
+        run: scripts/build-ios-ipa.sh PxViewR-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: pxviewr-ios-unsigned-ipa
+          path: PxViewR-unsigned.ipa
+          if-no-files-found: error

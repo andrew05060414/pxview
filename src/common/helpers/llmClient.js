@@ -1,16 +1,19 @@
 import RNFetchBlob from 'react-native-blob-util';
 import { CANCEL } from 'redux-saga';
 import { getBookmarkItemKey } from './bookmarkItemKey';
+import i18n from './i18n';
 
 const DEFAULT_TIMEOUT_MS = 60000;
 export const DEFAULT_MAX_BATCH = 40;
+
+export const isHttpsUrl = (url) => /^https:\/\//i.test(url);
 
 // RN 0.63 has no streaming fetch; everything is a plain request/response.
 export const buildChatRequest = (config, messages, options = {}) => {
   const trimmedBase = (config.baseUrl || '').trim().replace(/\/+$/, '');
   // A saved setting or a caller may bypass the settings screen entirely.
   if (!/^https:\/\/[^/\\?#\s]+(?:\/|$)/i.test(trimmedBase)) {
-    throw new Error('AI endpoint must use an absolute HTTPS URL');
+    throw new Error(i18n.aiSettingsHttpsRequired);
   }
   const base = trimmedBase.endsWith('/v1') ? trimmedBase : `${trimmedBase}/v1`;
   return {

@@ -263,6 +263,7 @@
   "aiSettings": "AI 设置",
   "aiSettingsApiKey": "API 密钥 (API Key)",
   "aiSettingsBaseUrl": "API 基础路径 (Base URL)",
+  "aiSettingsHttpsRequired": "API 基础路径必须以 https:// 开头。使用 http:// 会明文传输 API 密钥。",
   "aiSettingsMaxBatchSize": "单批上限 (Max Batch Size)",
   "aiSettingsModel": "模型名称 (Model)",
   "aiSettingsTestConnection": "测试连接",
@@ -341,5 +342,7 @@
   "novelLoadError": "小说正文加载失败",
   "retry": "重试",
   "collectionExportError": "导出收藏失败，请重试",
-  "sessionExpiredRelogin": "登录状态已失效，请重新登录"
+  "sessionExpiredRelogin": "登录状态已失效，请重新登录",
+  "savedStateLoadError": "无法读取已保存的数据",
+  "savedStateLoadErrorInfo": "登录状态、历史记录和设置暂时无法读取，但并未删除。为保护这些数据，在完全关闭并重新打开应用之前，任何更改都不会保存。"
 }

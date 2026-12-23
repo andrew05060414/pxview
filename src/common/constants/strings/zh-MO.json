@@ -263,6 +263,7 @@
   "aiSettings": "AI 設定",
   "aiSettingsApiKey": "API 金鑰 (API Key)",
   "aiSettingsBaseUrl": "API 基礎路徑 (Base URL)",
+  "aiSettingsHttpsRequired": "API 基礎路徑必須以 https:// 開頭。使用 http:// 會明文傳輸 API 金鑰。",
   "aiSettingsMaxBatchSize": "單批上限 (Max Batch Size)",
   "aiSettingsModel": "模型名稱 (Model)",
   "aiSettingsTestConnection": "測試連線",
@@ -341,5 +342,7 @@
   "novelLoadError": "小說內文載入失敗",
   "retry": "重試",
   "collectionExportError": "匯出收藏失敗，請重試",
-  "sessionExpiredRelogin": "登入狀態已失效，請重新登入"
+  "sessionExpiredRelogin": "登入狀態已失效，請重新登入",
+  "savedStateLoadError": "無法讀取已儲存的資料",
+  "savedStateLoadErrorInfo": "登入狀態、歷史記錄和設定暫時無法讀取，但並未刪除。為保護這些資料，在完全關閉並重新開啟應用程式之前，任何更改都不會儲存。"
 }

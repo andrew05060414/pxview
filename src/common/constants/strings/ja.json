@@ -263,6 +263,7 @@
   "aiSettings": "AI 設定",
   "aiSettingsApiKey": "API キー",
   "aiSettingsBaseUrl": "API ベースURL",
+  "aiSettingsHttpsRequired": "API ベースURL は https:// で始まるアドレスにしてください。http:// では API キーが暗号化されずに送信されます。",
   "aiSettingsMaxBatchSize": "バッチサイズ",
   "aiSettingsModel": "モデル",
   "aiSettingsTestConnection": "接続テスト",
@@ -341,5 +342,7 @@
   "novelLoadError": "小説本文の読み込みに失敗しました",
   "retry": "再試行",
   "collectionExportError": "ブックマークのエクスポートに失敗しました",
-  "sessionExpiredRelogin": "セッションの有効期限が切れました。再度ログインしてください"
+  "sessionExpiredRelogin": "セッションの有効期限が切れました。再度ログインしてください",
+  "savedStateLoadError": "保存データを読み込めませんでした",
+  "savedStateLoadErrorInfo": "ログイン情報、履歴、設定を読み取れませんでしたが、削除はされていません。データを保護するため、アプリを完全に終了して開き直すまで、変更は保存されません。"
 }
