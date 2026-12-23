@@ -99,8 +99,8 @@ jobs:
       - name: Run full Jest suite and baseline gate
         run: node scripts/jest-gate.js
 
-      - name: Test APK selection and build-slot scripts
-        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs
+      - name: Test APK selection, build-slot and iOS launch-check scripts
+        run: node --test scripts/install-android-release.node-test.cjs scripts/with-build-slot.node-test.cjs scripts/ios-launch-check.node-test.cjs
 
   android-release:
     name: Android Release APK
@@ -156,7 +156,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -194,3 +194,19 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
+
+      - name: Launch the app and its test screens in a simulator
+        id: launch_check
+        timeout-minutes: 30
+        run: >-
+          scripts/ios-launch-check.sh
+          ios/build-sim/Build/Products/Release-iphonesimulator/PxViewR.app
+          ios-launch-check
+
+      - name: Upload screenshots, app log and crash reports
+        if: ${{ !cancelled() && steps.launch_check.conclusion != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pxviewr-ios-launch-check
+          path: ios-launch-check/
+          if-no-files-found: error

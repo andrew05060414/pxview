@@ -102,6 +102,7 @@ GoogleService-Info.plist
 /skills-lock.json
 
 smoke-out/
+/ios-launch-check/
 _bundle/
 
 .cxx/
