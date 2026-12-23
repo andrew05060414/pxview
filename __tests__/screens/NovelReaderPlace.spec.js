@@ -1398,6 +1398,33 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     reopened.shown.forEach((shown) => expectSamePlace(shown, place));
     await reopened.close();
   });
+
+  test('is saved when the text is touched before the slider got there', async () => {
+    const store = makeStore({ text: makeText(300000) });
+    const reader = openReader(store);
+    await reader.run(500);
+    const { instance } = reader.getPage();
+    const at = (pageY) => ({ nativeEvent: { pageY } });
+    await act(async () => instance.handleModalGrant(at(100)));
+    await act(async () => instance.handleModalMove(at(400)));
+    await act(async () => instance.handleModalRelease());
+    expect(store.saves).toHaveLength(1);
+    // Many blocks have to be rendered on the way.
+    await reader.run(80);
+    const { block } = getSaved(store);
+    expect(reader.getPlace().block).toBeLessThan(block - 10);
+    await reader.drag(200);
+    await reader.run(300);
+    const place = reader.getPlace();
+    expect(place.block).toBeLessThan(block - 10);
+    expect(store.saves).toHaveLength(2);
+    expectSaved(store, place);
+    await setWindow({ width: 700, height: 740 });
+    await reader.run(2000);
+    expect(reader.getPlace().block).toBe(place.block);
+    expect(reader.getPlace().offset).toBeCloseTo(place.offset, 2);
+    await reader.close();
+  });
 });
 
 test('the top of the page counts as reached when Android leaves out the event', async () => {

@@ -935,8 +935,8 @@ class NovelPage extends PureComponent {
     // From RESTORE_TIME_LIMIT on, not all blocks have to be measured.
     this.isRestoreTimeUp = false;
     // How far the reader has scrolled since taking over from a list that had not
-    // reached the place. Null while there is no such place to keep.
-    this.screensRead = null;
+    // reached this place. Null once it did, or the reader chose another one.
+    this.screensRead = this.isAnchorReached ? null : 0;
     this.isDragging = false;
     this.hasMomentum = false;
     // The offset that the list was told to scroll to, until a scroll event
@@ -1126,6 +1126,10 @@ class NovelPage extends PureComponent {
   };
 
   handleAnchorReached() {
+    // Already true for a place that the reader scrolled to.
+    if (!this.isAnchorReached) {
+      this.screensRead = null;
+    }
     this.isAnchorReached = true;
     this.showText();
     if (!this.listCheckTimer) {
@@ -1191,7 +1195,7 @@ class NovelPage extends PureComponent {
     if (!this.anchor) {
       return;
     }
-    if (!this.isAnchorReached) {
+    if (!this.isAnchorReached && this.screensRead !== null) {
       this.screensRead = 0;
     }
     this.anchor = null;
