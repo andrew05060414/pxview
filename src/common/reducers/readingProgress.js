@@ -6,7 +6,7 @@ export default function readingProgress(state = {}, action) {
       return {
         ...state,
         [action.payload.novelId]: {
-          pageIndex: action.payload.pageIndex,
+          page: action.payload.page,
         },
       };
     case READING_PROGRESS.CLEAR:

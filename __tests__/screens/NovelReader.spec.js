@@ -218,15 +218,15 @@ describe('NovelReader initial and async page restoration (LTR & RTL)', () => {
   );
 
   test.each([
-    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '3', 2],
-    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '99', 2],
-    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '0', 0],
-    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '3', 0],
-    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '99', 0],
-    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '0', 2],
+    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '3', 2, 2],
+    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '99', 2, 2],
+    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '0', 0, 0],
+    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '3', 0, 2],
+    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '99', 0, 2],
+    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '0', 2, 0],
   ])(
-    'following a page link in %s to page %s opens and saves index %i',
-    (direction, page, expectedIndex) => {
+    'following a page link in %s to page %s opens index %i and saves page %i',
+    (direction, page, expectedIndex, expectedPage) => {
       const dispatch = jest.fn();
       const tree = renderReader({
         novelReadingDirection: direction,
@@ -242,10 +242,7 @@ describe('NovelReader initial and async page restoration (LTR & RTL)', () => {
       expect(dispatch).toHaveBeenCalledTimes(1);
       expect(dispatch).toHaveBeenCalledWith({
         type: READING_PROGRESS.SET,
-        payload: expect.objectContaining({
-          novelId: 101,
-          pageIndex: expectedIndex,
-        }),
+        payload: { novelId: 101, page: expectedPage },
       });
     },
   );

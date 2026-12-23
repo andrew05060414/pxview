@@ -68,31 +68,48 @@ const styles = StyleSheet.create({
   },
 });
 
+// The pages are listed in reverse for right to left. Turns a page in reading
+// order into its list index, and a list index back into the page.
+const mirrorForDirection = (value, pageCount, novelReadingDirection) =>
+  novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
+    ? pageCount - 1 - value
+    : value;
+
 export const resolveInitialNovelPageIndex = ({
   parsedNovelText,
+  savedPage,
   savedPageIndex,
   novelReadingDirection,
 }) => {
   if (!Array.isArray(parsedNovelText) || parsedNovelText.length === 0) {
     return 0;
   }
-  if (typeof savedPageIndex === 'number' && Number.isFinite(savedPageIndex)) {
-    return Math.min(
-      Math.max(Math.trunc(savedPageIndex), 0),
-      parsedNovelText.length - 1,
-    );
+  const pageCount = parsedNovelText.length;
+  const clamp = (value) =>
+    Math.min(Math.max(Math.trunc(value), 0), pageCount - 1);
+  // Older versions saved the list index instead of the page.
+  if (!Number.isFinite(savedPage) && Number.isFinite(savedPageIndex)) {
+    return clamp(savedPageIndex);
   }
-  return novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-    ? parsedNovelText.length - 1
-    : 0;
+  return mirrorForDirection(
+    Number.isFinite(savedPage) ? clamp(savedPage) : 0,
+    pageCount,
+    novelReadingDirection,
+  );
 };
 
 class NovelReader extends Component {
   constructor(props) {
     super(props);
-    const { novelReadingDirection, parsedNovelText, savedPageIndex } = props;
+    const {
+      novelReadingDirection,
+      parsedNovelText,
+      savedPage,
+      savedPageIndex,
+    } = props;
     const index = resolveInitialNovelPageIndex({
       parsedNovelText,
+      savedPage,
       savedPageIndex,
       novelReadingDirection,
     });
@@ -116,12 +133,14 @@ class NovelReader extends Component {
     const {
       novelReadingDirection,
       parsedNovelText,
+      savedPage,
       savedPageIndex,
     } = this.props;
     const { parsedNovelText: prevParsedNovelText } = prevProps;
     if (parsedNovelText && !prevParsedNovelText) {
       const index = resolveInitialNovelPageIndex({
         parsedNovelText,
+        savedPage,
         savedPageIndex,
         novelReadingDirection,
       });
@@ -136,11 +155,23 @@ class NovelReader extends Component {
   };
 
   handleOnIndexChange = (index) => {
-    const { novelId, dispatch } = this.props;
+    const {
+      novelId,
+      novelReadingDirection,
+      parsedNovelText,
+      dispatch,
+    } = this.props;
     this.setState({ index });
     dispatch({
       type: READING_PROGRESS.SET,
-      payload: { novelId, pageIndex: index },
+      payload: {
+        novelId,
+        page: mirrorForDirection(
+          index,
+          parsedNovelText.length,
+          novelReadingDirection,
+        ),
+      },
     });
   };
 
@@ -349,6 +380,10 @@ export default withWindowWidth(
                 readingSettings.sliderPercentageSide ||
                 readingSettings.sliderSide ||
                 'right',
+              savedPage:
+                readingProgress[novelId] != null
+                  ? readingProgress[novelId].page
+                  : null,
               savedPageIndex:
                 readingProgress[novelId] != null
                   ? readingProgress[novelId].pageIndex
