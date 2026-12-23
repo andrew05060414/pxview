@@ -288,6 +288,7 @@ it('enforces backup size on the real save flow with UTF-8 boundaries', async () 
   });
 
   try {
+    mockState.searchHistory = { items: [''] };
     const initialItems = renderBackup();
     await act(async () => {
       initialItems[0].props.onPress();
