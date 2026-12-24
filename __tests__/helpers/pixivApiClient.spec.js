@@ -36,6 +36,50 @@ describe('PixivApi (native fetch client)', () => {
     expect(options.headers['App-OS-Version']).toBe('16');
   });
 
+  it('asks the website for a ranking by language without the account', async () => {
+    const body = {
+      rankingDate: '2026-12-23',
+      ranking: [{ novelId: '29960174', rank: 13 }],
+    };
+    global.fetch.mockResolvedValueOnce({
+      ok: true,
+      text: async () => JSON.stringify({ error: false, body }),
+    });
+    const client = new PixivApi();
+    client.restoreSession({ accessToken: 'secret', refreshToken: 'secret' });
+
+    const query = {
+      mode: 'male',
+      workLang: 'zh-cn',
+      page: 2,
+      date: '2026-12-23',
+    };
+    expect(await client.novelRankingByLanguage(query)).toEqual(body);
+    const [url, options] = global.fetch.mock.calls[0];
+    expect(url).toBe(
+      'https://www.pixiv.net/touch/ajax/ranking/novel?mode=male&work_lang=zh-cn&page=2&date=2026-12-23',
+    );
+    expect(options.credentials).toBe('omit');
+    expect(JSON.stringify(options)).not.toContain('secret');
+
+    global.fetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      text: async () => '<html>challenge</html>',
+    });
+    await expect(client.novelRankingByLanguage(query)).rejects.toThrow('403');
+
+    // A Wi-Fi login page, and an error that comes with the status 200.
+    const answers = ['<html>login</html>', '{"error":true,"body":[]}', ''];
+    await answers.reduce(async (previous, text) => {
+      await previous;
+      global.fetch.mockResolvedValueOnce({ ok: true, text: async () => text });
+      await expect(client.novelRankingByLanguage(query)).rejects.toThrow(
+        'no ranking',
+      );
+    }, Promise.resolve());
+  });
+
   it('exchanges OAuth code via form-urlencoded POST and stores auth token', async () => {
     const authPayload = {
       access_token: 'tok-123',

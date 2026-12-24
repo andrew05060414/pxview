@@ -149,6 +149,8 @@
   "rankingLanguageFilter": "语言筛选",
   "rankingLanguageSimplifiedChinese": "简体中文",
   "rankingLanguageAll": "不限语言",
+  "rankingLanguageOther": "其他语言",
+  "rankingLanguageEmpty": "前 100 名里没有可显示的该语言作品",
   "rankingLanguageReset": "恢复默认",
   "rateApp": "在{0}给我们评价",
   "readingSettings": "阅读设定",
