@@ -913,8 +913,15 @@ export default function configureStore(options = {}) {
           baselinePatch,
           verification,
         );
-        if (committing &&
-          JSON.stringify(verifiedBaselinePatch) !== JSON.stringify(baselinePatch)) {
+        // Only replay-sensitive receipts fence normal saves. Other slices
+        // may remain unverified and be retried under the existing rules.
+        if (committing && (
+          !verifiedBaselinePatch ||
+          JSON.stringify(verifiedBaselinePatch.v5Written) !==
+            JSON.stringify(baselinePatch.v5Written) ||
+          JSON.stringify(verifiedBaselinePatch.v4HistoryWritten) !==
+            JSON.stringify(baselinePatch.v4HistoryWritten)
+        )) {
           return false;
         }
         if (verifiedBaselinePatch) {
