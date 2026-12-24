@@ -17,6 +17,7 @@ export default function myPrivateBookmarkIllusts(state = initState, action) {
       return {
         ...state,
         loading: true,
+        error: false,
         refreshing: action.payload.refreshing,
       };
     case MY_PRIVATE_BOOKMARK_ILLUSTS.SUCCESS:
@@ -34,7 +35,6 @@ export default function myPrivateBookmarkIllusts(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: false,
         error: true,
         refreshing: false,
       };

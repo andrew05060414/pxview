@@ -21,6 +21,7 @@ export default function relatedIllusts(state = {}, action) {
         [action.payload.illustId]: {
           ...state[action.payload.illustId],
           loading: true,
+          error: false,
           refreshing: action.payload.refreshing,
         },
       };
@@ -53,7 +54,6 @@ export default function relatedIllusts(state = {}, action) {
         [action.payload.illustId]: {
           ...state[action.payload.illustId],
           loading: false,
-          loaded: false,
           error: true,
           refreshing: false,
         },

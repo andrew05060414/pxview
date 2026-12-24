@@ -43,6 +43,12 @@ Release builds default to the repository keystore so updated APKs overwrite-inst
 - alias `androiddebugkey`
 - password `android`
 
+## Running on iOS
+
+- Launch check (any Mac, after a Release simulator build): `sh ./scripts/ios-launch-check.sh ios/build/Build/Products/Release-iphonesimulator/PxViewR.app`. In a temporary simulator it starts the real app and checks only that its process stays alive (see `app.png` for what it shows). Then it opens the login screen and the login-free test screens in a copy with the `.exp` bundle id, and fails on a crash, a stuck splash screen, a screen that looks exactly like the one before, or a missing screenshot. Output: a new folder `ios-launch-check/run-*` per run.
+- Test screens need the bundle id `com.utopia.pxviewr.exp` and the launch argument `-test_screen <name>` (names in `src/common/helpers/expTestHarness.js`, same as `--es test_screen` on Android).
+- Real iPhone: no signing team is stored in the project. Open `ios/PxViewR.xcworkspace`, choose a team under Signing & Capabilities (a free Apple ID needs a bundle id of its own and must reinstall every 7 days), select the Release configuration and run.
+
 ## Firebase Configs (Gitignored)
 
 - Android: `android/app/google-services.json` (gitignored)
@@ -51,7 +57,7 @@ Release builds default to the repository keystore so updated APKs overwrite-inst
 
 ## CI Workflows
 
-- `.github/workflows/ci.yml`: PR & `main` checks — Jest + lockfile gate (`ubuntu-latest`, Node 24), Android Release APK (`ubuntu-latest`, Node 24 + JDK 21), and unsigned iOS Simulator Release build (`macos-15`, Node 24 + CocoaPods + `xcodebuild`).
+- `.github/workflows/ci.yml`: PR & `main` checks — Jest + lockfile gate (`ubuntu-latest`, Node 24), Android Release APK (`ubuntu-latest`, Node 24 + JDK 21), and unsigned iOS Simulator Release build (`macos-15`, Node 24 + CocoaPods + `xcodebuild`) followed by a launch check in a simulator (artifact `pxviewr-ios-launch-check`: screenshots, `app.log`, crash reports, `summary.txt`), and an unsigned `.ipa` for real iPhones from `scripts/build-ios-ipa.sh` (artifact `pxviewr-ios-unsigned-ipa`).
 - `.github/workflows/android-release.yml`: Release tag / `workflow_dispatch` APK build & GitHub Release attachment.
 
 ## Output Paths

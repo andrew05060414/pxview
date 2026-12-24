@@ -1,5 +1,3 @@
-/* eslint-disable import/prefer-default-export */
-
 import { THEME } from '../constants/actionTypes';
 
 export function setTheme(name) {

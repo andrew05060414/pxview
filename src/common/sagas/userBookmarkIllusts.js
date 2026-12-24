@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put, select } from 'redux-saga/effects';
 import {
   fetchUserBookmarkIllustsSuccess,
   fetchUserBookmarkIllustsFailure,
@@ -8,9 +8,15 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { USER_BOOKMARK_ILLUSTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getAuthUser } from '../selectors';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserBookmarkIllusts(action) {
   const { userId, tag, nextUrl } = action.payload;
+  if (!(yield select(getAuthUser))) {
+    // A filtered list asks for the whole one when it closes, also on a logout.
+    return;
+  }
   try {
     let response;
     if (nextUrl) {
@@ -46,8 +52,9 @@ export function* handleFetchUserBookmarkIllusts(action) {
 }
 
 export function* watchFetchUserBookmarkIllusts() {
-  yield takeEvery(
+  yield takeLatestPerList(
     USER_BOOKMARK_ILLUSTS.REQUEST,
     handleFetchUserBookmarkIllusts,
+    ({ userId }) => userId,
   );
 }

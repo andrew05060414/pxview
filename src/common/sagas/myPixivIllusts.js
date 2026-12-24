@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchMyPixivIllustsSuccess,
   fetchMyPixivIllustsFailure,
@@ -8,6 +8,7 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { MY_PIXIV_ILLUSTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchMyPixivIllusts(action) {
   const { nextUrl } = action.payload;
@@ -36,5 +37,5 @@ export function* handleFetchMyPixivIllusts(action) {
 }
 
 export function* watchFetchMyPixivIllusts() {
-  yield takeEvery(MY_PIXIV_ILLUSTS.REQUEST, handleFetchMyPixivIllusts);
+  yield takeLatestPerList(MY_PIXIV_ILLUSTS.REQUEST, handleFetchMyPixivIllusts);
 }

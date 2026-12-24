@@ -6,6 +6,7 @@ import NovelList from '../../components/NovelList';
 import NovelItem from '../../components/NovelItem';
 import ViewMoreButton from '../../components/ViewMoreButton';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import * as novelSeriesActionCreators from '../../common/actions/novelSeries';
 import { makeGetNovelSeriesItems } from '../../common/selectors';
 import { globalStyles } from '../../styles';
@@ -33,7 +34,11 @@ class NovelSeries extends Component {
     const { seriesTitle } = route.params;
     // will render blank unless scrolled
     // https://github.com/facebook/react-native/issues/10142
-    if (!novelSeries || !novelSeries.items) {
+    if (
+      !novelSeries ||
+      !novelSeries.items ||
+      (novelSeries.error && !novelSeries.items.length)
+    ) {
       clearNovelSeries(seriesId);
       fetchNovelSeries(seriesId);
     }
@@ -91,8 +96,11 @@ class NovelSeries extends Component {
       isDetailPageReady,
     } = this.props;
     if (isFeatureInDetailPage) {
-      if (!isDetailPageReady) {
+      if (!isDetailPageReady || (novelSeries?.loading && !items?.length)) {
         return <Loader />;
+      }
+      if (novelSeries?.error && !items?.length) {
+        return <LoadFailedView onRetry={this.handleOnRefresh} />;
       }
       if (novelSeries?.loaded && items?.length) {
         return (

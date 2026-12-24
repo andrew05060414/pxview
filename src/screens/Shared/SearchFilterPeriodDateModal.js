@@ -1,5 +1,6 @@
 import React, { Component } from 'react';
-import { StyleSheet, View, SafeAreaView } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import moment from 'moment';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import { withTheme, Text, Button } from 'react-native-paper';
@@ -45,6 +46,24 @@ class SearchFilterPeriodDateModal extends Component {
       endDate: endDate || moment().format('YYYY-MM-DD'),
     };
   }
+
+  componentDidMount() {
+    const { navigation } = this.props;
+    // The pickers are drawn above all screens, also above the page of a link
+    // that arrives from another app.
+    this.unsubscribeBlur = navigation.addListener('blur', this.closePickers);
+  }
+
+  componentWillUnmount() {
+    this.unsubscribeBlur();
+  }
+
+  closePickers = () => {
+    this.setState({
+      isStartDatePickerVisible: false,
+      isEndDatePickerVisible: false,
+    });
+  };
 
   handleOnPressStartDate = () => {
     this.setState({
@@ -114,6 +133,7 @@ class SearchFilterPeriodDateModal extends Component {
     } = this.state;
     return (
       <SafeAreaView
+        edges={['left', 'right', 'bottom']}
         style={[
           globalStyles.container,
           { backgroundColor: theme.colors.background },
@@ -144,6 +164,7 @@ class SearchFilterPeriodDateModal extends Component {
         </View>
         <DateTimePicker
           isVisible={isStartDatePickerVisible}
+          date={moment(startDate).toDate()}
           cancelTextIOS={i18n.cancel}
           confirmTextIOS={i18n.ok}
           customTitleContainerIOS={<View />}
@@ -154,6 +175,7 @@ class SearchFilterPeriodDateModal extends Component {
         />
         <DateTimePicker
           isVisible={isEndDatePickerVisible}
+          date={moment(endDate).toDate()}
           onConfirm={this.handleOnConfirmEndDatePicker}
           onCancel={this.handleOnCancelEndDatePicker}
           minimumDate={moment(startDate).toDate()}

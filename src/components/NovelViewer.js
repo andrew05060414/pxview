@@ -5,21 +5,33 @@ import {
   FlatList,
   Linking,
   TouchableOpacity,
-  Modal,
   Dimensions,
   Platform,
   Animated,
+  AppState,
 } from 'react-native';
 import HtmlView from 'react-native-htmlview';
 import { decodeHTML } from 'entities';
 import { Text } from 'react-native-paper';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import BottomInset from './BottomInset';
+import Loader from './Loader';
 import PXTabView from './PXTabView';
-import NovelInlineImage, { prefetchIllustDetail } from './NovelInlineImage';
+import NovelInlineImage, {
+  hasOpenIllustDetailRequests,
+  prefetchIllustDetail,
+} from './NovelInlineImage';
+import ScreenModal from './ScreenModal';
 import {
   computeConstrainedImageHeight,
   findEmbeddedImageById,
   resolveEmbeddedImageAspectRatio,
 } from '../common/helpers/novelInlineImage';
+import {
+  findPositionAt,
+  isTopOfPage,
+  limitPosition,
+} from '../common/helpers/novelReadingPosition';
 import { MODAL_TYPES } from '../common/constants';
 
 const styles = StyleSheet.create({
@@ -30,6 +42,9 @@ const styles = StyleSheet.create({
   },
   list: {
     flex: 1,
+  },
+  hidden: {
+    opacity: 0,
   },
   novelChapter: {
     fontSize: 20,
@@ -42,7 +57,6 @@ const styles = StyleSheet.create({
   },
   percentPill: {
     position: 'absolute',
-    bottom: 24,
     backgroundColor: 'rgba(30,30,30,0.45)',
     paddingVertical: 5,
     paddingHorizontal: 12,
@@ -175,6 +189,31 @@ const collectProtectedRegion = (tokens, startIndex) => {
   };
 };
 
+// Every chunk is rendered as its own row, so a cut always shows as a line break.
+// Text is therefore cut on a newline, which the row edge then replaces.
+const findLineBreak = (text, maxLength) => {
+  // A newline that ends the text is a blank line of its own, not a cut.
+  let index = text.lastIndexOf('\n', Math.min(maxLength, text.length - 2));
+  while (index > 0 && text[index - 1] === '\n') {
+    index -= 1;
+  }
+  return index;
+};
+
+// For text whose first line does not fit in maxLength: finish that line if it
+// ends within hardMaxLength, otherwise cut inside it.
+const findLongLineEnd = (text, maxLength, hardMaxLength) => {
+  const index = text.indexOf('\n', maxLength);
+  if (index !== -1 && index <= hardMaxLength && index < text.length - 1) {
+    return index;
+  }
+  if (text.length <= hardMaxLength) {
+    return text.length;
+  }
+  const splitsSurrogatePair = text.codePointAt(hardMaxLength - 1) > 0xffff;
+  return splitsSurrogatePair ? hardMaxLength - 1 : hardMaxLength;
+};
+
 const normalizeProtectedRegions = (html, maxLength) => {
   const tokens = tokenizeHtml(html);
   let output = '';
@@ -197,9 +236,11 @@ const normalizeProtectedRegions = (html, maxLength) => {
         const wrapperLength = region.openTag.length + region.closeTag.length;
         const innerMaxLength = maxLength - wrapperLength;
 
-        if (innerMaxLength > 0) {
+        // 2 is the least that can hold a surrogate pair.
+        if (innerMaxLength >= 2) {
           const innerChunks = chunkHtmlPreservingTags(
             region.innerHtml,
+            innerMaxLength,
             innerMaxLength,
           );
           output += innerChunks
@@ -225,12 +266,13 @@ const normalizeProtectedRegions = (html, maxLength) => {
 export const chunkHtmlPreservingTags = (
   html,
   maxLength = MAX_HTML_CHUNK_LENGTH,
+  hardMaxLength = Math.max(maxLength, MAX_HTML_CHUNK_LENGTH),
 ) => {
   if (!html) {
     return [];
   }
 
-  const normalizedHtml = normalizeProtectedRegions(html, maxLength);
+  const normalizedHtml = normalizeProtectedRegions(html, hardMaxLength);
   const tokens = tokenizeHtml(normalizedHtml);
   const chunks = [];
   let current = '';
@@ -284,20 +326,18 @@ export const chunkHtmlPreservingTags = (
     }
 
     let remaining = token;
-    while (remaining.length) {
-      if (current.length === maxLength) {
-        flushCurrent();
+    while (current.length + remaining.length > maxLength) {
+      let cut = findLineBreak(remaining, maxLength - current.length);
+      if (cut <= 0 && !current) {
+        cut = findLongLineEnd(remaining, maxLength, hardMaxLength);
       }
-
-      const spaceLeft = maxLength - current.length;
-      const nextLength = Math.min(spaceLeft, remaining.length);
-      current += remaining.slice(0, nextLength);
-      remaining = remaining.slice(nextLength);
-
-      if (current.length === maxLength) {
-        flushCurrent();
+      if (cut > 0) {
+        current += remaining.slice(0, cut);
+        remaining = remaining.slice(remaining[cut] === '\n' ? cut + 1 : cut);
       }
+      flushCurrent();
     }
+    current += remaining;
   });
 
   flushCurrent();
@@ -404,6 +444,29 @@ const MODAL_SLIDER_WIDTH = 100;
 const MODAL_SLIDER_RIGHT_PAD = 20;
 const INITIAL_NUM_TO_RENDER = 10;
 
+// --- Reading place constants ---
+// The place where a page is opened can only be measured with all blocks above
+// it rendered. A very long novel gets them in steps, so that the app keeps
+// reacting.
+const RESTORE_BATCH_SIZE = 20;
+// Then the text is shown even if the place was not reached.
+export const RESTORE_TIME_LIMIT = 5000;
+// This long after the place is reached the list has rendered what is around it.
+const LIST_CHECK_DELAY = 500;
+// So many new lists may follow each other without the reader scrolling.
+const MAX_LIST_REPAIRS = 3;
+const SCROLL_SETTLE_DELAY = 150;
+const ANCHOR_TOLERANCE = 2;
+// A shorter scroll can be an accidental touch.
+const MIN_READING_DISTANCE = 40;
+// Longer than the scrollEventThrottle, so that the retry sends a scroll event.
+const ANCHOR_RETRY_DELAY = 80;
+// About as long as RESTORE_TIME_LIMIT. The UI thread of a slow Android device
+// can be that far behind while it mounts many blocks.
+const ANCHOR_MAX_RETRIES = 61;
+// How long after the reader took over a command can still arrive.
+const LATE_COMMAND_TIME = 2000;
+
 export const estimateBlockHeight = (
   block,
   { fontSize = 16, lineHeight = 1.6, maxWidth = 340, embeddedImages } = {},
@@ -454,7 +517,39 @@ class NovelHtmlChunk extends PureComponent {
   }
 }
 
+const NovelPageContext = React.createContext(null);
+
+// The row of a block, which also tells its NovelPage where the block is.
+class NovelBlockCell extends PureComponent {
+  static contextType = NovelPageContext;
+
+  componentWillUnmount() {
+    this.context.handleBlockUnmount(this.props.index);
+  }
+
+  handleLayout = (e) => {
+    const { index, onLayout } = this.props;
+    onLayout(e);
+    this.context.handleBlockLayout(index, e.nativeEvent.layout);
+  };
+
+  render() {
+    const { style, onFocusCapture, children } = this.props;
+    return (
+      <View
+        style={style}
+        onFocusCapture={onFocusCapture}
+        onLayout={this.handleLayout}
+      >
+        {children}
+      </View>
+    );
+  }
+}
+
 class PercentPill extends PureComponent {
+  static contextType = SafeAreaInsetsContext;
+
   constructor(props) {
     super(props);
     this.state = {
@@ -477,11 +572,12 @@ class PercentPill extends PureComponent {
       return null;
     }
     const pos = side === 'left' ? { left: 14 } : { right: 14 };
+    const bottom = 24 + (this.context?.bottom || 0);
     return (
       <TouchableOpacity
         activeOpacity={0.7}
         onPress={onOpenModal}
-        style={[styles.percentPill, pos]}
+        style={[styles.percentPill, pos, { bottom }]}
       >
         <Text style={styles.percentPillText}>{pct}%</Text>
       </TouchableOpacity>
@@ -654,9 +750,6 @@ class NovelPage extends PureComponent {
     this.listRef = React.createRef();
     this.pillRef = React.createRef();
     this.scrollIndicatorRef = React.createRef();
-    this.scrollY = 0;
-    this.contentHeight = 0;
-    this.containerHeight = 0;
     this.touchStartX = 0;
     this.touchStartY = 0;
     this.touchStartTime = 0;
@@ -665,27 +758,41 @@ class NovelPage extends PureComponent {
     this.isModalDragging = false;
     this.prefetchedImageIds = new Set();
     this.estimatedHeights = this.computeEstimatedHeights(props);
-    this.highestRenderedIndex = Math.min(
-      Math.max(0, (props.blocks ? props.blocks.length : 0) - 1),
-      INITIAL_NUM_TO_RENDER - 1,
-    );
+    this.isAnchorUpdateQueued = false;
+    this.anchorTimer = null;
+    this.restoreTimer = null;
+    this.listCheckTimer = null;
+    this.settleTimer = null;
+    this.modalTarget = null;
+    this.isIndexScrollShifted = false;
+    this.listRepairs = 0;
+    this.startList(props.openPosition);
     this.state = {
       modalOpen: false,
       modalDragging: false,
       modalThumbTop: 0,
+      listKey: 0,
+      ...this.getStartState(),
     };
   }
 
   componentDidMount() {
     this.prefetchAheadIllustMetadata(-1);
+    this.appStateSubscription = AppState.addEventListener(
+      'change',
+      this.handleAppStateChange,
+    );
+    this.startRestoreTimer();
   }
 
   componentDidUpdate(prevProps) {
-    if (
-      this.props.blocks !== prevProps.blocks ||
+    const isTextResized =
       this.props.fontSize !== prevProps.fontSize ||
       this.props.lineHeight !== prevProps.lineHeight ||
-      this.props.maxWidth !== prevProps.maxWidth ||
+      this.props.maxWidth !== prevProps.maxWidth;
+    if (
+      isTextResized ||
+      this.props.blocks !== prevProps.blocks ||
       this.props.embeddedImages !== prevProps.embeddedImages
     ) {
       this.estimatedHeights = this.computeEstimatedHeights(this.props);
@@ -696,9 +803,51 @@ class NovelPage extends PureComponent {
           INITIAL_NUM_TO_RENDER - 1,
         );
         this.prefetchAheadIllustMetadata(-1);
+        this.blockLayouts.length = Math.min(
+          this.blockLayouts.length,
+          this.getBlockCount(),
+        );
+        this.measuredCount = 0;
+        this.releasedAnchor = null;
+        if (this.anchor && this.anchor.block >= this.getBlockCount()) {
+          this.anchor = limitPosition(this.anchor, this.getBlockCount());
+        }
       }
-      this.syncPercentPill();
+      if (isTextResized) {
+        this.restartList();
+      } else {
+        this.syncPercentPill();
+      }
     }
+    const { openPosition } = this.props;
+    if (openPosition && openPosition !== prevProps.openPosition) {
+      this.anchor = limitPosition(openPosition, this.getBlockCount());
+      this.reportedPosition = this.anchor;
+      this.restoreOffsets.clear();
+      this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+      this.partRead = null;
+      this.queueAnchorUpdate();
+    }
+  }
+
+  componentWillUnmount() {
+    this.reportPosition();
+    this.appStateSubscription.remove();
+    this.clearTimers();
+  }
+
+  clearTimers() {
+    clearTimeout(this.anchorTimer);
+    clearTimeout(this.restoreTimer);
+    clearTimeout(this.listCheckTimer);
+    clearTimeout(this.settleTimer);
+    this.anchorTimer = null;
+    this.listCheckTimer = null;
+  }
+
+  getBlockCount() {
+    const { blocks } = this.props;
+    return blocks ? blocks.length : 0;
   }
 
   prefetchAheadIllustMetadata(fromIndex) {
@@ -773,7 +922,473 @@ class NovelPage extends PureComponent {
     return Math.max(0, Math.min(1, this.scrollY / scrollable));
   }
 
+  // --- Reading place ---
+  // For a list that is about to be mounted, and is to open at `position`.
+  startList(position) {
+    this.scrollY = 0;
+    this.contentHeight = 0;
+    this.containerHeight = 0;
+    this.highestRenderedIndex = Math.min(
+      Math.max(0, this.getBlockCount() - 1),
+      INITIAL_NUM_TO_RENDER - 1,
+    );
+    // Layouts of the blocks in the coordinates of the scroll offset.
+    this.blockLayouts = [];
+    // How many blocks from the start on have been measured.
+    this.measuredCount = 0;
+    // The place that is kept at the top edge, whatever changes its size. Null
+    // while the reader moves the text.
+    this.anchor = limitPosition(position, this.getBlockCount());
+    // The anchor that the reader took over from, and the offset at that time.
+    this.releasedAnchor = null;
+    this.releasedScrollY = 0;
+    this.reportedPosition = this.anchor;
+    // Only a scroll event tells that the list got there, not that it was told to.
+    this.isAnchorReached = isTopOfPage(this.anchor);
+    // From RESTORE_TIME_LIMIT on, not all blocks have to be measured.
+    this.isRestoreTimeUp = false;
+    this.restoreOffsets = new Set();
+    this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+    this.restoreTarget = null;
+    this.lateCommandsUntil = 0;
+    // How far the reader has scrolled since taking over from a list that had not
+    // reached this place, as a part of getReadingDistance(). Null once it did, or
+    // the reader chose another one.
+    this.partRead = this.isAnchorReached ? null : 0;
+    this.isDragging = false;
+    this.hasMomentum = false;
+    // The offset that the list was told to scroll to, until a scroll event
+    // confirms it.
+    this.requestedScrollY = null;
+    // The offset in the last scroll event, which is all that the list knows.
+    this.listScrollY = 0;
+  }
+
+  getStartState() {
+    return {
+      isRestoring: !this.isAnchorReached,
+      numToRender: this.isAnchorReached
+        ? INITIAL_NUM_TO_RENDER
+        : Math.min(this.getNumToRestore(), RESTORE_BATCH_SIZE),
+    };
+  }
+
+  // The list keeps the heights of the blocks that it no longer renders, and
+  // finds the blocks on the screen with them. Once all text has another size
+  // that leads to other blocks, and the screen can stay empty. So the page is
+  // opened again at its place, with a new list.
+  restartList() {
+    this.reportPosition();
+    this.clearTimers();
+    this.setScrollIndicatorDragging(false);
+    this.startList(this.reportedPosition);
+    this.setState(
+      ({ listKey }) => ({ listKey: listKey + 1, ...this.getStartState() }),
+      () => this.startRestoreTimer(),
+    );
+  }
+
+  startRestoreTimer() {
+    clearTimeout(this.restoreTimer);
+    if (this.state.isRestoring) {
+      this.restoreTimer = setTimeout(
+        this.handleRestoreTimeout,
+        RESTORE_TIME_LIMIT,
+      );
+    }
+  }
+
+  // Also blocks below the place, so that it can get to the top edge.
+  getNumToRestore() {
+    return Math.min(
+      this.anchor.block + INITIAL_NUM_TO_RENDER,
+      this.getBlockCount(),
+    );
+  }
+
+  handleAppStateChange = (nextAppState) => {
+    if (nextAppState !== 'active') {
+      this.reportPosition();
+    }
+  };
+
+  handleBlockLayout = (index, { y, height }) => {
+    this.blockLayouts[index] = { y, height, isMounted: true };
+    this.queueAnchorUpdate();
+  };
+
+  handleBlockUnmount = (index) => {
+    const layout = this.blockLayouts[index];
+    if (layout) {
+      this.blockLayouts[index] = { ...layout, isMounted: false };
+      this.queueAnchorUpdate();
+    }
+  };
+
+  // One change of the page arrives as many layout events, all in one task.
+  queueAnchorUpdate() {
+    if (!this.anchor || this.isAnchorUpdateQueued) {
+      return;
+    }
+    this.isAnchorUpdateQueued = true;
+    Promise.resolve().then(() => {
+      this.isAnchorUpdateQueued = false;
+      this.keepAnchor();
+    });
+  }
+
+  renderMoreToRestore(count) {
+    this.setState(({ numToRender }) => ({
+      numToRender: Math.min(
+        Math.max(numToRender, count),
+        numToRender + RESTORE_BATCH_SIZE,
+      ),
+    }));
+  }
+
+  // The offset with the anchor at the top edge, or as close as the end of the
+  // page allows. Null while that is unknown.
+  getAnchorScrollY() {
+    const { block, offset } = this.anchor;
+    if (isTopOfPage(this.anchor)) {
+      return 0;
+    }
+    const layout = this.blockLayouts[block];
+    if (
+      !layout ||
+      !(layout.height > 0) ||
+      !(this.containerHeight > 0) ||
+      !(this.contentHeight > 0)
+    ) {
+      return null;
+    }
+    const maxScrollY = Math.max(0, this.contentHeight - this.containerHeight);
+    const scrollY = layout.y + offset * layout.height;
+    if (scrollY <= maxScrollY) {
+      return scrollY;
+    }
+    const isEndRendered = this.blockLayouts.length === this.getBlockCount();
+    return isEndRendered || this.isAnchorReached ? maxScrollY : null;
+  }
+
+  // Whether everything that decides where the anchor is has been measured.
+  isAnchorMeasured() {
+    if (
+      this.isAnchorReached ||
+      (this.isRestoreTimeUp && this.getAnchorScrollY() !== null)
+    ) {
+      return true;
+    }
+    if (!(this.containerHeight > 0) || !(this.contentHeight > 0)) {
+      return false;
+    }
+    while (this.blockLayouts[this.measuredCount]?.height > 0) {
+      this.measuredCount += 1;
+    }
+    const numToRestore = this.getNumToRestore();
+    if (
+      this.measuredCount >= numToRestore &&
+      this.getAnchorScrollY() !== null
+    ) {
+      return true;
+    }
+    if (this.measuredCount >= this.state.numToRender) {
+      this.renderMoreToRestore(
+        Math.max(numToRestore, this.measuredCount + INITIAL_NUM_TO_RENDER),
+      );
+    }
+    return false;
+  }
+
+  isAtAnchor() {
+    const scrollY = this.getAnchorScrollY();
+    return (
+      scrollY !== null &&
+      this.requestedScrollY === null &&
+      Math.abs(scrollY - this.scrollY) <= ANCHOR_TOLERANCE
+    );
+  }
+
+  // Puts the anchor back to the top edge after anything changed.
+  keepAnchor = (retries = ANCHOR_MAX_RETRIES) => {
+    clearTimeout(this.anchorTimer);
+    this.anchorTimer = null;
+    const list = this.listRef.current;
+    if (!list || !this.anchor || !this.isAnchorMeasured()) {
+      return;
+    }
+    const scrollY = this.getAnchorScrollY();
+    if (scrollY === null) {
+      return;
+    }
+    if (this.isAtAnchor()) {
+      this.scrollY = scrollY;
+      this.handleAnchorReached();
+      return;
+    }
+    const restoring = !this.isAnchorReached && this.partRead !== null;
+    const target = [scrollY, this.contentHeight, this.containerHeight].join();
+    if (restoring && target !== this.restoreTarget) {
+      // Another layout is worth trying again, the same one reported twice is not.
+      this.restoreTarget = target;
+      this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+    }
+    if (!retries || (restoring && !this.restoreTriesLeft)) {
+      // The list has not confirmed this place; revealing the text is enough.
+      this.showText();
+      return;
+    }
+    // Android can run this before it has the layout that asked for it, and then
+    // limits it to the old height of the content. It also leaves out a scroll
+    // event that follows another one closely, and there is none for the same
+    // offset again, so every other try is a pixel off.
+    this.requestedScrollY = retries % 2 ? scrollY : Math.abs(scrollY - 1);
+    if (restoring) {
+      this.restoreOffsets.add(this.requestedScrollY);
+      this.restoreTriesLeft -= 1;
+    }
+    list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
+    this.anchorTimer = setTimeout(
+      this.keepAnchor,
+      ANCHOR_RETRY_DELAY,
+      retries - 1,
+    );
+  };
+
+  handleAnchorReached() {
+    // Already true for a place that the reader scrolled to.
+    if (!this.isAnchorReached) {
+      this.restoreOffsets.clear();
+      this.partRead = null;
+    }
+    this.isAnchorReached = true;
+    this.showText();
+    if (!this.listCheckTimer) {
+      this.listCheckTimer = setTimeout(this.checkList, LIST_CHECK_DELAY);
+    }
+  }
+
+  isScreenRendered() {
+    const bottom = this.scrollY + this.containerHeight;
+    let y = this.scrollY;
+    for (let i = this.anchor.block; y < bottom; i += 1) {
+      const layout = this.blockLayouts[i];
+      if (!layout) {
+        break;
+      }
+      if (!layout.isMounted) {
+        return false;
+      }
+      y = layout.y + layout.height;
+    }
+    return true;
+  }
+
+  checkList = () => {
+    this.listCheckTimer = null;
+    // The list renders what is around the offset it knows.
+    if (Math.abs(this.listScrollY - this.scrollY) >= this.containerHeight) {
+      return;
+    }
+    if (this.listRepairs >= MAX_LIST_REPAIRS) {
+      // The list keeps all blocks down to the place, so the screen is not empty.
+      return;
+    }
+    if (this.anchor && this.isAnchorReached && !this.isScreenRendered()) {
+      // Many pictures that got their size at once can mislead it as well.
+      this.listRepairs += 1;
+      this.restartList();
+    } else if (this.anchor && hasOpenIllustDetailRequests()) {
+      // Pictures above the place that come back later with their real height
+      // would push the text away.
+      this.listCheckTimer = setTimeout(this.checkList, LIST_CHECK_DELAY);
+    } else {
+      // The blocks above the place are no longer needed.
+      this.setState({ numToRender: INITIAL_NUM_TO_RENDER });
+    }
+  };
+
+  handleRestoreTimeout = () => {
+    this.showText();
+    // Remember the deadline even if the target row has not reported layout
+    // yet. Its later measurement can trigger a bounded attempt, not an ACK.
+    this.isRestoreTimeUp = true;
+    this.queueAnchorUpdate();
+  };
+
+  showText() {
+    clearTimeout(this.restoreTimer);
+    if (this.state.isRestoring) {
+      this.setState({ isRestoring: false }, () => this.syncPercentPill());
+    }
+  }
+
+  releaseAnchor(scrollY = this.scrollY) {
+    this.requestedScrollY = null;
+    this.listRepairs = 0;
+    if (!this.anchor) {
+      return;
+    }
+    if (!this.isAnchorReached && this.partRead !== null) {
+      this.partRead = 0;
+      this.lateCommandsUntil = Date.now() + LATE_COMMAND_TIME;
+    }
+    this.releasedAnchor = this.isAnchorReached ? this.anchor : null;
+    this.releasedScrollY = scrollY;
+    this.anchor = null;
+    this.isAnchorReached = true;
+    this.isRestoreTimeUp = false;
+    clearTimeout(this.anchorTimer);
+    this.anchorTimer = null;
+    this.showText();
+  }
+
+  // Whether the reader did not cause a scroll event: it is from the way to the
+  // anchor, or the content became too short for the old offset.
+  isOwnScroll({ contentOffset, contentSize, layoutMeasurement }, prevScrollY) {
+    if (this.anchorTimer || !this.isAnchorReached || this.isAtAnchor()) {
+      return true;
+    }
+    return Boolean(
+      contentSize &&
+        layoutMeasurement &&
+        contentOffset.y < prevScrollY &&
+        contentOffset.y >= contentSize.height - layoutMeasurement.height - 1,
+    );
+  }
+
+  getCurrentPosition() {
+    if (this.anchor) {
+      return this.anchor;
+    }
+    if (this.modalTarget && this.modalTarget.block !== undefined) {
+      const { block, offset } = this.modalTarget;
+      return { block, offset };
+    }
+    let scrollY = this.modalTarget ? this.modalTarget.scrollY : this.scrollY;
+    if (this.contentHeight > 0 && this.containerHeight > 0) {
+      const maxScrollY = Math.max(0, this.contentHeight - this.containerHeight);
+      scrollY = Math.max(0, Math.min(scrollY, maxScrollY));
+    }
+    // The page can be too short for the anchor to be at the top edge, for now if
+    // its pictures have no size yet. A touch that scrolls nothing keeps it.
+    if (
+      this.releasedAnchor &&
+      !this.modalTarget &&
+      Math.abs(scrollY - this.releasedScrollY) <= ANCHOR_TOLERANCE
+    ) {
+      return this.releasedAnchor;
+    }
+    return findPositionAt(this.blockLayouts, scrollY);
+  }
+
+  // A place that the list never reached stays saved until the reader has clearly
+  // read on from somewhere else: by a whole screen, or by half of a page that is
+  // too short for that.
+  getReadingDistance() {
+    return Math.max(
+      MIN_READING_DISTANCE,
+      Math.min(this.containerHeight, this.getScrollable() / 2),
+    );
+  }
+
+  isSavedPlaceKept() {
+    return this.partRead !== null && Math.abs(this.partRead) < 1;
+  }
+
+  trackReading(distance) {
+    if (this.partRead === null) {
+      return;
+    }
+    if (Math.abs(distance) >= this.containerHeight) {
+      // Too far for one scroll event of the reader: it is a late command, and
+      // where that leads to counts as little as the place where the list was. If
+      // it was a fast fling after all, its slow end is long enough to count.
+      this.partRead = 0;
+    } else if (this.isSavedPlaceKept()) {
+      this.partRead += distance / this.getReadingDistance();
+    }
+  }
+
+  reportPosition() {
+    if (this.isSavedPlaceKept()) {
+      return;
+    }
+    const { onPositionChange, sceneIndex } = this.props;
+    const position = this.getCurrentPosition();
+    if (position && position !== this.reportedPosition) {
+      this.reportedPosition = position;
+      if (onPositionChange) {
+        onPositionChange(sceneIndex, position);
+      }
+    }
+  }
+
+  isMoving() {
+    return this.isDragging || this.hasMomentum || this.isModalDragging;
+  }
+
+  scheduleScrollSettled() {
+    clearTimeout(this.settleTimer);
+    if (!this.anchor && !this.isMoving()) {
+      this.settleTimer = setTimeout(
+        this.handleScrollSettled,
+        SCROLL_SETTLE_DELAY,
+      );
+    }
+  }
+
+  handleScrollSettled = () => {
+    clearTimeout(this.settleTimer);
+    this.anchor = this.getCurrentPosition();
+    this.reportPosition();
+    this.queueAnchorUpdate();
+  };
+
+  readScrollY(e) {
+    const {
+      contentOffset,
+      contentSize = { height: this.contentHeight },
+      layoutMeasurement = { height: this.containerHeight },
+    } = (e && e.nativeEvent) || {};
+    if (contentOffset) {
+      // iOS lets the text be pulled beyond its ends. That is not reading.
+      const maxScrollY = contentSize.height - layoutMeasurement.height;
+      const limit = (y) => Math.max(0, Math.min(y, maxScrollY));
+      const distance = limit(contentOffset.y) - limit(this.scrollY);
+      this.scrollY = contentOffset.y;
+      if (Math.abs(distance) > ANCHOR_TOLERANCE && !this.isAnchorReached) {
+        // The list obeys after all, so it is worth trying again.
+        this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+      }
+      if (
+        this.requestedScrollY !== null &&
+        Math.abs(this.scrollY - this.requestedScrollY) <= ANCHOR_TOLERANCE
+      ) {
+        this.requestedScrollY = null;
+      } else if (
+        distance !== 0 &&
+        this.isAnchorReached &&
+        Date.now() < this.lateCommandsUntil &&
+        // A command moves the list at once, without momentum.
+        !this.isMoving() &&
+        Array.from(this.restoreOffsets).some(
+          (y) => Math.abs(contentOffset.y - y) <= ANCHOR_TOLERANCE,
+        )
+      ) {
+        // A superseded native command can land less than a screen away. It
+        // moved the view, not the bookmark; reading on can choose a new place.
+        this.partRead = 0;
+      } else {
+        this.trackReading(distance);
+      }
+    }
+  }
+
   syncPercentPill(overrideRatio = null, showIndicator = false) {
+    if (this.state.isRestoring) {
+      return;
+    }
     const scrollable = this.getScrollable();
     const visible = scrollable > 10;
     const ratio = overrideRatio !== null ? overrideRatio : this.getRatio();
@@ -793,9 +1408,19 @@ class NovelPage extends PureComponent {
   }
 
   handleScroll = (e) => {
-    this.scrollY = e.nativeEvent.contentOffset.y;
+    const prevScrollY = this.scrollY;
+    this.readScrollY(e);
+    this.listScrollY = this.scrollY;
+    if (this.anchor) {
+      if (!this.isOwnScroll(e.nativeEvent, prevScrollY)) {
+        this.releaseAnchor(prevScrollY);
+      } else if (!this.anchorTimer || this.isAtAnchor()) {
+        this.queueAnchorUpdate();
+      }
+    }
+    this.scheduleScrollSettled();
     if (!this.isModalDragging) {
-      this.syncPercentPill(null, true);
+      this.syncPercentPill(null, !this.anchor);
     }
   };
 
@@ -807,14 +1432,38 @@ class NovelPage extends PureComponent {
 
   handleScrollBeginDrag = () => {
     this.setScrollIndicatorDragging(true);
+    this.isDragging = true;
+    this.hasMomentum = false;
+    this.releaseAnchor();
+    clearTimeout(this.settleTimer);
   };
 
-  handleScrollEndDrag = () => {
+  handleScrollEndDrag = (e) => {
     this.setScrollIndicatorDragging(false);
+    this.readScrollY(e);
+    this.isDragging = false;
+    this.scheduleScrollSettled();
+  };
+
+  handleMomentumScrollBegin = () => {
+    this.hasMomentum = true;
+    clearTimeout(this.settleTimer);
+  };
+
+  // iOS also sends this after a scroll without a finger.
+  handleMomentumScrollEnd = (e) => {
+    this.setScrollIndicatorDragging(false);
+    this.readScrollY(e);
+    this.isDragging = false;
+    this.hasMomentum = false;
+    if (!this.anchor && !this.isModalDragging) {
+      this.handleScrollSettled();
+    }
   };
 
   handleContentSizeChange = (_w, h) => {
     this.contentHeight = h;
+    this.queueAnchorUpdate();
     if (!this.isModalDragging) {
       this.syncPercentPill();
     }
@@ -822,6 +1471,7 @@ class NovelPage extends PureComponent {
 
   handleLayout = (e) => {
     this.containerHeight = e.nativeEvent.layout.height;
+    this.queueAnchorUpdate();
     if (!this.isModalDragging) {
       this.syncPercentPill();
     }
@@ -857,10 +1507,21 @@ class NovelPage extends PureComponent {
     if (!this.listRef.current) {
       return;
     }
-    const offset = Math.max(0, info.averageItemLength * info.index);
+    // The list only renders more after a scroll event at the end of what it
+    // has. As in keepAnchor, the same offset again would give none.
+    this.isIndexScrollShifted = !this.isIndexScrollShifted;
+    const offset = Math.max(
+      0,
+      Math.min(
+        info.averageItemLength * info.index,
+        this.contentHeight - this.containerHeight,
+      ) - (this.isIndexScrollShifted ? 1 : 0),
+    );
     this.listRef.current.scrollToOffset({ offset, animated: false });
     setTimeout(() => {
-      if (this.listRef.current) {
+      // Not after the slider or the reader moved on.
+      const target = this.modalTarget || this.anchor;
+      if (this.listRef.current && target && target.block === info.index) {
         this.listRef.current.scrollToIndex({
           index: info.index,
           animated: false,
@@ -879,7 +1540,9 @@ class NovelPage extends PureComponent {
   };
 
   closeModal = () => {
-    this.isModalDragging = false;
+    if (this.isModalDragging) {
+      this.handleModalSettled();
+    }
     this.setState({ modalOpen: false, modalDragging: false });
   };
 
@@ -900,6 +1563,10 @@ class NovelPage extends PureComponent {
 
   handleModalGrant = (e) => {
     this.isModalDragging = true;
+    this.hasMomentum = false;
+    this.modalTarget = null;
+    this.releaseAnchor();
+    clearTimeout(this.settleTimer);
     const currentThumbTop = this.getModalThumbTop();
     this.setState({ modalDragging: true, modalThumbTop: currentThumbTop });
     // Stop momentum
@@ -927,6 +1594,12 @@ class NovelPage extends PureComponent {
     );
     const targetRatio = nextThumbTop / maxTop;
     const targetOffset = targetRatio * scrollable;
+    if (
+      Math.abs(nextThumbTop - this.modalDragStartThumbTop) > ANCHOR_TOLERANCE
+    ) {
+      // More than a tap: the reader chooses another place.
+      this.partRead = null;
+    }
     const materializedScrollable = Math.max(
       0,
       this.contentHeight - this.containerHeight,
@@ -938,6 +1611,8 @@ class NovelPage extends PureComponent {
         this.highestRenderedIndex >= this.estimatedHeights.length - 1
       ) {
         this.scrollY = targetOffset;
+        this.requestedScrollY = targetOffset;
+        this.modalTarget = { scrollY: targetOffset };
         this.listRef.current.scrollToOffset({
           offset: targetOffset,
           animated: false,
@@ -956,10 +1631,14 @@ class NovelPage extends PureComponent {
             break;
           }
         }
+        // The end of the slider is the end of the page, not where its last
+        // block starts.
+        const place = targetRatio === 1 ? 1 : 0;
+        this.modalTarget = { block: targetIndex, offset: place };
         this.listRef.current.scrollToIndex({
           index: targetIndex,
           animated: false,
-          viewPosition: 0,
+          viewPosition: place,
         });
       }
     }
@@ -967,8 +1646,22 @@ class NovelPage extends PureComponent {
     this.setState({ modalThumbTop: nextThumbTop });
   };
 
-  handleModalRelease = () => {
+  // The last scroll events can still be on their way or, on Android, be left
+  // out. So the place is the one that the slider asked for.
+  handleModalSettled() {
     this.isModalDragging = false;
+    this.anchor = this.getCurrentPosition();
+    this.modalTarget = null;
+    this.reportPosition();
+    // A place that was never rendered is looked for as when opening a novel.
+    this.isAnchorReached =
+      !this.anchor || Boolean(this.blockLayouts[this.anchor.block]);
+    clearTimeout(this.anchorTimer);
+    this.anchorTimer = setTimeout(this.keepAnchor, ANCHOR_RETRY_DELAY);
+  }
+
+  handleModalRelease = () => {
+    this.handleModalSettled();
     this.setState({ modalDragging: false });
     this.syncPercentPill();
   };
@@ -1027,6 +1720,7 @@ class NovelPage extends PureComponent {
   };
 
   renderModalNav() {
+    const { i18n } = this.props;
     const { modalOpen, modalDragging, modalThumbTop } = this.state;
     if (!modalOpen) return null;
     const trackH = this.getModalTrackHeight();
@@ -1090,13 +1784,13 @@ class NovelPage extends PureComponent {
         }}
       >
         <Text style={{ color: 'rgba(255,255,255,0.5)', fontSize: 14 }}>
-          点击退出导航
+          {i18n.novelExitNavigation}
         </Text>
       </TouchableOpacity>
     );
 
     return (
-      <Modal
+      <ScreenModal
         transparent
         visible
         animationType="fade"
@@ -1106,7 +1800,7 @@ class NovelPage extends PureComponent {
           {isLeft ? sliderArea : closeArea}
           {isLeft ? closeArea : sliderArea}
         </View>
-      </Modal>
+      </ScreenModal>
     );
   }
 
@@ -1130,35 +1824,57 @@ class NovelPage extends PureComponent {
   }
 
   render() {
+    return (
+      <NovelPageContext.Provider value={this}>
+        {this.renderPage()}
+      </NovelPageContext.Provider>
+    );
+  }
+
+  renderPage() {
     const { blocks } = this.props;
+    const { isRestoring, listKey, numToRender } = this.state;
 
     return (
       <View style={{ flex: 1 }}>
         <FlatList
+          key={listKey}
           ref={this.listRef}
-          style={styles.list}
+          style={isRestoring ? [styles.list, styles.hidden] : styles.list}
           contentContainerStyle={styles.container}
           data={blocks}
           extraData={this.getListExtraData()}
           renderItem={this.renderBlock}
+          CellRendererComponent={NovelBlockCell}
           keyExtractor={this.keyExtractor}
+          ListFooterComponent={BottomInset}
           scrollEventThrottle={64}
           onScroll={this.handleScroll}
           onScrollBeginDrag={this.handleScrollBeginDrag}
           onScrollEndDrag={this.handleScrollEndDrag}
-          onMomentumScrollEnd={this.handleScrollEndDrag}
+          onMomentumScrollBegin={this.handleMomentumScrollBegin}
+          onMomentumScrollEnd={this.handleMomentumScrollEnd}
           onContentSizeChange={this.handleContentSizeChange}
           onLayout={this.handleLayout}
           onTouchStart={this.handleTouchStart}
           onTouchEnd={this.handleTouchEnd}
           onScrollToIndexFailed={this.handleScrollToIndexFailed}
-          initialNumToRender={INITIAL_NUM_TO_RENDER}
+          initialNumToRender={numToRender}
           maxToRenderPerBatch={3}
-          updateCellsBatchingPeriod={50}
+          updateCellsBatchingPeriod={isRestoring ? 0 : 50}
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
           showsVerticalScrollIndicator={false}
         />
+        {isRestoring && (
+          <View
+            style={StyleSheet.absoluteFill}
+            onTouchStart={this.handleTouchStart}
+            onTouchEnd={this.handleTouchEnd}
+          >
+            <Loader />
+          </View>
+        )}
 
         <ScrollIndicator
           ref={this.scrollIndicatorRef}
@@ -1427,6 +2143,8 @@ class NovelViewer extends Component {
       sliderSide,
       sliderPercentageSide,
       onToggleHeader,
+      openPosition,
+      onPositionChange,
     } = this.props;
     const sceneIndex = routes.indexOf(route);
     const item = items[sceneIndex];
@@ -1437,13 +2155,21 @@ class NovelViewer extends Component {
     return (
       <NovelPage
         key={`${novelId}-scene-${sceneIndex}`}
+        sceneIndex={sceneIndex}
         blocks={blocks}
+        openPosition={
+          openPosition && openPosition.index === sceneIndex
+            ? openPosition
+            : null
+        }
+        onPositionChange={onPositionChange}
         fontSize={fontSize}
         lineHeight={lineHeight}
         debugInfo={debugInfo}
         embeddedImages={embeddedImages}
         maxWidth={maxWidth}
         windowHeight={this.props.windowHeight}
+        i18n={this.props.i18n}
         renderNode={this.handleRenderNode}
         textComponentProps={textComponentProps}
         TextComponent={this.renderHtmlViewTextComponent}
@@ -1465,6 +2191,7 @@ class NovelViewer extends Component {
       embeddedImages,
       sliderSide,
       sliderPercentageSide,
+      openPosition,
     } = this.props;
     const deps = [
       windowWidth,
@@ -1475,6 +2202,7 @@ class NovelViewer extends Component {
       embeddedImages,
       sliderSide,
       sliderPercentageSide,
+      openPosition,
     ];
     const changed =
       !this.cachedRenderScene ||

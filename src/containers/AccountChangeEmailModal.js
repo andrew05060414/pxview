@@ -50,7 +50,7 @@ const handleOnSubmit = (values, { props }) => {
 };
 
 class AccountChangeEmailModal extends Component {
-  componentWillReceiveProps(nextProps) {
+  UNSAFE_componentWillReceiveProps(nextProps) {
     const {
       editAccountState: { prevSuccess },
     } = this.props;

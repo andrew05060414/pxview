@@ -10,7 +10,7 @@ jest.mock('react-redux', () => {
       const stateProps = mapState
         ? mapState(
             {
-              auth: { user: { id: 1 } },
+              auth: { user: props.user || { id: 1 } },
               addIllustComment: props.result || { loading: false, success: false },
             },
             props,
@@ -113,6 +113,12 @@ jest.mock('../../src/components/PXTouchable', () => () => null);
 const SearchFilterModal = require('../../src/screens/Shared/SearchFilterModal').default;
 const SearchResultTabs = require('../../src/screens/Shared/SearchResultTabs').default;
 const AddIllustComment = require('../../src/screens/Shared/AddIllustComment').default;
+const PXSearchBar = require('../../src/components/PXSearchBar');
+const Search = require('../../src/containers/Search');
+const PXListItem = require('../../src/components/PXListItem');
+const SingleChoiceDialog = require('../../src/components/SingleChoiceDialog');
+const IllustsRangesDialog = require('../../src/components/SearchIllustsBookmarkRangesPickerDialog');
+const NovelsRangesDialog = require('../../src/components/SearchNovelsBookmarkRangesPickerDialog');
 
 const routerOptions = {
   routeNames: [
@@ -270,6 +276,80 @@ describe('React Navigation v7 merge+pop behavior for search filters and comments
     },
   );
 
+  it('applies the same filters again after switching to another search type', () => {
+    const router = StackRouter({});
+    let state = createInitialStack(router, [
+      {
+        key: 'search-1',
+        name: SCREENS.SearchResult,
+        params: { word: 'miku', searchType: SEARCH_TYPES.ILLUST },
+      },
+    ]);
+    let tree;
+    const navigation = {
+      setParams: (params) => {
+        state = router.getStateForAction(
+          state,
+          { ...CommonActions.setParams(params), source: 'search-1' },
+          routerOptions,
+        );
+      },
+      goBack: jest.fn(),
+    };
+    const render = () => (
+      <SearchResultTabs navigation={navigation} route={state.routes[0]} />
+    );
+    const applyPopularity = () => {
+      state = router.getStateForAction(
+        state,
+        CommonActions.navigate(
+          SCREENS.SearchResult,
+          { target: 'exact_match_for_tags', sort: 'popularity' },
+          { merge: true, pop: true },
+        ),
+        routerOptions,
+      );
+      act(() => tree.update(render()));
+    };
+    const submitSearch = (pillIndex, word) => {
+      act(() => tree.root.findByType(PXSearchBar).props.onFocus());
+      act(() => tree.root.findByType(Search).props.onChangePill(pillIndex));
+      act(() => {
+        tree.root.findByType(PXSearchBar).props.onSubmitSearch(word);
+        tree.update(render());
+      });
+    };
+
+    act(() => {
+      tree = renderer.create(render());
+    });
+    applyPopularity();
+    expect(
+      tree.root.findByType('SearchIllustsResult').props.options,
+    ).toMatchObject({ sort: 'popularity' });
+
+    // A new word keeps the filters of the same search type.
+    submitSearch(0, 'rin');
+    expect(tree.root.findByType('SearchIllustsResult').props).toMatchObject({
+      word: 'rin',
+      options: { sort: 'popularity' },
+    });
+
+    submitSearch(1, 'rin');
+    // Still the initial options: another object would search a second time.
+    expect(tree.root.findByType('SearchNovelsResult').props.options).toEqual(
+      {},
+    );
+
+    applyPopularity();
+    expect(
+      tree.root.findByType('SearchNovelsResult').props.options,
+    ).toMatchObject({
+      search_target: 'exact_match_for_tags',
+      sort: 'popularity',
+    });
+  });
+
   it('AddIllustComment pops and merges reload params into existing IllustComments route', () => {
     const router = StackRouter({});
     let state = createInitialStack(router, [
@@ -328,4 +408,121 @@ describe('React Navigation v7 merge+pop behavior for search filters and comments
       fromId: 888,
     });
   });
+});
+
+describe('SearchFilterModal options', () => {
+  const openFilter = (searchFilter, props) => {
+    const navigate = jest.fn();
+    let tree;
+    act(() => {
+      tree = renderer.create(
+        <SearchFilterModal
+          navigation={{ navigate, goBack: jest.fn() }}
+          route={{
+            key: 'filter-1',
+            params: { word: 'miku', searchType: SEARCH_TYPES.ILLUST, searchFilter },
+          }}
+          {...props}
+        />,
+      );
+    });
+    const openRow = (title) =>
+      act(() => {
+        tree.root
+          .findAllByType(PXListItem)
+          .find((row) => row.props.title === title)
+          .props.onPress();
+      });
+    return {
+      tree,
+      openRow,
+      dialog: () => tree.root.findByType(SingleChoiceDialog).props,
+      choose: (title, value) => {
+        openRow(title);
+        act(() => {
+          tree.root.findByType(SingleChoiceDialog).props.onPressOk(value);
+        });
+      },
+      description: (title) =>
+        tree.root
+          .findAllByType(PXListItem)
+          .find((row) => row.props.title === title).props.description,
+      apply: () => {
+        act(() => {
+          tree.root.findByType('PaperButton').props.onPress();
+        });
+        return navigate.mock.calls.at(-1)[1];
+      },
+    };
+  };
+
+  const customRange = {
+    period: 'CUSTOM_DATE',
+    start_date: '2024-01-01',
+    end_date: '2024-01-02',
+  };
+
+  it('keeps the custom dates when the selected custom range is confirmed again', () => {
+    const filter = openFilter(customRange);
+    filter.openRow('Period');
+    filter.choose('Period', filter.dialog().selectedItemValue);
+
+    const applied = filter.apply();
+    expect(applied).toMatchObject({
+      period: 'CUSTOM_DATE',
+      startDate: '2024-01-01',
+      endDate: '2024-01-02',
+    });
+    const reopened = openFilter({
+      period: applied.period,
+      start_date: applied.startDate,
+      end_date: applied.endDate,
+    });
+    expect(reopened.description('Period')).toBe('2024-01-01 - 2024-01-02');
+  });
+
+  it('no longer offers the custom range after another period is chosen', () => {
+    const filter = openFilter(customRange);
+    filter.choose('Period', 'LAST_WEEK');
+    expect(filter.apply()).toMatchObject({
+      period: 'LAST_WEEK',
+      startDate: null,
+      endDate: null,
+    });
+    filter.openRow('Period');
+    expect(filter.dialog().items.map((item) => item.value)).not.toContain(
+      'CUSTOM_DATE',
+    );
+  });
+
+  it.each([
+    [SEARCH_TYPES.ILLUST, IllustsRangesDialog, 'title_and_caption'],
+    [SEARCH_TYPES.NOVEL, NovelsRangesDialog, 'keyword'],
+  ])(
+    'requests the %s like ranges for the chosen target and applies the choice',
+    (searchType, RangesDialog, target) => {
+      const filter = openFilter(
+        {},
+        {
+          user: { id: 1, is_premium: true },
+          route: {
+            key: 'filter-1',
+            params: { word: 'miku', searchType, searchFilter: {} },
+          },
+        },
+      );
+      filter.choose('Target', target);
+      filter.openRow('Likes');
+      const dialog = filter.tree.root.findByType(RangesDialog).props;
+      expect(dialog.searchOptions.search_target).toBe(target);
+
+      act(() => dialog.onPressOk('bookmarkNumMin=100&bookmarkNumMax=299'));
+      expect(filter.description('Likes')).toBe('100 - 299');
+      expect(filter.apply()).toMatchObject({
+        target,
+        bookmarkNumMin: '100',
+        bookmarkNumMax: '299',
+      });
+    },
+  );
 });

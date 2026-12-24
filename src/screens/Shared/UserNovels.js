@@ -48,7 +48,7 @@ export default connect(() => {
       userNovels: userNovels[userId],
       items: getUserNovelsItems(state, props),
       userId,
-      listKey: props.route.key,
+      listKey: `${props.route.key}-userNovels`,
     };
   };
 }, userNovelsActionCreators)(UserNovels);

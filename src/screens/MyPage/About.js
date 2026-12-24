@@ -1,10 +1,11 @@
 ﻿import React, { Component } from 'react';
-import { View, StyleSheet, Image, Platform, Linking } from 'react-native';
+import { View, StyleSheet, Image, Platform } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import { withTheme, Text } from 'react-native-paper';
 import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import { connectLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
+import openLink from '../../common/helpers/openLink';
 import { globalStyles } from '../../styles';
 
 const appStoreUrl = '';
@@ -54,7 +55,9 @@ const list = [
     icon: 'github',
     type: 'font-awesome',
   },
-];
+].filter(
+  ({ id }) => id !== 'rateApp' || Platform.OS !== 'ios' || appStoreUrl,
+);
 
 class About extends Component {
   handleOnPressListItem = (item) => {
@@ -64,10 +67,7 @@ class About extends Component {
         break;
       }
       case 'rateApp': {
-        const url = Platform.OS === 'ios' ? appStoreUrl : googlePlayUrl;
-        if (Platform.OS === 'android') {
-          this.openUrl(url);
-        }
+        this.openUrl(Platform.OS === 'ios' ? appStoreUrl : googlePlayUrl);
         break;
       }
       case 'sourceCode': {
@@ -80,14 +80,7 @@ class About extends Component {
   };
 
   openUrl = (url) => {
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (!supported) {
-          return null;
-        }
-        return Linking.openURL(url);
-      })
-      .catch((err) => err);
+    openLink(url);
   };
 
   render() {

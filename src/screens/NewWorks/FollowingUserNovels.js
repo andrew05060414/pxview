@@ -14,26 +14,26 @@ const FollowingUserNovels = (props) => {
   const scrollableRef = useRef(null);
   const dummyRef = useRef(null);
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const followingUserNovels = useSelector((state) => state.followingUserNovels);
-  const navigationState = useNavigationState((state) => state);
+  const navigationStateKey = useNavigationState((state) => state.key);
   const prevOptions = usePrevious(options);
-  const items = getFollowingUserNovelsItems(allState, props);
-  const listKey = `${navigationState.key}-followingUserNovels`;
+  const items = useSelector(getFollowingUserNovelsItems);
+  const listKey = `${navigationStateKey}-followingUserNovels`;
 
   // only apply scroll to top when current tab is active
   useScrollToTop(active ? scrollableRef : dummyRef);
 
   useEffect(() => {
+    // A refresh resets `loaded` too, but has already sent its request.
     if (
-      !followingUserNovels.loaded ||
-      (followingUserNovels.loaded &&
-        prevOptions !== undefined &&
-        prevOptions !== options)
+      (!followingUserNovels.loaded && !followingUserNovels.loading) ||
+      (prevOptions !== undefined && prevOptions !== options)
     ) {
       dispatch(clearFollowingUserNovels());
       dispatch(fetchFollowingUserNovels(options));
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, followingUserNovels.loaded, options, prevOptions]);
 
   // useEffect(() => {
@@ -42,7 +42,7 @@ const FollowingUserNovels = (props) => {
 
   const loadMoreItems = () => {
     if (!followingUserNovels.loading && followingUserNovels.nextUrl) {
-      dispatch(fetchFollowingUserNovels(null, followingUserNovels.nextUrl));
+      dispatch(fetchFollowingUserNovels(options, followingUserNovels.nextUrl));
     }
   };
 

@@ -14,14 +14,17 @@ import {
   parseTestTarget,
   setupExpMockEnvironment,
   navigateToTestScreen,
+  reportShownScreen,
 } from '../../common/helpers/expTestHarness';
 import { useSelector } from 'react-redux';
 import {
   NavigationContainer,
   DefaultTheme as NavigationDefaultTheme,
   DarkTheme as NavigationDarkTheme,
+  CommonActions,
+  StackActions,
 } from '@react-navigation/native';
-import { getStateFromPath } from '@react-navigation/core';
+import { getActionFromState, getStateFromPath } from '@react-navigation/core';
 import {
   disableFirebaseCollectionIfUnconfigured,
   logScreenView,
@@ -49,6 +52,49 @@ const styles = StyleSheet.create({
   },
 });
 
+const paperSettings = { rippleEffectEnabled: false };
+
+const buildTheme = (themeName) => {
+  const extraColorsConfig = {
+    primary: globalStyleVariables.PRIMARY_COLOR,
+    accent: globalStyleVariables.PRIMARY_COLOR,
+    activeTint:
+      themeName === THEME_TYPES.DARK
+        ? '#000000'
+        : globalStyleVariables.PRIMARY_COLOR,
+    headerBackground:
+      themeName === THEME_TYPES.DARK
+        ? '#1a1a1a'
+        : globalStyleVariables.PRIMARY_COLOR,
+    modalTitleBackground:
+      themeName === THEME_TYPES.DARK ? '#1a1a1a' : '#E9EBEE',
+    bottomTabBarBackground:
+      themeName === THEME_TYPES.DARK
+        ? PaperDarkTheme.colors.surface
+        : globalStyleVariables.PRIMARY_COLOR,
+  };
+  const paperTheme =
+    themeName === THEME_TYPES.DARK ? PaperDarkTheme : PaperDefaultTheme;
+  const navTheme =
+    themeName === THEME_TYPES.DARK
+      ? NavigationDarkTheme
+      : NavigationDefaultTheme;
+
+  return {
+    ...navTheme,
+    ...paperTheme,
+    fonts: {
+      ...paperTheme.fonts,
+      ...navTheme.fonts,
+    },
+    colors: {
+      ...navTheme.colors,
+      ...paperTheme.colors,
+      ...extraColorsConfig,
+    },
+  };
+};
+
 const getActiveRouteName = (state) => {
   if (!state || !state.routes || state.routes.length === 0) {
     return '';
@@ -71,6 +117,9 @@ const App = ({ testTarget }) => {
     (state) => state.initialScreenSettings.routeName,
   );
   const themeName = useSelector((state) => state.theme.name);
+  // App renders again on every resize and return to the app. A new theme object
+  // each time would make every component that reads the theme do so too.
+  const theme = useMemo(() => buildTheme(themeName), [themeName]);
   const navigationRef = useRef();
   const routeNameRef = useRef();
   const prevRehydrated = usePrevious(rehydrated);
@@ -80,8 +129,8 @@ const App = ({ testTarget }) => {
       prefixes: [
         'https://www.pixiv.net/en',
         'https://www.pixiv.net',
-        'http://www.pixiv.net',
         'http://www.pixiv.net/en',
+        'http://www.pixiv.net',
         'https://touch.pixiv.net',
         'pixiv://',
         ...(isExpBuild() ? ['pxview-exp://'] : []),
@@ -122,6 +171,24 @@ const App = ({ testTarget }) => {
           routes,
         };
       },
+      // Only called for links that arrive while the app is open. The state
+      // above would replace every open screen, so only add the linked one.
+      getActionFromState: (state, options) => {
+        const rootState = navigationRef.current?.getRootState();
+        if (!user || !rootState) {
+          return getActionFromState(state, options);
+        }
+        const { name, params = {} } = state.routes[state.routes.length - 1];
+        const currentRoute = rootState.routes[rootState.index];
+        const isShowing =
+          currentRoute.name === name &&
+          Object.keys(params).every(
+            (key) => currentRoute.params?.[key] === params[key],
+          );
+        return isShowing
+          ? CommonActions.navigate(name, currentRoute.params)
+          : StackActions.push(name, params);
+      },
     }),
     [user],
   );
@@ -140,19 +207,21 @@ const App = ({ testTarget }) => {
     }
   }, [prevRehydrated, rehydrated]);
 
-  useEffect(() => {
-    const syncNavigationBar = () => {
-      if (
-        Platform.OS === 'android' &&
-        NativeModules.SystemBars &&
-        typeof NativeModules.SystemBars.setNavigationBarTheme === 'function'
-      ) {
-        NativeModules.SystemBars.setNavigationBarTheme(
-          themeName === THEME_TYPES.DARK,
-        );
-      }
-    };
+  const syncNavigationBar = () => {
+    if (
+      Platform.OS === 'android' &&
+      NativeModules.SystemBars &&
+      typeof NativeModules.SystemBars.setNavigationBarTheme === 'function'
+    ) {
+      NativeModules.SystemBars.setNavigationBarTheme(
+        themeName === THEME_TYPES.DARK ||
+          // black in both themes
+          routeNameRef.current === SCREENS.ImagesViewer,
+      );
+    }
+  };
 
+  useEffect(() => {
     syncNavigationBar();
 
     const handleChange = () => {
@@ -215,6 +284,7 @@ const App = ({ testTarget }) => {
     };
   }, [testTarget]);
   const handleOnNavigationStateChange = (state) => {
+    reportShownScreen(state);
     try {
       const previousRouteName = routeNameRef.current;
       const currentRouteName = getActiveRouteName(state);
@@ -222,6 +292,12 @@ const App = ({ testTarget }) => {
         logScreenView(currentRouteName, currentRouteName);
       }
       routeNameRef.current = currentRouteName;
+      if (
+        previousRouteName !== currentRouteName &&
+        [previousRouteName, currentRouteName].includes(SCREENS.ImagesViewer)
+      ) {
+        syncNavigationBar();
+      }
     } catch (e) {}
   };
 
@@ -230,6 +306,7 @@ const App = ({ testTarget }) => {
       const state = navigationRef.current.getRootState();
       if (state) {
         routeNameRef.current = getActiveRouteName(state);
+        reportShownScreen(state);
       }
       if (isExpBuild() && testTarget) {
         setupExpMockEnvironment(null, testTarget);
@@ -239,45 +316,6 @@ const App = ({ testTarget }) => {
   };
 
   let renderComponent;
-  let theme;
-  const extraColorsConfig = {
-    primary: globalStyleVariables.PRIMARY_COLOR,
-    accent: globalStyleVariables.PRIMARY_COLOR,
-    activeTint:
-      themeName === THEME_TYPES.DARK
-        ? '#000000'
-        : globalStyleVariables.PRIMARY_COLOR,
-    headerBackground:
-      themeName === THEME_TYPES.DARK
-        ? '#1a1a1a'
-        : globalStyleVariables.PRIMARY_COLOR,
-    modalTitleBackground:
-      themeName === THEME_TYPES.DARK ? '#1a1a1a' : '#E9EBEE',
-    bottomTabBarBackground:
-      themeName === THEME_TYPES.DARK
-        ? PaperDarkTheme.colors.surface
-        : globalStyleVariables.PRIMARY_COLOR,
-  };
-  const paperTheme =
-    themeName === THEME_TYPES.DARK ? PaperDarkTheme : PaperDefaultTheme;
-  const navTheme =
-    themeName === THEME_TYPES.DARK
-      ? NavigationDarkTheme
-      : NavigationDefaultTheme;
-
-  theme = {
-    ...navTheme,
-    ...paperTheme,
-    fonts: {
-      ...paperTheme.fonts,
-      ...navTheme.fonts,
-    },
-    colors: {
-      ...navTheme.colors,
-      ...paperTheme.colors,
-      ...extraColorsConfig,
-    },
-  };
   if (!rehydrated && !(isExpBuild() && testTarget)) {
     renderComponent = <Loader />;
   } else if (user || (isExpBuild() && testTarget)) {
@@ -287,7 +325,7 @@ const App = ({ testTarget }) => {
   }
 
   return (
-    <PaperProvider theme={theme} settings={{ rippleEffectEnabled: false }}>
+    <PaperProvider theme={theme} settings={paperSettings}>
       {!rehydrated && !(isExpBuild() && testTarget) ? (
         <Loader />
       ) : (
@@ -316,11 +354,12 @@ const App = ({ testTarget }) => {
             {renderComponent}
             <FlashMessage />
             <ModalRoot />
-            <PXSnackbar />
             {isExpBuild() ? <ExpToastProbe /> : null}
           </View>
         </NavigationContainer>
       )}
+      {/* also while loading, where an expired session is noticed */}
+      <PXSnackbar />
     </PaperProvider>
   );
 };

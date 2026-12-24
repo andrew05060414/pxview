@@ -1,4 +1,5 @@
 import { FOLLOWING_INSIGHTS } from '../constants/actionTypes';
+import getErrorText from '../helpers/errorText';
 
 export function syncFollowingInsightsStart() {
   return {
@@ -50,7 +51,7 @@ export function syncFollowingInsightsFailure(error) {
   return {
     type: FOLLOWING_INSIGHTS.SYNC_FAILURE,
     payload: {
-      error: String(error),
+      error: getErrorText(error),
     },
   };
 }

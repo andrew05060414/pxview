@@ -1,0 +1,429 @@
+'use strict';
+
+// Runs ios-launch-check.sh against a fake simctl, so that it can be checked
+// without a Mac.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { pickSimulator, summarizeCrash } = require('./ios-launch-check');
+
+const runtime = (version, names, isAvailable = true) => ({
+  name: `iOS ${version}`,
+  identifier: `com.apple.CoreSimulator.SimRuntime.iOS-${version.replace(
+    '.',
+    '-',
+  )}`,
+  version,
+  isAvailable,
+  supportedDeviceTypes: names.map((name) => ({
+    name,
+    identifier: `type.${name.replace(/ /g, '-')}`,
+  })),
+});
+const watch = {
+  name: 'watchOS 11.5',
+  identifier: 'com.apple.CoreSimulator.SimRuntime.watchOS-11-5',
+  version: '11.5',
+  isAvailable: true,
+  supportedDeviceTypes: [{ name: 'Apple Watch', identifier: 'type.watch' }],
+};
+const IOS_18 = 'com.apple.CoreSimulator.SimRuntime.iOS-18-5';
+const IOS_26 = 'com.apple.CoreSimulator.SimRuntime.iOS-26-2';
+
+const crashReport = [
+  JSON.stringify({ app_name: 'PxViewR' }),
+  JSON.stringify({
+    exception: { type: 'EXC_CRASH', signal: 'SIGABRT' },
+    exceptionReason: { name: 'Unhandled JS Exception: boom' },
+    faultingThread: 0,
+    threads: [{ frames: [{ imageIndex: 0, symbol: 'abort' }] }],
+    usedImages: [{ name: 'libsystem_c.dylib' }],
+  }),
+].join('\n');
+
+test('picks the newest iPhone with a Dynamic Island on the runtime of the SDK', () => {
+  const phones = ['iPhone SE (3rd generation)', 'iPhone 14', 'iPhone 16'];
+  const runtimes = [
+    watch,
+    runtime('26.2', ['iPhone 17 Pro']),
+    runtime('18.4', [...phones, 'iPhone 16 Pro']),
+    runtime('18.5', ['iPad Pro', ...phones, 'iPhone 16 Pro', 'iPhone 16e']),
+  ];
+
+  assert.equal(
+    pickSimulator({ runtimes }, '18.5'),
+    `type.iPhone-16-Pro ${IOS_18}`,
+  );
+  assert.equal(
+    pickSimulator({ runtimes }, '18.6'),
+    `type.iPhone-16-Pro ${IOS_18}`,
+  );
+  assert.equal(
+    pickSimulator({ runtimes }, '27.0'),
+    `type.iPhone-17-Pro ${IOS_26}`,
+  );
+  assert.equal(
+    pickSimulator({ runtimes }, '18.5', 'iPhone 14'),
+    `type.iPhone-14 ${IOS_18}`,
+  );
+});
+
+test('falls back to any iPhone, and reports when there is none', () => {
+  assert.equal(
+    pickSimulator({ runtimes: [runtime('18.5', ['iPhone Air'])] }, '26.0'),
+    `type.iPhone-Air ${IOS_18}`,
+  );
+  assert.equal(
+    pickSimulator(
+      { runtimes: [watch, runtime('18.5', ['iPhone 16'], false)] },
+      '18.5',
+    ),
+    null,
+  );
+});
+
+test('names the reason of a crash', () => {
+  const summary = summarizeCrash(crashReport);
+  assert.match(summary, /EXC_CRASH SIGABRT/);
+  assert.match(summary, /Unhandled JS Exception: boom/);
+  assert.match(summary, /libsystem_c\.dylib {2}abort/);
+});
+
+const FAKE_XCRUN = `#!/bin/sh
+# prints its pid; waits for it, else it could stay as a zombie when it dies
+start_app() {
+  sleep 20 >/dev/null 2>&1 &
+  echo $!
+  exec >/dev/null 2>&1
+  wait
+}
+shown_screen="$FAKE_DIR/container/Library/Caches/exp-shown-screen.txt"
+echo "$*" >>"$FAKE_DIR/calls.txt"
+[ "$1" = --sdk ] && { echo 18.5; exit; }
+case "$2" in
+  list) cat "$FAKE_DIR/simulators.json" ;;
+  create) echo FAKE-UDID ;;
+  get_app_container) echo "$FAKE_DIR/container" ;;
+  spawn) echo "PxViewR: some error" ;;
+  io)
+    name="$(basename "$6" .png)"
+    case " $FAKE_SCREENSHOTS " in
+      *" $name:error "*) echo partial >"$6"; echo "no display" >&2; exit 1 ;;
+      *" $name:empty "*) : >"$6"; exit ;;
+      *" $name:missing "*) exit ;;
+      *" $name:directory "*) mkdir -p "$6"; exit ;;
+      *" $name:error-once "*)
+        [ -e "$FAKE_DIR/failed" ] || { touch "$FAKE_DIR/failed"; exit 1; } ;;
+      *" $name:app-dies "*) kill -9 "$(cat "$FAKE_DIR/pid")" ;;
+      *" $name:app-leaves "*) printf Main/Recommended >"$shown_screen" ;;
+    esac
+    if [ -n "$FAKE_BLANK" ]; then echo blank; else cat "$FAKE_DIR/launches.txt"; fi >"$6"
+    ;;
+  launch)
+    echo x >>"$FAKE_DIR/launches.txt"
+    screen="\${7:-login}"
+    [ "$5" = com.utopia.pxviewr ] && screen=app
+    if [ "$screen" = "$FAKE_CRASH" ]; then
+      true &
+      pid=$!
+      cp "$FAKE_DIR/crash.ips" "$HOME/Library/Logs/DiagnosticReports/PxViewR-1.ips"
+    else
+      pid="$(start_app &)"
+    fi
+    echo "$pid" >"$FAKE_DIR/pid"
+    # simctl fails the first time, although the app opens the screen
+    if [ "$screen" = "$FAKE_FAILED_LAUNCH" ] && mkdir "$FAKE_DIR/failed-launch" 2>/dev/null; then
+      FAKE_STUCK=none
+    else
+      echo "$5: $pid"
+    fi
+    case "$screen" in
+      "$FAKE_STUCK") exit ;;
+      login) route=Auth ;;
+      home) route=Main/Recommended ;;
+      search) route=SearchResult/Illusts ;;
+      images_viewer) route=ImagesViewer ;;
+      *) route="$(printf %s "$screen" | cut -c 1 | tr a-z A-Z)$(printf %s "$screen" | cut -c 2-)" ;;
+    esac
+    [ "$screen" = app ] || printf %s "$route" >"$shown_screen"
+    ;;
+esac
+`;
+
+const ARTIFACTS = [
+  'app.log',
+  'app.png',
+  'backup.png',
+  'detail.png',
+  'home.png',
+  'images_viewer.png',
+  'login.png',
+  'search.png',
+  'settings.png',
+  'summary.txt',
+];
+
+const hasSh = spawnSync('sh', ['-c', ':']).status === 0;
+
+const runCheck = (
+  t,
+  env = {},
+  {
+    withBundle = true,
+    oldFiles = [],
+    withCmp = true,
+    withStuckMarker = false,
+  } = {},
+) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxview-ios-launch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const at = (...names) => path.join(dir, ...names);
+  [
+    ['bin'],
+    ['container', 'Library', 'Caches'],
+    ['home', 'Library', 'Logs', 'DiagnosticReports'],
+    ['out'],
+    ['PxViewR.app', 'Frameworks', 'React.framework'],
+  ].forEach((names) => fs.mkdirSync(at(...names), { recursive: true }));
+  fs.writeFileSync(at('PxViewR.app', 'Info.plist'), '');
+  if (withBundle) fs.writeFileSync(at('PxViewR.app', 'main.jsbundle'), 'js');
+  fs.writeFileSync(at('crash.ips'), crashReport);
+  fs.writeFileSync(
+    at('simulators.json'),
+    JSON.stringify({ runtimes: [runtime('18.5', ['iPhone 16 Pro'])] }),
+  );
+  const fake = (name, script) =>
+    fs.writeFileSync(at('bin', name), script, { mode: 0o755 });
+  fake('xcrun', FAKE_XCRUN);
+  fake(
+    'plutil',
+    '#!/bin/sh\necho "plutil $*" >>"$FAKE_DIR/calls.txt"\n[ "$1" = -extract ] && echo com.utopia.pxviewr\nexit 0\n',
+  );
+  fake('codesign', '#!/bin/sh\necho "codesign $*" >>"$FAKE_DIR/calls.txt"\n');
+  fake('xattr', '#!/bin/sh\n');
+  if (!withCmp) fake('cmp', '#!/bin/sh\nexit 2\n');
+  // The marker of the failed launch cannot be removed before the next one.
+  if (withStuckMarker) {
+    fake(
+      'rm',
+      `#!/bin/sh
+case "$2" in
+  */exp-shown-screen.txt) [ -d "$FAKE_DIR/failed-launch" ] && exit 1 ;;
+esac
+command -p rm "$@"
+`,
+    );
+  }
+  oldFiles.forEach((name) => fs.writeFileSync(at('out', name), 'old'));
+
+  const result = spawnSync(
+    'sh',
+    [path.join(__dirname, 'ios-launch-check.sh'), at('PxViewR.app'), at('out')],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${at('bin')}${path.delimiter}${process.env.PATH}`,
+        HOME: at('home'),
+        GITHUB_OUTPUT: at('outputs.txt'),
+        FAKE_DIR: dir,
+        FAKE_BLANK: '',
+        FAKE_CRASH: 'none',
+        FAKE_FAILED_LAUNCH: 'none',
+        FAKE_SCREENSHOTS: '',
+        FAKE_STUCK: 'none',
+        PXVIEW_IOS_SCREEN_TIMEOUT: '2',
+        PXVIEW_IOS_SETTLE_SECONDS: '0.2',
+        PXVIEW_IOS_CRASH_REPORT_TIMEOUT: '1',
+        ...env,
+      },
+    },
+  );
+  const [, run] = fs
+    .readFileSync(at('outputs.txt'), 'utf8')
+    .match(/^evidence_dir=(run-\w+)\n$/);
+  // files of an earlier run are neither changed nor mixed with the new ones
+  assert.deepEqual(fs.readdirSync(at('out')).sort(), [...oldFiles, run].sort());
+  oldFiles.forEach((name) =>
+    assert.equal(fs.readFileSync(at('out', name), 'utf8'), 'old'),
+  );
+  return {
+    status: result.status,
+    output: result.stdout + result.stderr,
+    artifacts: fs.readdirSync(at('out', run)).sort(),
+    summary: fs.readFileSync(at('out', run, 'summary.txt'), 'utf8'),
+    calls: fs.existsSync(at('calls.txt'))
+      ? fs.readFileSync(at('calls.txt'), 'utf8')
+      : '',
+  };
+};
+
+test('passes when every screen shows up', { skip: !hasSh }, (t) => {
+  const { status, output, artifacts, summary, calls } = runCheck(t);
+
+  assert.equal(status, 0, output);
+  assert.deepEqual(artifacts, ARTIFACTS);
+  // says what was checked, and no more
+  assert.match(summary, /ok {4}app: the process stayed alive .*not checked/);
+  assert.match(summary, /ok {4}login: opened Auth\n/);
+  assert.match(summary, /ok {4}home: opened Main\/Recommended\n/);
+  assert.match(summary, /Real app: the process stayed alive, .*not checked/);
+  assert.match(
+    calls,
+    /-replace CFBundleIdentifier -string com\.utopia\.pxviewr\.exp/,
+  );
+  // the signature of the app covers those of its frameworks
+  const signed = calls.split('\n').filter((line) => /^codesign/.test(line));
+  assert.match(signed[0], /React\.framework$/);
+  assert.match(signed[1], /PxViewR\.app$/);
+  assert.match(calls, /simctl delete FAKE-UDID/);
+});
+
+test('fails with the reason when the app crashes', { skip: !hasSh }, (t) => {
+  const { status, output, artifacts, summary, calls } = runCheck(t, {
+    FAKE_CRASH: 'detail',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}detail: the app crashed/);
+  assert.match(summary, /ok {4}backup/); // the other screens are still checked
+  assert.match(output, /Unhandled JS Exception: boom/);
+  assert.ok(artifacts.includes('PxViewR-1.ips'));
+  assert.match(calls, /simctl delete FAKE-UDID/);
+});
+
+test('fails when the real app crashes at once', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, { FAKE_CRASH: 'app' });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}app: the app crashed/);
+});
+
+test('fails when the app dies before its screenshot', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'app:app-dies backup:app-dies',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}app: the app crashed/);
+  assert.match(summary, /FAIL {2}backup: the app crashed/);
+});
+
+test('fails when a screen never shows up', { skip: !hasSh }, (t) => {
+  const { status, summary, artifacts } = runCheck(t, { FAKE_STUCK: 'login' });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
+  assert.ok(artifacts.includes('login.png'));
+});
+
+test('fails when the app leaves the screen again', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'detail:app-leaves',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}detail: .* Detail, but .* 'Main\/Recommended'/);
+});
+
+test('ignores the screen of a failed launch', { skip: !hasSh }, (t) => {
+  const { status, output, summary } = runCheck(t, {
+    FAKE_FAILED_LAUNCH: 'login',
+    FAKE_STUCK: 'login',
+  });
+
+  assert.match(output, /simctl launch failed \(attempt 1\)/);
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
+});
+
+test('fails when nothing is drawn', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, { FAKE_BLANK: 'yes' });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}home: looks exactly like .*login\.png/);
+});
+
+test('refuses an app without its JavaScript', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {}, { withBundle: false });
+
+  assert.equal(status, 1);
+  assert.match(summary, /no main\.jsbundle/);
+});
+
+test('fails without a screenshot', { skip: !hasSh }, (t) => {
+  const { status, output, summary, artifacts } = runCheck(
+    t,
+    { FAKE_SCREENSHOTS: 'app:missing login:error home:empty' },
+    { oldFiles: ARTIFACTS },
+  );
+
+  assert.equal(status, 1);
+  ['app', 'login', 'home'].forEach((name) => {
+    assert.match(summary, new RegExp(`FAIL {2}${name}: no screenshot`));
+    assert.ok(!artifacts.includes(`${name}.png`));
+  });
+  assert.match(output, /no display/); // the reason that simctl gave
+  assert.match(summary, /ok {4}search/);
+});
+
+test('takes a failed screenshot once more', { skip: !hasSh }, (t) => {
+  const { status, output, summary, artifacts } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'login:error-once',
+  });
+
+  assert.equal(status, 0, output);
+  assert.match(summary, /ok {4}login/);
+  assert.deepEqual(artifacts, ARTIFACTS);
+});
+
+test('fails when screenshots cannot be compared', { skip: !hasSh }, (t) => {
+  const { status, summary } = runCheck(t, {}, { withCmp: false });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}home: cannot compare/);
+});
+
+test('keeps the files of an earlier run apart', { skip: !hasSh }, (t) => {
+  const { status, artifacts } = runCheck(
+    t,
+    {},
+    {
+      withBundle: false, // stops before it writes any of them
+      oldFiles: [
+        ...ARTIFACTS,
+        'CoreSimulator.log',
+        'PxViewR-0.ips',
+        'something-else.png',
+      ],
+    },
+  );
+
+  assert.equal(status, 1);
+  assert.deepEqual(artifacts, ['summary.txt']);
+});
+
+test('stops when an old screen cannot be cleared', { skip: !hasSh }, (t) => {
+  const { status, output, summary } = runCheck(
+    t,
+    { FAKE_FAILED_LAUNCH: 'login', FAKE_STUCK: 'login' },
+    { withStuckMarker: true },
+  );
+
+  assert.equal(status, 1);
+  assert.match(output, /cannot clear the previous route marker/);
+  assert.match(summary, /FAIL {2}login: simctl could not start the app/);
+});
+
+test('takes no folder for a screenshot', { skip: !hasSh }, (t) => {
+  const { status, summary, artifacts } = runCheck(t, {
+    FAKE_SCREENSHOTS: 'app:directory',
+  });
+
+  assert.equal(status, 1);
+  assert.match(summary, /FAIL {2}app: no screenshot/);
+  assert.ok(!artifacts.includes('app.png'));
+});

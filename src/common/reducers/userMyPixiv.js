@@ -15,6 +15,7 @@ export default function userMyPixiv(state = {}, action) {
         [action.payload.userId]: {
           ...state[action.payload.userId],
           loading: true,
+          error: false,
           refreshing: action.payload.refreshing,
         },
       };
@@ -45,7 +46,6 @@ export default function userMyPixiv(state = {}, action) {
         [action.payload.userId]: {
           ...state[action.payload.userId],
           loading: false,
-          loaded: false,
           error: true,
           refreshing: false,
         },

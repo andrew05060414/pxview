@@ -1,9 +1,9 @@
 import React, { Component } from 'react';
 import { connect } from 'react-redux';
-// eslint-disable-next-line import/no-named-as-default
 import NovelList from '../../components/NovelList';
 import * as rankingActionCreators from '../../common/actions/ranking';
 import { makeGetNovelRankingItems } from '../../common/selectors';
+import { NOVEL_RANKING_LANGUAGES } from '../../common/constants';
 
 class NovelRankingList extends Component {
   static defaultProps = {
@@ -59,7 +59,7 @@ class NovelRankingList extends Component {
   };
 
   render() {
-    const { ranking, items, listKey, renderHeader } = this.props;
+    const { ranking, items, listKey, options, renderHeader } = this.props;
     return (
       <NovelList
         data={{ ...ranking, items }}
@@ -67,6 +67,12 @@ class NovelRankingList extends Component {
         renderHeader={renderHeader}
         loadMoreItems={this.loadMoreItems}
         onRefresh={this.handleOnRefresh}
+        // This filter looks up the language of every novel of a page.
+        maxAutoPages={
+          options?.language === NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE
+            ? 1
+            : undefined
+        }
       />
     );
   }

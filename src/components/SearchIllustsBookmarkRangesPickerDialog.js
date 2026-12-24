@@ -5,6 +5,9 @@ import { connectLocalization } from './Localization';
 import SingleChoiceDialog from './SingleChoiceDialog';
 import * as searchIllustsBookmarkRangesActionCreators from '../common/actions/searchIllustsBookmarkRanges';
 
+// The only choice left when the ranges could not be loaded.
+const allRanges = [{ bookmark_num_min: '*', bookmark_num_max: '*' }];
+
 class SearchIllustsBookmarkRangesPickerDialog extends Component {
   componentDidMount() {
     const {
@@ -60,7 +63,9 @@ class SearchIllustsBookmarkRangesPickerDialog extends Component {
     return (
       <SingleChoiceDialog
         title={i18n.searchLikes}
-        items={this.mapItemsOptions(searchIllustsBookmarkRanges.items)}
+        items={this.mapItemsOptions(
+          searchIllustsBookmarkRanges.items || allRanges,
+        )}
         visible
         scrollable
         selectedItemValue={selectedItemValue}

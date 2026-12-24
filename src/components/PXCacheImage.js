@@ -16,7 +16,7 @@ class PXCacheImage extends Component {
   }
 
   componentDidMount() {
-    const { uri, onFoundImageSize } = this.props;
+    const { uri, onFoundImageSize, onLoadFailed } = this.props;
     this.mounted = true;
     Image.getSizeWithHeaders(
       uri,
@@ -34,6 +34,11 @@ class PXCacheImage extends Component {
           }
         }
       },
+      () => {
+        if (this.mounted && onLoadFailed) {
+          onLoadFailed(uri);
+        }
+      },
     );
   }
 
@@ -42,7 +47,14 @@ class PXCacheImage extends Component {
   }
 
   render() {
-    const { uri, style, windowWidth, ...otherProps } = this.props;
+    const {
+      uri,
+      style,
+      windowWidth,
+      onFoundImageSize,
+      onLoadFailed,
+      ...otherProps
+    } = this.props;
     const { width, height } = this.state;
     const winW = windowWidth || globalStyleVariables.getWindowWidth();
     const displayWidth = width > winW ? winW : width;

@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// The JSON parts of ios-launch-check.sh.
+const fs = require('fs');
+
+const compareVersions = (a, b) => {
+  const [x, y] = [a, b].map((version) => version.split('.').map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  }
+  return 0;
+};
+
+const isSameVersion = (a, b, parts) =>
+  a.split('.').slice(0, parts).join('.') ===
+  b.split('.').slice(0, parts).join('.');
+
+const byScore = (score) => (a, b) => {
+  const [x, y] = [score(a), score(b)];
+  const i = x.findIndex((value, index) => value !== y[index]);
+  return i < 0 ? 0 : y[i] - x[i];
+};
+
+// CI images change their simulators without notice, so nothing is fixed here:
+// - the runtime of the SDK that built the app, else the newest one
+// - the newest iPhone it supports, first those with a Dynamic Island, where a
+//   wrong layout below the status bar shows
+const pickSimulator = ({ runtimes = [] }, sdkVersion, wantedDevice) => {
+  const candidates = runtimes
+    .filter(
+      ({ identifier, isAvailable }) =>
+        isAvailable && /SimRuntime\.iOS-/.test(identifier),
+    )
+    .sort((a, b) => compareVersions(b.version, a.version))
+    .sort(
+      byScore(({ version }) => [
+        Number(isSameVersion(version, sdkVersion, 2)),
+        Number(isSameVersion(version, sdkVersion, 1)),
+      ]),
+    );
+
+  const deviceScore = ({ name }) => {
+    const [, number = 0, model] = /^iPhone (\d+)( Pro)?$/.exec(name) || [];
+    const hasDynamicIsland = number >= 15 || (number === '14' && model);
+    return [hasDynamicIsland ? 1 : 0, Number(number), model ? 1 : 0];
+  };
+  for (const runtime of candidates) {
+    const [device] = (runtime.supportedDeviceTypes || [])
+      .filter(({ name }) =>
+        wantedDevice ? name === wantedDevice : name.startsWith('iPhone'),
+      )
+      .sort(byScore(deviceScore));
+    if (device) return `${device.identifier} ${runtime.identifier}`;
+  }
+  return null;
+};
+
+// An .ips file is one line of JSON about the report, then the report as JSON.
+const summarizeCrash = (ips) => {
+  const report = JSON.parse(ips.slice(ips.indexOf('\n') + 1));
+  const { exception = {}, termination = {}, usedImages = [] } = report;
+  const frames = (list = []) =>
+    list.slice(0, 15).map(({ symbol, imageIndex, imageOffset }) => {
+      const image = usedImages[imageIndex] || {};
+      return `    ${image.name || '?'}  ${symbol || `+${imageOffset}`}`;
+    });
+  const thread = (report.threads || [])[report.faultingThread] || {};
+  return [
+    `Crash: ${exception.type || '?'} ${exception.signal || ''}`,
+    termination.indicator && `  ${termination.indicator}`,
+    // the message of a JavaScript error is in one of these two
+    report.exceptionReason && `  ${JSON.stringify(report.exceptionReason)}`,
+    ...Object.values(report.asi || {}).map((lines) => `  ${lines.join(' ')}`),
+    ...(report.lastExceptionBacktrace
+      ? ['  Exception thrown at:', ...frames(report.lastExceptionBacktrace)]
+      : []),
+    `  Crashed thread ${thread.queue || thread.name || ''}:`,
+    ...frames(thread.frames),
+  ]
+    .filter(Boolean)
+    .join('\n');
+};
+
+if (require.main === module) {
+  const [command, file, sdkVersion = ''] = process.argv.slice(2);
+  const content = fs.readFileSync(file, 'utf8');
+  if (command === 'pick-simulator') {
+    const simulators = JSON.parse(content);
+    const simulator = pickSimulator(
+      simulators,
+      sdkVersion,
+      process.env.PXVIEW_IOS_SIMULATOR,
+    );
+    if (!simulator) {
+      console.error(
+        'Installed runtimes:',
+        (simulators.runtimes || []).map(({ name }) => name).join(', '),
+      );
+      process.exit(1);
+    }
+    console.log(simulator);
+  } else {
+    console.log(summarizeCrash(content));
+  }
+}
+
+module.exports = { pickSimulator, summarizeCrash };

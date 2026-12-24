@@ -10,20 +10,22 @@ const NewMangas = (props) => {
   const scrollableRef = useRef(null);
   const dummyRef = useRef(null);
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const newMangas = useSelector((state) => state.newMangas);
-  const navigationState = useNavigationState((state) => state);
-  const items = getNewMangasItems(allState, props);
-  const listKey = `${navigationState.key}-newMangas`;
+  const navigationStateKey = useNavigationState((state) => state.key);
+  const items = useSelector(getNewMangasItems);
+  const listKey = `${navigationStateKey}-newMangas`;
 
   // only apply scroll to top when current tab is active
   useScrollToTop(active ? scrollableRef : dummyRef);
 
   useEffect(() => {
-    if (!newMangas.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!newMangas.loaded && !newMangas.loading) {
       dispatch(clearNewMangas());
       dispatch(fetchNewMangas());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, newMangas.loaded]);
 
   const loadMoreItems = () => {

@@ -1,5 +1,5 @@
 import React, { PureComponent } from 'react';
-import { View, StyleSheet, Linking, SafeAreaView } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { withTheme, Text } from 'react-native-paper';
 import moment from 'moment';
 import HtmlView from 'react-native-htmlview';
@@ -10,9 +10,12 @@ import NovelComments from '../screens/Shared/NovelComments';
 import NovelSeries from '../screens/Shared/NovelSeries';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
 import { connectLocalization } from './Localization';
+import Loader from './Loader';
+import BottomInset from './BottomInset';
 import Tags from './Tags';
 import PXTouchable from './PXTouchable';
 import PXThumbnail from './PXThumbnail';
+import openLink from '../common/helpers/openLink';
 import { SCREENS } from '../common/constants';
 import { globalStyleVariables } from '../styles';
 
@@ -97,14 +100,7 @@ class DetailFooter extends PureComponent {
         push(SCREENS.UserDetail, { uid });
       }
     } else {
-      Linking.canOpenURL(url)
-        .then((supported) => {
-          if (!supported) {
-            return null;
-          }
-          return Linking.openURL(url);
-        })
-        .catch((err) => err);
+      openLink(url);
     }
   };
 
@@ -128,7 +124,7 @@ class DetailFooter extends PureComponent {
       isDetailPageReady,
     } = this.props;
     return (
-      <SafeAreaView>
+      <View>
         <View
           style={[
             styles.container,
@@ -193,7 +189,10 @@ class DetailFooter extends PureComponent {
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>{i18n.comments}</Text>
             </View>
-            {item.text_length ? (
+            {/* the sections send their requests when they are mounted */}
+            {!isDetailPageReady ? (
+              <Loader />
+            ) : item.text_length ? (
               <NovelComments
                 novelId={item.id}
                 authorId={item.user.id}
@@ -220,15 +219,19 @@ class DetailFooter extends PureComponent {
               <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>{i18n.relatedWorks}</Text>
               </View>
-              <RelatedIllusts
-                illustId={item.id}
-                listKey={`relatedIllusts-${route.key}-${item.id}`}
-                isFeatureInDetailPage
-                isDetailPageReady={isDetailPageReady}
-                maxItems={6}
-                navigation={navigation}
-                route={route}
-              />
+              {isDetailPageReady ? (
+                <RelatedIllusts
+                  illustId={item.id}
+                  listKey={`relatedIllusts-${route.key}-${item.id}`}
+                  isFeatureInDetailPage
+                  isDetailPageReady={isDetailPageReady}
+                  maxItems={6}
+                  navigation={navigation}
+                  route={route}
+                />
+              ) : (
+                <Loader />
+              )}
             </View>
           )}
           {item.series && item.series.id && item.text_length > 0 && (
@@ -241,19 +244,24 @@ class DetailFooter extends PureComponent {
                   {item.series.title}
                 </Text>
               </View>
-              <NovelSeries
-                seriesId={item.series.id}
-                seriesTitle={item.series.title}
-                isFeatureInDetailPage
-                isDetailPageReady={isDetailPageReady}
-                maxItems={6}
-                navigation={navigation}
-                route={route}
-              />
+              {isDetailPageReady ? (
+                <NovelSeries
+                  seriesId={item.series.id}
+                  seriesTitle={item.series.title}
+                  isFeatureInDetailPage
+                  isDetailPageReady={isDetailPageReady}
+                  maxItems={6}
+                  navigation={navigation}
+                  route={route}
+                />
+              ) : (
+                <Loader />
+              )}
             </View>
           )}
+          <BottomInset />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 }

@@ -38,6 +38,30 @@ const slimItem = (id, restrict = 'public', type = 'novel') => ({
 });
 
 describe('bookmarkLibrary reducer', () => {
+  test('an expired session keeps the synced library of its user, a logout does not', () => {
+    const synced = bookmarkLibrary(
+      bookmarkLibrary(undefined, syncBookmarkLibraryStart('10')),
+      syncBookmarkLibraryBatch([slimItem('1')], '10'),
+    );
+    expect(bookmarkLibrary(synced, logout()).items).toEqual({});
+    expect(bookmarkLibrary(synced, logout('11')).items).toEqual({});
+
+    const kept = bookmarkLibrary(synced, logout(10));
+    expect(kept.syncing).toBe(false);
+    expect(kept.items).toEqual({ 'novel:1': slimItem('1') });
+    // also after a restart in between
+    const restarted = bookmarkLibrary(undefined, {
+      type: REHYDRATE,
+      payload: { auth: { user: null, lastUserId: '10' }, bookmarkLibrary: kept },
+    });
+    const sameUser = loginSuccess({ user: { id: '10' } });
+    const otherUser = loginSuccess({ user: { id: '11' } });
+    expect(Object.keys(bookmarkLibrary(restarted, sameUser).items)).toEqual([
+      'novel:1',
+    ]);
+    expect(bookmarkLibrary(restarted, otherUser).items).toEqual({});
+  });
+
   test('sync start resets progress and flags', () => {
     let state = bookmarkLibrary(
       undefined,

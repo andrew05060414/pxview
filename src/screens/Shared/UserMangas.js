@@ -48,7 +48,7 @@ export default connect(() => {
       userMangas: userMangas[userId],
       items: getUserMangasItems(state, props),
       userId,
-      listKey: props.route.key,
+      listKey: `${props.route.key}-userMangas`,
     };
   };
 }, userMangasActionCreators)(UserMangas);

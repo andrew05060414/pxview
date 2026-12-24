@@ -1,10 +1,12 @@
 import React, { Component } from 'react';
 import {
-  View,
   StyleSheet,
   DeviceEventEmitter,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
+import { HeaderHeightContext } from '@react-navigation/elements';
 import { connect } from 'react-redux';
 import {
   isFirebaseConfigured,
@@ -40,6 +42,8 @@ const styles = StyleSheet.create({
 });
 
 class Feedback extends Component {
+  static contextType = HeaderHeightContext;
+
   constructor(props) {
     super(props);
     const { user } = props;
@@ -136,7 +140,11 @@ class Feedback extends Component {
     const { i18n, theme } = this.props;
     const { feedback, email, loading } = this.state;
     return (
-      <View
+      <KeyboardAvoidingView
+        // Android makes the whole app smaller while the keyboard is open
+        enabled={Platform.OS === 'ios'}
+        behavior="padding"
+        keyboardVerticalOffset={this.context}
         style={[styles.container, { backgroundColor: theme.colors.surface }]}
       >
         <TextInput
@@ -157,7 +165,7 @@ class Feedback extends Component {
           value={feedback}
         />
         <OverlaySpinner visible={loading} />
-      </View>
+      </KeyboardAvoidingView>
     );
   }
 }

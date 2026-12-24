@@ -6,6 +6,7 @@ static NSString *const PXEventTransportError = @"E_EVENT_TRANSPORT";
 
 // Sends events to PXRead. React Native's own fetch cannot refuse a redirect, and would pass a
 // private bookmark on to wherever the server points, along with shared cookies.
+// pxviewEvents.js checks the address: http:// only for a server in the local network.
 @interface PXEventTransport : NSObject <RCTBridgeModule, RCTInvalidating, NSURLSessionTaskDelegate>
 @end
 
@@ -52,7 +53,8 @@ RCT_EXPORT_METHOD(post:(NSString *)address
                   reject:(RCTPromiseRejectBlock)reject)
 {
   NSURL *url = [NSURL URLWithString:address];
-  if (![url.scheme.lowercaseString isEqualToString:@"https"]) {
+  NSString *scheme = url.scheme.lowercaseString;
+  if (![scheme isEqualToString:@"https"] && ![scheme isEqualToString:@"http"]) {
     reject(PXEventTransportError, @"Invalid PXRead address", nil);
     return;
   }

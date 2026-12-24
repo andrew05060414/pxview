@@ -1,12 +1,19 @@
 import RNFetchBlob from 'react-native-blob-util';
+import { CANCEL } from 'redux-saga';
+import { isBackendUrlAllowed } from './backendUrl';
 import { getBookmarkItemKey } from './bookmarkItemKey';
+import i18n from './i18n';
 
 const DEFAULT_TIMEOUT_MS = 60000;
-const DEFAULT_MAX_BATCH = 40;
+export const DEFAULT_MAX_BATCH = 40;
 
 // RN 0.63 has no streaming fetch; everything is a plain request/response.
 export const buildChatRequest = (config, messages, options = {}) => {
-  const trimmedBase = (config.baseUrl || '').replace(/\/+$/, '');
+  const trimmedBase = (config.baseUrl || '').trim().replace(/\/+$/, '');
+  // Every request carries the API key.
+  if (!isBackendUrlAllowed(trimmedBase)) {
+    throw new Error(i18n.backendUrlNotAllowed);
+  }
   const base = trimmedBase.endsWith('/v1') ? trimmedBase : `${trimmedBase}/v1`;
   return {
     url: `${base}/chat/completions`,
@@ -43,26 +50,46 @@ export const extractJsonContent = (response) => {
 };
 
 const defaultFetcher = (method, url, headers, body, timeoutMs) => {
-  const task = RNFetchBlob.fetch(method, url, headers, body);
+  // A redirect could pass the API key on to another host.
+  const task = RNFetchBlob.config({ followRedirect: false }).fetch(
+    method,
+    url,
+    headers,
+    body,
+  );
+  let timeout;
   const timer = new Promise((resolve, reject) => {
-    setTimeout(() => reject(new Error('LLM request timeout')), timeoutMs);
+    timeout = setTimeout(() => {
+      reject(new Error('LLM request timeout'));
+      // Or the provider goes on with an answer nobody waits for, and bills it.
+      task.cancel();
+    }, timeoutMs);
   });
-  return Promise.race([task, timer]);
+  const response = Promise.race([task, timer]).finally(() =>
+    clearTimeout(timeout),
+  );
+  response.cancel = () => task.cancel();
+  return response;
 };
 
-export const sendChatRequest = async (
+export const sendChatRequest = (
   config,
   messages,
   options,
   { fetcher = defaultFetcher, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
 ) => {
   const { url, headers, body } = buildChatRequest(config, messages, options);
-  const res = await fetcher('POST', url, headers, body, timeoutMs);
-  const { status } = res.info();
-  if (!status || status < 200 || status >= 300) {
-    throw new Error(`LLM request failed with status ${status}`);
-  }
-  return JSON.parse(res.text());
+  const task = fetcher('POST', url, headers, body, timeoutMs);
+  const response = task.then((res) => {
+    const { status } = res.info();
+    if (!status || status < 200 || status >= 300) {
+      throw new Error(`LLM request failed with status ${status}`);
+    }
+    return JSON.parse(res.text());
+  });
+  // Called by redux-saga when the saga that waits for the answer is stopped.
+  response[CANCEL] = () => task.cancel();
+  return response;
 };
 
 // Prompt contract for P5 auto-classification: the model must answer with a

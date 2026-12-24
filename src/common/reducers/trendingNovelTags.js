@@ -15,6 +15,7 @@ export default function trendingIllustTags(state = initState, action) {
       return {
         ...state,
         loading: true,
+        error: false,
         refreshing: action.payload.refreshing,
       };
     case TRENDING_NOVEL_TAGS.SUCCESS:
@@ -30,7 +31,7 @@ export default function trendingIllustTags(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: true,
+        error: true,
         refreshing: false,
       };
     default:

@@ -1,6 +1,7 @@
 import { combineReducers } from 'redux';
 import { reducer as network } from 'react-native-offline';
-import entities from './entities';
+import { AUTH_LOGIN, AUTH_LOGOUT } from '../constants/actionTypes';
+import entities, { clearFlags } from './entities';
 import bookmarkLibrary from './bookmarkLibrary';
 import followingInsights from './followingInsights';
 import aiSettings from './aiSettings';
@@ -82,10 +83,11 @@ import theme from './theme';
 import readingProgress from './readingProgress';
 import error from './error';
 
-const rootReducer = combineReducers({
-  error,
-  entities,
-  walkthroughIllusts,
+// What Pixiv returned for the signed-in account, and the state of its running
+// requests: feeds, follows and bookmarks, and lists and details that depend on
+// its bookmark state and viewing settings. Also the open dialog, which would
+// stay on top of the login screen. None of it is persisted.
+const accountReducers = {
   recommendedIllusts,
   recommendedMangas,
   recommendedNovels,
@@ -109,7 +111,6 @@ const rootReducer = combineReducers({
   searchUsersAutoComplete,
   searchIllustsBookmarkRanges,
   searchNovelsBookmarkRanges,
-  searchHistory,
   userDetail,
   userIllusts,
   userMangas,
@@ -138,6 +139,18 @@ const rootReducer = combineReducers({
   addIllustComment,
   addNovelComment,
   ugoiraMeta,
+  myAccountState,
+  editAccount,
+  verificationEmail,
+  modal,
+};
+
+const combinedReducer = combineReducers({
+  error,
+  entities,
+  walkthroughIllusts,
+  ...accountReducers,
+  searchHistory,
   browsingHistoryIllusts,
   browsingHistoryNovels,
   highlightTags,
@@ -145,10 +158,6 @@ const rootReducer = combineReducers({
   muteTags,
   muteUsers,
   auth,
-  myAccountState,
-  editAccount,
-  verificationEmail,
-  modal,
   saveImageSettings,
   initialScreenSettings,
   novelSettings,
@@ -167,4 +176,27 @@ const rootReducer = combineReducers({
   bookmarkRules,
 });
 
-export default rootReducer;
+const isAccountChange = (state, { type, payload }) =>
+  type === AUTH_LOGOUT.SUCCESS ||
+  (type === AUTH_LOGIN.SUCCESS && payload.user.id !== state.auth?.user?.id);
+
+// The likes and follows of loaded works outlive a logout, as an expired session
+// ends in one too and the history stays: the same user gets them back.
+const isOtherUser = ({ auth }, { type, payload }) =>
+  type === AUTH_LOGIN.SUCCESS &&
+  payload.user.id !== (auth?.user?.id ?? auth?.lastUserId);
+
+export default function rootReducer(state, action) {
+  if (!state || !isAccountChange(state, action)) {
+    return combinedReducer(state, action);
+  }
+  // Without its state, a reducer starts again from its initial state.
+  const deviceState = { ...state };
+  Object.keys(accountReducers).forEach((slice) => {
+    delete deviceState[slice];
+  });
+  if (isOtherUser(state, action)) {
+    deviceState.entities = clearFlags(state.entities);
+  }
+  return combinedReducer(deviceState, action);
+}

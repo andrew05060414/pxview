@@ -34,7 +34,6 @@ export default function newIllusts(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: false,
         error: true,
         refreshing: false,
       };

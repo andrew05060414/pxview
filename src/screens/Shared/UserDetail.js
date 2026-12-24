@@ -2,9 +2,7 @@ import React, { Component } from 'react';
 import {
   StyleSheet,
   View,
-  SafeAreaView,
   ScrollView,
-  Linking,
   RefreshControl,
   Platform,
   } from 'react-native';
@@ -19,6 +17,7 @@ import Share from 'react-native-share';
 import FollowButtonContainer from '../../containers/FollowButtonContainer';
 import { connectLocalization } from '../../components/Localization';
 import PremiumBadge from '../../components/PremiumBadge';
+import BottomInset from '../../components/BottomInset';
 import PXHeader from '../../components/PXHeader';
 import IllustCollection from '../../components/IllustCollection';
 import NovelCollection from '../../components/NovelCollection';
@@ -31,6 +30,7 @@ import PXBottomSheetButton from '../../components/PXBottomSheetButton';
 import PXBottomSheetCancelButton from '../../components/PXBottomSheetCancelButton';
 import HeaderMenuButton from '../../components/HeaderMenuButton';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import withWindowWidth from '../../components/withWindowWidth';
 import * as userDetailActionCreators from '../../common/actions/userDetail';
 import * as userIllustsActionCreators from '../../common/actions/userIllusts';
@@ -40,6 +40,7 @@ import * as userBookmarkIllustsActionCreators from '../../common/actions/userBoo
 import * as userBookmarkNovelsActionCreators from '../../common/actions/userBookmarkNovels';
 import * as muteUsersActionCreators from '../../common/actions/muteUsers';
 import { makeGetUserDetailPageItems } from '../../common/selectors';
+import openLink from '../../common/helpers/openLink';
 import { SCREENS, FOLLOWING_TYPES } from '../../common/constants';
 import { globalStyleVariables } from '../../styles';
 
@@ -189,14 +190,7 @@ class UserDetail extends Component {
   };
 
   handleOnLinkPress = (url) => {
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (!supported) {
-          return null;
-        }
-        return Linking.openURL(url);
-      })
-      .catch((err) => err);
+    openLink(url);
   };
 
   handleOnRefresh = () => {
@@ -554,7 +548,7 @@ class UserDetail extends Component {
       userBookmarkNovelsItems,
     } = this.props;
     return (
-      <SafeAreaView>
+      <View>
         {this.renderProfile(detail)}
         {userIllusts &&
         !userIllusts.loading &&
@@ -586,7 +580,8 @@ class UserDetail extends Component {
         userBookmarkNovels.items.length
           ? this.renderBookmarkNovels(userBookmarkNovelsItems)
           : null}
-      </SafeAreaView>
+        <BottomInset />
+      </View>
     );
   };
 
@@ -613,7 +608,8 @@ class UserDetail extends Component {
           showBackButton
           onPressBackButton={this.handleOnPressHeaderBackButton}
         />
-        {(!item || (!loaded && loading)) && <Loader />}
+        {loading && (!item || !loaded) && <Loader />}
+        {!loading && !item && <LoadFailedView onRetry={this.fetchUserInfos} />}
         {item ? (
           <ScrollView
             onScroll={this.handleOnScroll}

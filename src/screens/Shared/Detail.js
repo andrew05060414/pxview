@@ -9,13 +9,14 @@ import {
   DeviceEventEmitter,
 } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme, FAB } from 'react-native-paper';
+import { withTheme } from 'react-native-paper';
 import Share from 'react-native-share';
 import { logEvent } from '../../common/helpers/firebase';
 import { AndroidBackHandler } from 'react-navigation-backhandler';
 import enhanceSaveImage from '../../components/HOC/enhanceSaveImage';
 import withWindowWidth from '../../components/withWindowWidth';
 import IllustDetailContent from '../../components/IllustDetailContent';
+import PXFab from '../../components/PXFab';
 import PXHeader from '../../components/PXHeader';
 import PXViewPager from '../../components/PXViewPager';
 import DetailInfoModal from '../../components/DetailInfoModal';
@@ -24,6 +25,7 @@ import PXBottomSheetButton from '../../components/PXBottomSheetButton';
 import PXBottomSheetCancelButton from '../../components/PXBottomSheetCancelButton';
 import BookmarkIllustButton from '../../components/BookmarkIllustButton';
 import Loader from '../../components/Loader';
+import LoadFailedView from '../../components/LoadFailedView';
 import PXTouchable from '../../components/PXTouchable';
 import PXThumbnail from '../../components/PXThumbnail';
 import HeaderInfoButton from '../../components/HeaderInfoButton';
@@ -32,7 +34,8 @@ import HeaderMenuButton from '../../components/HeaderMenuButton';
 import * as browsingHistoryIllustsActionCreators from '../../common/actions/browsingHistoryIllusts';
 import * as muteUsersActionCreators from '../../common/actions/muteUsers';
 import * as illustDetailActionCreators from '../../common/actions/illustDetail';
-import { makeGetDetailItem } from '../../common/selectors';
+import getIndexAfterListUpdate from '../../common/helpers/detailIndex';
+import { isHiddenByMute, makeGetDetailItem } from '../../common/selectors';
 import { SCREENS } from '../../common/constants';
 import { globalStyleVariables, globalStyles } from '../../styles';
 
@@ -60,12 +63,6 @@ const styles = StyleSheet.create({
   headerRightContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  fab: {
-    position: 'absolute',
-    right: 30,
-    bottom: 30,
-    backgroundColor: '#fff',
   },
 });
 
@@ -127,8 +124,8 @@ class Detail extends Component {
     if (
       illustId &&
       isFromDeepLink &&
-      illustDetail?.loaded !== prevIllustDetail?.loaded &&
-      illustDetail?.item
+      illustDetail?.item &&
+      illustDetail.item !== prevIllustDetail?.item
     ) {
       // only add browsing history if item is loaded for illust that open from deep link
       addBrowsingHistoryIllusts(illustId);
@@ -213,16 +210,33 @@ class Detail extends Component {
   handleOnMasterListUpdate = ({ listKey, items }) => {
     const {
       parentListKey,
+      items: prevItems,
+      index,
+      isHidden,
       navigation: { setParams },
     } = this.props;
-    if (parentListKey === listKey) {
-      setParams({ items });
+    if (parentListKey !== listKey) {
+      return;
+    }
+    // A reloaded list has only its first page at first. Leave the work only
+    // when it was muted, and only when something is left to go to.
+    const isListed = items.some(({ id }) => id === prevItems[index].id);
+    if (isListed || (isHidden && items.length)) {
+      setParams({
+        items,
+        index: getIndexAfterListUpdate(prevItems, index, items),
+      });
     }
   };
 
   handleOnPressHeaderBackButton = () => {
     const { goBack } = this.props.navigation;
     goBack();
+  };
+
+  handleOnPressRetry = () => {
+    const { illustId, fetchIllustDetail } = this.props;
+    fetchIllustDetail(illustId);
   };
 
   handleOnPressOpenMenuBottomSheet = (selectedImageIndex) => {
@@ -403,15 +417,27 @@ class Detail extends Component {
     );
   };
 
+  renderLoadFailed = () => (
+    <View style={styles.content}>
+      <PXHeader
+        darkTheme
+        withShadow
+        showBackButton
+        onPressBackButton={this.handleOnPressHeaderBackButton}
+      />
+      <LoadFailedView onRetry={this.handleOnPressRetry} />
+    </View>
+  );
+
   renderMainContent() {
-    const { items, item, index, isFromDeepLink } = this.props;
+    const { items, item, index, isFromDeepLink, illustDetail } = this.props;
     const { mounting } = this.state;
     if (mounting) {
       return <Loader />;
     }
     if (isFromDeepLink) {
       if (!item) {
-        return <Loader />;
+        return illustDetail?.loading ? <Loader /> : this.renderLoadFailed();
       }
       return (
         <PXViewPager
@@ -458,8 +484,7 @@ class Detail extends Component {
             <BookmarkIllustButton
               item={item}
               render={({ onPress, onLongPress, renderButton }) => (
-                <FAB
-                  style={styles.fab}
+                <PXFab
                   icon={renderButton}
                   animated={false}
                   onPress={onPress}
@@ -544,6 +569,7 @@ export default withWindowWidth(
               illustDetail: id ? state.illustDetail[id] : undefined, // get illustDetail from api if load from deep link
               item,
               isMuteUser,
+              isHidden: isHiddenByMute(state, item),
               isFromDeepLink: !!id,
               items,
               index,

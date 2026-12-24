@@ -12,6 +12,49 @@ const CLIENT_SECRET = 'lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj';
 const HASH_SECRET =
   '28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c';
 
+// fetch has no timeout of its own: on Android a request that gets no answer
+// stays pending forever.
+const REQUEST_TIMEOUT_MS = 30 * 1000;
+// The limit counts until the last byte, and a novel comes in one piece.
+const NOVEL_TIMEOUT_MS = 120 * 1000;
+// Android runs no timers while the app is in the background, and fetch needs
+// one to hand over its answer. After a longer break the time is therefore up
+// before an answer that has long arrived could be read, so wait a bit more.
+const TIMEOUT_AFTER_BREAK_MS = 10 * 1000;
+
+async function fetchText(url, fetchOptions, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    const giveUp = () => {
+      reject(new Error('Network request timed out'));
+      controller.abort();
+    };
+    const dueAt = Date.now() + timeoutMs;
+    timer = setTimeout(() => {
+      if (Date.now() - dueAt > 1000) {
+        timer = setTimeout(giveUp, TIMEOUT_AFTER_BREAK_MS);
+      } else {
+        giveUp();
+      }
+    }, timeoutMs);
+  });
+  const request = async () => {
+    const response = await fetch(
+      url,
+      Object.assign({ signal: controller.signal }, fetchOptions),
+    );
+    return { response, text: await response.text() };
+  };
+  try {
+    return await Promise.race([request(), timeout]);
+  } catch (err) {
+    throw (err && err.message) || String(err);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function requestJson(url, options = {}) {
   const finalUrl = /^https?:\/\//i.test(url) ? url : BASE_URL + url;
   const method = (options.method || 'GET').toUpperCase();
@@ -22,13 +65,11 @@ async function requestJson(url, options = {}) {
   if (options.data !== undefined && method !== 'GET' && method !== 'HEAD') {
     fetchOptions.body = options.data;
   }
-  let response;
-  try {
-    response = await fetch(finalUrl, fetchOptions);
-  } catch (err) {
-    throw (err && err.message) || String(err);
-  }
-  const text = await response.text();
+  const { response, text } = await fetchText(
+    finalUrl,
+    fetchOptions,
+    options.timeoutMs,
+  );
   let parsed;
   try {
     parsed = text ? JSON.parse(text) : {};
@@ -36,6 +77,7 @@ async function requestJson(url, options = {}) {
     parsed = text;
   }
   if (!response.ok) {
+    options.failedStatus = response.status;
     throw parsed;
   }
   return parsed;
@@ -47,6 +89,8 @@ function callApi(url, options) {
 
 class PixivApi {
   constructor(options) {
+    // counts logins and logouts, to recognise answers for an earlier session
+    this.session = 0;
     this.headers = {
       'App-OS': 'android',
       'Accept-Language': 'en-us',
@@ -92,7 +136,7 @@ class PixivApi {
     };
     return requestJson('https://oauth.secure.pixiv.net/auth/token', options).then(
       data => {
-        this.auth = data.response;
+        this.startSession(data.response);
         // eslint-disable-next-line no-unneeded-ternary
         this.rememberPassword = rememberPassword === false ? false : true;
         if (rememberPassword) {
@@ -123,14 +167,28 @@ class PixivApi {
     };
     return requestJson('https://oauth.secure.pixiv.net/auth/token', options).then(
       data => {
-        this.auth = data.response;
+        this.startSession(data.response);
         return data.response;
       },
     );
   }
 
+  startSession(auth) {
+    this.session += 1;
+    this.auth = auth;
+    this.refreshing = null;
+  }
+
+  // Use the token saved by an earlier run until it is refreshed.
+  restoreSession({ accessToken, refreshToken }) {
+    this.startSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+  }
+
   logout() {
-    this.auth = null;
+    this.startSession(null);
     this.username = null;
     this.password = null;
     delete this.headers.Authorization;
@@ -160,12 +218,25 @@ class PixivApi {
       }),
       data,
     };
-    return requestJson('https://oauth.secure.pixiv.net/auth/token', options).then(
-      data => {
+    const { session } = this;
+    const refreshing = requestJson(
+      'https://oauth.secure.pixiv.net/auth/token',
+      options,
+    ).then(data => {
+      // without a token this is not Pixiv's answer but e.g. a Wi-Fi login page
+      if (this.session === session && data.response) {
         this.auth = data.response;
-        return data.response;
-      },
-    );
+      }
+      return data.response;
+    });
+    this.refreshing = refreshing;
+    const done = () => {
+      if (this.refreshing === refreshing) {
+        this.refreshing = null;
+      }
+    };
+    refreshing.then(done, done);
+    return refreshing;
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -940,7 +1011,10 @@ class PixivApi {
       return Promise.reject(new Error('novel_id required'));
     }
     const queryString = qs.stringify({ id, viewer_version: '20221031_ai' });
-    const response = await this.requestUrl(`/webview/v2/novel?${queryString}`);
+    const response = await this.requestUrl(
+      `/webview/v2/novel?${queryString}`,
+      { timeoutMs: NOVEL_TIMEOUT_MS },
+    );
     if (raw) {
       return response;
     }
@@ -1097,12 +1171,14 @@ class PixivApi {
       this.getDefaultHeaders(),
       options.headers || {}
     );
-    if (this.auth && this.auth.access_token) {
-      options.headers.Authorization = `Bearer ${this.auth.access_token}`;
+    const { session } = this;
+    const accessToken = this.auth && this.auth.access_token;
+    if (accessToken) {
+      options.headers.Authorization = `Bearer ${accessToken}`;
     }
     return callApi(url, options)
       .then(json => json)
-      .catch(err => {
+      .catch(async err => {
         if (this.rememberPassword) {
           if (this.username && this.password) {
             return this.login(this.username, this.password).then(() => {
@@ -1111,6 +1187,23 @@ class PixivApi {
               }`;
               return callApi(url, options);
             });
+          }
+        }
+        // The app starts with the saved token, or none, while a new one is
+        // fetched. If that is why the server refused, ask again with the new
+        // one.
+        if (options.failedStatus === 400 || options.failedStatus === 401) {
+          if (this.refreshing) {
+            await this.refreshing.catch(() => {});
+          }
+          const newToken = this.auth && this.auth.access_token;
+          if (
+            this.session === session &&
+            newToken &&
+            newToken !== accessToken
+          ) {
+            options.headers.Authorization = `Bearer ${newToken}`;
+            return callApi(url, options);
           }
         }
         throw err;

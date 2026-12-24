@@ -947,6 +947,83 @@ describe('NovelViewer inline images', () => {
     expect(blocks[4].value).toBe('outro');
   });
 
+  describe('long text split into rows', () => {
+    // Each top-level node of each row starts on a new line, as HtmlView stacks
+    // them in a View.
+    const getRenderedLines = (htmlRows) =>
+      htmlRows
+        .join('<row>')
+        .match(/<chapter>[^<]*<\/chapter>|<jump[^>]*>[^<]*<\/jump>|[^<>]+/g)
+        .filter((node) => node !== 'row')
+        .join('\n')
+        .split('\n');
+    const getRows = (html) => splitHtmlIntoBlocks(html).map((b) => b.value);
+
+    it('only breaks lines where the author did', () => {
+      const line = 'ゆっくりと門の前まで歩き、窓の外を振り返った。';
+      const html = Array.from(
+        { length: 300 },
+        (_, i) =>
+          `${i}${line.repeat(1 + (i % 5))}${'\n'.repeat(1 + (i % 3))}${
+            i % 40 === 7 ? `<chapter>第${i}章</chapter>\n` : ''
+          }${i % 40 === 9 ? `<jump page=2>2ページへ</jump>${line}\n` : ''}`,
+      ).join('');
+      const rows = getRows(html);
+
+      expect(rows.length).toBeGreaterThan(10);
+      expect(rows.every((row) => row.length <= 1500)).toBe(true);
+      expect(getRenderedLines(rows)).toEqual(getRenderedLines([html]));
+    });
+
+    it('lets a line longer than a row run on to its own end', () => {
+      const intro = 'あ'.repeat(200);
+      const longLine = 'い'.repeat(2000);
+      expect(getRows(`${intro}\n${longLine}\n${intro}`)).toEqual([
+        intro,
+        longLine,
+        intro,
+      ]);
+      expect(getRows(`<chapter>一</chapter>${longLine}\n${intro}`)).toEqual([
+        '<chapter>一</chapter>',
+        longLine,
+        intro,
+      ]);
+    });
+
+    it('keeps blank lines, however many there are', () => {
+      [
+        `${'あ'.repeat(1499)}\n\n\n${'い'.repeat(100)}`,
+        `${'あ'.repeat(1500)}\n<chapter>一</chapter>`,
+        `\n\n${'あ'.repeat(2000)}\n<chapter>一</chapter>`,
+        `あ${'\n'.repeat(5000)}い`,
+      ].forEach((html) => {
+        const rows = getRows(html);
+        expect(rows.length).toBeGreaterThan(1);
+        expect(getRenderedLines(rows)).toEqual(getRenderedLines([html]));
+      });
+    });
+
+    it('bounds text without any newline and never cuts an emoji in half', () => {
+      ['', 'a'].forEach((prefix) => {
+        const html = `${prefix}${'😀'.repeat(4000)}`;
+        const rows = getRows(html);
+        expect(rows.join('')).toBe(html);
+        rows.forEach((row) => {
+          expect(row.length).toBeLessThanOrEqual(3000);
+          expect(encodeURIComponent(row)).toBeTruthy();
+        });
+
+        const linkRows = getRows(`<jump page=2>${html}</jump>`);
+        expect(linkRows.length).toBeGreaterThan(1);
+        linkRows.forEach((row) => {
+          expect(row).toMatch(/^<jump page=2>[^<]+<\/jump>$/);
+          expect(row.length).toBeLessThanOrEqual(3000);
+          expect(encodeURIComponent(row)).toBeTruthy();
+        });
+      });
+    });
+  });
+
   it('renders page content inside a virtualized FlatList and caps lazyPreloadDistance to 1', async () => {
     const { FlatList } = require('react-native');
     let instance;
@@ -1025,6 +1102,39 @@ describe('NovelViewer inline images', () => {
     expect(pctValue).toBeLessThan(50);
     // Scrolling arms the scroll-indicator hide timer; unmount clears it so it
     // cannot fire after the Jest environment is torn down.
+    act(() => instance.unmount());
+  });
+
+  it('shows the hint for closing the navigation slider in the app language', async () => {
+    const { FlatList, TouchableOpacity } = require('react-native');
+    let instance;
+    await act(async () => {
+      instance = renderer.create(
+        <NovelViewer
+          novelId={1}
+          items={['hello novel']}
+          index={0}
+          fontSize={16}
+          lineHeight={1.6}
+          onIndexChange={() => {}}
+          onPressPageLink={() => {}}
+          i18n={{ novelExitNavigation: 'Tap to exit navigation' }}
+        />,
+      );
+      await flushPromises();
+    });
+    act(() => {
+      const { onLayout, onContentSizeChange } =
+        instance.root.findByType(FlatList).props;
+      onLayout({ nativeEvent: { layout: { height: 800 } } });
+      onContentSizeChange(360, 3000);
+    });
+    // The percentage pill opens the slider.
+    act(() => {
+      instance.root.findByType(TouchableOpacity).props.onPress();
+    });
+
+    expect(findTextNode(instance.root, 'Tap to exit navigation')).toBeTruthy();
     act(() => instance.unmount());
   });
 

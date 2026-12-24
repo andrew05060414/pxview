@@ -1,4 +1,4 @@
-import React, { Component } from 'react';
+import React, { PureComponent } from 'react';
 import {
   View,
   Text,
@@ -53,7 +53,7 @@ const styles = StyleSheet.create({
   },
 });
 
-class IllustDetailContent extends Component {
+class IllustDetailContent extends PureComponent {
   constructor(props) {
     super(props);
     const { itemIndex, currentIndex } = props;
@@ -74,68 +74,16 @@ class IllustDetailContent extends Component {
     });
   }
 
-  componentDidUpdate(prevProps) {
+  componentDidUpdate() {
     const { itemIndex, currentIndex } = this.props;
-    const { currentIndex: prevCurrentIndex } = prevProps;
     const { isVisible } = this.state;
-    if (
-      !isVisible &&
-      currentIndex !== prevCurrentIndex &&
-      currentIndex - 1 <= itemIndex <= currentIndex + 1
-    ) {
+    // stays visible afterwards, so that swiping back does not load again
+    if (!isVisible && itemIndex === currentIndex) {
       // eslint-disable-next-line react/no-did-update-set-state
       this.setState({
         isVisible: true,
       });
     }
-  }
-
-  shouldComponentUpdate(nextProps, nextState) {
-    const {
-      item: prevItem,
-      tags: prevTags,
-      isMuteUser: prevIsMuteUser,
-      route: prevRoute,
-      isVisible,
-      isMounted,
-      windowWidth: prevWindowWidth,
-    } = this.props;
-    const { item, tags, isMuteUser, route, windowWidth } = nextProps;
-    const {
-      isInitState: prevIsInitState,
-      isScrolling: prevIsScrolling,
-      imagePageNumber: prevImagePageNumber,
-      isOpenTagBottomSheet: prevIsOpenTagBottomSheet,
-      selectedTag: prevSelectedTag,
-      isVisible: prevIsVisible,
-      isMounted: prevIsMounted,
-    } = this.state;
-    const {
-      isInitState,
-      isScrolling,
-      imagePageNumber,
-      isOpenTagBottomSheet,
-      selectedTag,
-    } = nextState;
-    if (item.user.is_followed !== prevItem.user.is_followed) {
-      return true;
-    }
-    if (
-      isInitState !== prevIsInitState ||
-      isScrolling !== prevIsScrolling ||
-      imagePageNumber !== prevImagePageNumber ||
-      isOpenTagBottomSheet !== prevIsOpenTagBottomSheet ||
-      selectedTag !== prevSelectedTag ||
-      tags !== prevTags ||
-      isMuteUser !== prevIsMuteUser ||
-      route !== prevRoute ||
-      isVisible !== prevIsVisible ||
-      isMounted !== prevIsMounted ||
-      windowWidth !== prevWindowWidth
-    ) {
-      return true;
-    }
-    return false;
   }
 
   componentWillUnmount() {
@@ -236,6 +184,8 @@ class IllustDetailContent extends Component {
   renderItem = ({ item, index }) => {
     const {
       item: illustItem,
+      itemIndex,
+      currentIndex,
       tags,
       isMuteUser,
       theme,
@@ -259,7 +209,14 @@ class IllustDetailContent extends Component {
       );
     }
     if (item.type === 'ugoira') {
-      return <UgoiraViewTouchable item={item} />;
+      return (
+        <UgoiraViewTouchable
+          item={item}
+          isCurrentPage={
+            currentIndex === undefined || itemIndex === currentIndex
+          }
+        />
+      );
     }
     return (
       <PXCacheImageTouchable

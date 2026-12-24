@@ -1,2 +1,3 @@
 "NSPhotoLibraryUsageDescription"="PxView R需要訪問您的照片庫以保存圖像";
 "NSPhotoLibraryAddUsageDescription"="PxView R需要訪問您的照片庫以保存圖像";
+"NSLocalNetworkUsageDescription"="PxView R需要訪問本地網絡以連接您填寫的AI或PXRead伺服器";

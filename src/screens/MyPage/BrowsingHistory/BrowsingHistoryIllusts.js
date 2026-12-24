@@ -3,8 +3,10 @@ import { connect } from 'react-redux';
 import IllustList from '../../../components/IllustList';
 import { getBrowsingHistoryIllustsItems } from '../../../common/selectors';
 
-const BrowsingHistoryIllusts = ({ browsingHistoryIllusts, items, listKey }) => (
-  <IllustList data={{ ...browsingHistoryIllusts, items }} listKey={listKey} />
+// No listKey: a detail page that followed this list would start over whenever
+// another work is viewed and added in front. There are no next pages to follow.
+const BrowsingHistoryIllusts = ({ browsingHistoryIllusts, items }) => (
+  <IllustList data={{ ...browsingHistoryIllusts, items }} />
 );
 
 export default connect((state, props) => {
@@ -12,6 +14,5 @@ export default connect((state, props) => {
   return {
     browsingHistoryIllusts,
     items: getBrowsingHistoryIllustsItems(state, props),
-    listKey: `${props.route.key}-browsingHistoryIllusts`,
   };
 })(BrowsingHistoryIllusts);

@@ -17,6 +17,7 @@ export default function myPixivNovels(state = initState, action) {
       return {
         ...state,
         loading: true,
+        error: false,
         refreshing: action.payload.refreshing,
       };
     case MY_PIXIV_NOVELS.SUCCESS:
@@ -34,7 +35,6 @@ export default function myPixivNovels(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: false,
         error: true,
         refreshing: false,
       };

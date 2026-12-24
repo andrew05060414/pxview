@@ -14,19 +14,21 @@ import { SEARCH_TYPES } from '../../common/constants';
 const TrendingNovelTags = ({ onPressSearchHistoryItem }) => {
   const ref = useRef();
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const trendingNovelTags = useSelector((state) => state.trendingNovelTags);
   const { isShowNovelImage, isShowTrendingNovelTag } = useSelector(
     (state) => state.trendingSearchSettings,
   );
-  const items = getTrendingNovelTagsItems(allState);
+  const items = useSelector(getTrendingNovelTagsItems);
   useScrollToTop(ref);
 
   useEffect(() => {
-    if (!trendingNovelTags.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!trendingNovelTags.loaded && !trendingNovelTags.loading) {
       dispatch(clearTrendingNovelTags());
       dispatch(fetchTrendingNovelTags());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, trendingNovelTags.loaded]);
 
   const handleOnRefresh = () => {

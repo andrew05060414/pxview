@@ -1,8 +1,8 @@
 import React, { Component } from 'react';
-import { Platform } from 'react-native';
 import { connect } from 'react-redux';
 import NovelRankingList from './NovelRankingList';
 import NovelRankingLanguageFilter from './NovelRankingLanguageFilter';
+import NovelRankingLanguageBottomSheet from './NovelRankingLanguageBottomSheet';
 import PastRanking from './PastRanking';
 import PXTabView from '../../components/PXTabView';
 import TabContentWrapper from '../../components/TabContentWrapper';
@@ -21,6 +21,7 @@ class NovelRanking extends Component {
     this.state = {
       index: 0,
       routes: this.getRoutes(),
+      isOpenLanguageBottomSheet: false,
     };
   }
 
@@ -75,14 +76,24 @@ class NovelRanking extends Component {
     this.setState({ index });
   };
 
+  handleOnPressOpenLanguageBottomSheet = () => {
+    this.setState({ isOpenLanguageBottomSheet: true });
+  };
+
+  handleOnCancelLanguageBottomSheet = () => {
+    this.setState({ isOpenLanguageBottomSheet: false });
+  };
+
   handleOnChangeLanguage = (language) => {
     const { setNovelRankingLanguage } = this.props;
     setNovelRankingLanguage(language);
+    this.handleOnCancelLanguageBottomSheet();
   };
 
   handleOnResetLanguage = () => {
     const { clearNovelRankingLanguage } = this.props;
     clearNovelRankingLanguage();
+    this.handleOnCancelLanguageBottomSheet();
   };
 
   renderScene = ({ route }) => {
@@ -99,8 +110,7 @@ class NovelRanking extends Component {
           <NovelRankingLanguageFilter
             value={selectedLanguage}
             i18n={i18n}
-            onChange={this.handleOnChangeLanguage}
-            onReset={this.handleOnResetLanguage}
+            onPress={this.handleOnPressOpenLanguageBottomSheet}
           />
         )
       : undefined;
@@ -128,14 +138,27 @@ class NovelRanking extends Component {
   };
 
   render() {
+    const { i18n, selectedLanguage } = this.props;
+    const { isOpenLanguageBottomSheet } = this.state;
     return (
-      <PXTabView
-        navigationState={this.state}
-        renderScene={this.renderScene}
-        onIndexChange={this.handleChangeTab}
-        scrollEnabled
-        includeStatusBarPadding={Platform.OS === 'ios'}
-      />
+      <>
+        <PXTabView
+          navigationState={this.state}
+          renderScene={this.renderScene}
+          onIndexChange={this.handleChangeTab}
+          scrollEnabled
+        />
+        {/* Not in the header of a list, which is mounted again when the first
+            page arrives: that would close the sheet. */}
+        <NovelRankingLanguageBottomSheet
+          visible={isOpenLanguageBottomSheet}
+          value={selectedLanguage}
+          i18n={i18n}
+          onChange={this.handleOnChangeLanguage}
+          onReset={this.handleOnResetLanguage}
+          onCancel={this.handleOnCancelLanguageBottomSheet}
+        />
+      </>
     );
   }
 }

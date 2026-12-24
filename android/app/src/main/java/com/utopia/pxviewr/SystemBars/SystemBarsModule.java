@@ -1,7 +1,10 @@
 package com.utopia.pxviewr.SystemBars;
 
 import android.app.Activity;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.View;
@@ -21,6 +24,10 @@ public class SystemBarsModule extends ReactContextBaseJavaModule {
   public static final String NAME = "SystemBars";
   private static final int LIGHT_STATUS_BAR_SCRIM = Color.rgb(33, 123, 178);
   private static final int DARK_STATUS_BAR_SCRIM = Color.parseColor("#1a1a1a");
+  private static final int LIGHT_PAGE = Color.rgb(246, 246, 246);
+  private static final int DARK_PAGE = Color.rgb(18, 18, 18);
+  // Before Android 8 the buttons of a light navigation bar cannot be dark.
+  private static final int OLD_NAVIGATION_BAR_SCRIM = Color.argb(102, 0, 0, 0);
 
   public SystemBarsModule(ReactApplicationContext reactContext) {
     super(reactContext);
@@ -44,7 +51,10 @@ public class SystemBarsModule extends ReactContextBaseJavaModule {
     WindowCompat.setDecorFitsSystemWindows(window, false);
 
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-      window.setNavigationBarColor(Color.TRANSPARENT);
+      window.setNavigationBarColor(
+          isDark || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+              ? Color.TRANSPARENT
+              : OLD_NAVIGATION_BAR_SCRIM);
       window.setStatusBarColor(Color.TRANSPARENT);
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -63,7 +73,22 @@ public class SystemBarsModule extends ReactContextBaseJavaModule {
 
     final View contentView = activity.findViewById(android.R.id.content);
     if (contentView != null) {
-      contentView.setBackgroundColor(isDark ? DARK_STATUS_BAR_SCRIM : LIGHT_STATUS_BAR_SCRIM);
+      // The colour of the status bar is behind it only. Below, the page has not
+      // been laid out yet, or the keyboard is still sliding in.
+      final int scrim = isDark ? DARK_STATUS_BAR_SCRIM : LIGHT_STATUS_BAR_SCRIM;
+      final int page = isDark ? DARK_PAGE : LIGHT_PAGE;
+      contentView.setBackground(
+          new ColorDrawable(page) {
+            private final Paint paint = new Paint();
+
+            @Override
+            public void draw(Canvas canvas) {
+              super.draw(canvas);
+              paint.setColor(scrim);
+              canvas.drawRect(
+                  0, 0, getBounds().width(), contentView.getPaddingTop(), paint);
+            }
+          });
       ViewCompat.setOnApplyWindowInsetsListener(
           contentView,
           (v, insets) -> {
@@ -71,8 +96,13 @@ public class SystemBarsModule extends ReactContextBaseJavaModule {
                 insets.getInsets(
                     WindowInsetsCompat.Type.statusBars()
                         | WindowInsetsCompat.Type.displayCutout());
-            if (v.getPaddingTop() != topBars.top || v.getPaddingBottom() != 0) {
-              v.setPadding(v.getPaddingLeft(), topBars.top, v.getPaddingRight(), 0);
+            // adjustResize no longer resizes a window that draws behind the system
+            // bars, so the room for the keyboard has to be made here. It is 0 while
+            // the keyboard is hidden: content runs under the navigation bar.
+            int keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            if (v.getPaddingTop() != topBars.top || v.getPaddingBottom() != keyboard) {
+              v.setPadding(v.getPaddingLeft(), topBars.top, v.getPaddingRight(), keyboard);
+              v.invalidate();
             }
             return insets;
           });

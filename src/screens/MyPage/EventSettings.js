@@ -1,5 +1,6 @@
 import React, { useState, useSyncExternalStore } from 'react';
 import {
+  Alert,
   Button,
   Switch,
   Text,
@@ -8,7 +9,8 @@ import {
   StyleSheet,
 } from 'react-native';
 import { useTheme } from 'react-native-paper';
-import { isSecure, reporter } from '../../common/helpers/pxviewEvents';
+import { useLocalization } from '../../components/Localization';
+import { isEndpointAllowed, reporter } from '../../common/helpers/pxviewEvents';
 
 const styles = StyleSheet.create({
   section: { padding: 16, gap: 12 },
@@ -23,19 +25,25 @@ const styles = StyleSheet.create({
 
 export default function EventSettings() {
   const { colors } = useTheme();
+  const { i18n } = useLocalization();
   const saved = useSyncExternalStore(reporter.subscribe, reporter.snapshot);
   const [url, setUrl] = useState();
   const [secret, setSecret] = useState();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const insecure = !!saved.endpoint && !isSecure(saved.endpoint);
+  const held = !!saved.endpoint && !isEndpointAllowed(saved.endpoint);
+  const isStuck =
+    saved.enabled &&
+    !held &&
+    !saved.redirected &&
+    saved.queue.some((row) => row.attempts > 0);
   const text = { color: colors.onSurface || colors.text };
   const input = [
     styles.input,
     text,
     { borderColor: colors.outline || colors.text },
   ];
-  const save = async (enabled, toggle = false) => {
+  const save = async (enabled, { toggle = false, waiting } = {}) => {
     setBusy(true);
     try {
       const disable = toggle && !enabled;
@@ -43,6 +51,7 @@ export default function EventSettings() {
         enabled,
         disable ? saved.endpoint : url ?? saved.endpoint,
         disable ? undefined : secret,
+        waiting,
       );
       if (!disable) {
         setSecret(undefined);
@@ -50,10 +59,28 @@ export default function EventSettings() {
       }
       setMessage('已保存');
     } catch (error) {
+      if (error.message === 'queue') {
+        setMessage('');
+        const address = (url ?? saved.endpoint).trim();
+        const button = (title, choice) => ({
+          text: title,
+          style: choice === 'discard' ? 'destructive' : 'default',
+          onPress: () => save(enabled, { waiting: choice }),
+        });
+        const info = `${i18n.eventQueueInfo}\n\n${address}`.trim();
+        Alert.alert(i18n.eventQueueTitle, info, [
+          { text: i18n.cancel, style: 'cancel' },
+          button(i18n.eventQueueDiscard, 'discard'),
+          // Without an address there is nowhere to send them.
+          ...(address ? [button(i18n.eventQueueSend, 'send')] : []),
+        ]);
+        return;
+      }
       setMessage(
         {
-          queue: '还有待发送事件，不会转发到别的主机。请先发送完，再更换地址。',
-          URL: '保存失败，请填写 https:// 开头的地址。',
+          URL: i18n.backendUrlNotAllowed,
+          Token: i18n.eventTokenNeeded,
+          TokenText: i18n.eventTokenInvalid,
         }[error.message] || '保存失败，请检查地址和系统凭据设置。',
       );
     } finally {
@@ -68,23 +95,18 @@ export default function EventSettings() {
           accessibilityLabel="自动上报到 PXRead"
           value={saved.enabled}
           disabled={busy}
-          onValueChange={(value) => save(value, true)}
+          onValueChange={(value) => save(value, { toggle: true })}
         />
       </View>
       <Text style={text}>
-        只发送新收藏（含私密收藏）和新关注。只支持 HTTPS 地址。
+        只发送新收藏（含私密收藏）和新关注。建议用 HTTPS，HTTP
+        会明文传输事件和令牌，只能用于本地网络中的地址。
       </Text>
-      {insecure && (
-        <Text style={text}>
-          已保存的是 HTTP
-          地址，会明文传输事件和令牌，所以已暂停发送，待发送事件都还在。改成同一主机的
-          HTTPS 地址并保存后会继续发送。
-        </Text>
-      )}
+      {held && <Text style={text}>{i18n.eventAddressHeld}</Text>}
       {saved.redirected && (
         <Text style={text}>
           服务器要求跳转到别的地址，已拦下，待发送事件都还在。请改填同一主机上不会跳转的
-          HTTPS 地址。
+          地址。
         </Text>
       )}
       <TextInput
@@ -130,11 +152,13 @@ export default function EventSettings() {
         onPress={() => save(saved.enabled)}
       />
       {!!message && <Text style={text}>{message}</Text>}
+      {saved.failed && <Text style={text}>{i18n.eventDeliveryFailed}</Text>}
+      {isStuck && <Text style={text}>{i18n.eventNotDeliveredYet}</Text>}
       <View style={styles.row}>
         <Text style={text}>待重试 · {saved.queue.length}</Text>
         <Button
           title="立即重试"
-          disabled={!saved.enabled || !saved.queue.length || insecure}
+          disabled={!saved.enabled || !saved.queue.length || held}
           onPress={reporter.retry}
         />
       </View>

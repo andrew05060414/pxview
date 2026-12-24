@@ -1,9 +1,16 @@
+import RNFetchBlob from 'react-native-blob-util';
+import en from '../../src/common/constants/strings/en.json';
 import {
   buildChatRequest,
   extractJsonContent,
   sendChatRequest,
   buildClassificationMessages,
 } from '../../src/common/helpers/llmClient';
+
+jest.mock('react-native-blob-util', () => ({
+  __esModule: true,
+  default: { config: jest.fn().mockReturnThis(), fetch: jest.fn() },
+}));
 
 const config = {
   baseUrl: 'https://api.example.com',
@@ -22,6 +29,41 @@ describe('llmClient', () => {
     );
     expect(withV1.url).toBe('https://api.example.com/v1/chat/completions');
   });
+
+  test.each([
+    'http://api.example.com/v1',
+    'HTTP://8.8.8.8:11434',
+    'http://192.168.1.2@api.example.com',
+    'api.example.com',
+    '',
+    undefined,
+  ])('never sends the API key to the address %s', (baseUrl) => {
+    RNFetchBlob.fetch.mockClear();
+    expect(() => sendChatRequest({ ...config, baseUrl }, [], {})).toThrow(
+      en.backendUrlNotAllowed,
+    );
+    expect(RNFetchBlob.fetch).not.toHaveBeenCalled();
+  });
+
+  test.each(['http://192.168.1.2:11434', 'https://api.example.com'])(
+    'does not pass the API key on when the server %s redirects',
+    async (baseUrl) => {
+      RNFetchBlob.config.mockClear();
+      RNFetchBlob.fetch.mockResolvedValueOnce({
+        info: () => ({ status: 307 }),
+        text: () => '',
+      });
+      await expect(
+        sendChatRequest({ ...config, baseUrl }, [], {}),
+      ).rejects.toThrow(/status 307/);
+      expect(RNFetchBlob.fetch.mock.lastCall[1]).toBe(
+        `${baseUrl}/v1/chat/completions`,
+      );
+      expect(RNFetchBlob.config.mock.calls).toEqual([
+        [{ followRedirect: false }],
+      ]);
+    },
+  );
 
   test('request body includes model, messages and defaults', () => {
     const messages = [{ role: 'user', content: 'hi' }];
@@ -105,5 +147,37 @@ describe('llmClient', () => {
     expect(messages[0].content).toContain('"id":"illust:123"');
     expect(messages[1].content).toContain('illust:123 | Pic');
     expect(messages[1].content).toContain('novel:123 | Story');
+  });
+
+  describe('time limit', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    test('stops the request itself when it takes too long', async () => {
+      const task = new Promise(() => {});
+      task.cancel = jest.fn();
+      RNFetchBlob.fetch.mockReturnValue(task);
+      const response = sendChatRequest(config, [], {}, { timeoutMs: 1000 });
+      const result = expect(response).rejects.toThrow('LLM request timeout');
+      await jest.advanceTimersByTimeAsync(999);
+      expect(task.cancel).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await result;
+      expect(task.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    test('leaves an answered request alone', async () => {
+      const task = Promise.resolve({
+        info: () => ({ status: 200 }),
+        text: () => '{"ok":true}',
+      });
+      task.cancel = jest.fn();
+      RNFetchBlob.fetch.mockReturnValue(task);
+      await expect(
+        sendChatRequest(config, [], {}, { timeoutMs: 1000 }),
+      ).resolves.toEqual({ ok: true });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(task.cancel).not.toHaveBeenCalled();
+    });
   });
 });

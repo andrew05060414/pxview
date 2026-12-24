@@ -18,6 +18,7 @@ export default function searchUsersAutoComplete(state = initState, action) {
       return {
         ...state,
         loading: true,
+        error: false,
         refreshing: action.payload.refreshing,
         word: action.payload.word,
         offset: action.payload.offset,
@@ -37,6 +38,7 @@ export default function searchUsersAutoComplete(state = initState, action) {
         ...state,
         loading: false,
         loaded: true,
+        error: true,
         refreshing: false,
       };
     default:

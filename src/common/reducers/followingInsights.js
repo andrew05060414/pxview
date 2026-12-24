@@ -1,3 +1,4 @@
+import { REHYDRATE } from 'redux-persist';
 import {
   AUTH_LOGIN,
   AUTH_LOGOUT,
@@ -77,10 +78,33 @@ export default function followingInsights(state = initState, action) {
         cancelRequested: false,
         error: action.payload.error,
       };
-    case AUTH_LOGOUT.SUCCESS:
-    case AUTH_LOGIN.SUCCESS:
+    case AUTH_LOGOUT.SUCCESS: {
+      const keptForUserId = action.payload?.expiredUserId;
+      return keptForUserId
+        ? { ...state, syncing: false, cancelRequested: false, keptForUserId }
+        : initState;
+    }
+    case AUTH_LOGIN.SUCCESS: {
+      const { keptForUserId, ...insights } = state;
+      return keptForUserId && keptForUserId === String(action.payload.user.id)
+        ? insights
+        : initState;
+    }
     case FOLLOWING_INSIGHTS.CLEAR:
       return initState;
+    case REHYDRATE: {
+      const persisted = action.payload && action.payload.followingInsights;
+      if (!persisted || typeof persisted !== 'object') {
+        return state;
+      }
+      // The sync itself does not survive a restart, so neither may its flags.
+      return {
+        ...state,
+        ...persisted,
+        syncing: false,
+        cancelRequested: false,
+      };
+    }
     default:
       return state;
   }

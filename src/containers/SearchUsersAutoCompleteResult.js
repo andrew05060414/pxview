@@ -24,11 +24,10 @@ const SearchUsersAutoCompleteResult = (props) => {
   const navigation = useNavigation();
   const { i18n } = useLocalization();
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const searchUsersAutoComplete = useSelector(
     (state) => state.searchUsersAutoComplete,
   );
-  const items = getSearchUsersAutoCompleteItems(allState, props);
+  const items = useSelector(getSearchUsersAutoCompleteItems);
 
   const loadMoreItems = () => {
     if (!searchUsersAutoComplete.loading && searchUsersAutoComplete.nextUrl) {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- For a server in the local network whose http:// address the user enters
+         in the AI settings or for PXRead. Address ranges cannot be listed here,
+         so this allows http for every host. isBackendUrlAllowed() in
+         src/common/helpers/backendUrl.js limits it to local addresses. -->
+    <base-config cleartextTrafficPermitted="true" />
+    <!-- Hosts the app itself talks to stay limited to https. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">pixiv.net</domain>
+        <domain includeSubdomains="true">pximg.net</domain>
+    </domain-config>
+</network-security-config>

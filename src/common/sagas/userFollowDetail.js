@@ -1,4 +1,4 @@
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { takeLatest, apply, put } from 'redux-saga/effects';
 import {
   fetchUserFollowDetailSuccess,
   fetchUserFollowDetailFailure,
@@ -19,5 +19,7 @@ export function* handleFetchUserFollowDetail(action) {
 }
 
 export function* watchFetchUserFollowDetail() {
-  yield takeEvery(USER_FOLLOW_DETAIL.REQUEST, handleFetchUserFollowDetail);
+  // Only one dialog is open at a time: a late response for the previous user
+  // must not fill in the dialog of the next one.
+  yield takeLatest(USER_FOLLOW_DETAIL.REQUEST, handleFetchUserFollowDetail);
 }

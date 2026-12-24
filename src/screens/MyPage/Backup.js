@@ -11,6 +11,7 @@ import DeviceInfo from 'react-native-device-info';
 import moment from 'moment';
 import { useLocalization } from '../../components/Localization';
 import EventSettings from './EventSettings';
+import BottomInset from '../../components/BottomInset';
 import PXListItem from '../../components/PXListItem';
 import { globalStyles } from '../../styles';
 import { parseAndValidateBackup } from '../../common/helpers/backupParser';
@@ -201,6 +202,7 @@ const Backup = () => {
 
   return (
     <ScrollView
+      automaticallyAdjustKeyboardInsets
       style={[
         globalStyles.container,
         { backgroundColor: theme.colors.background },
@@ -221,6 +223,7 @@ const Backup = () => {
         onPress={handleOnPressRestoreFromFile}
       />
       <EventSettings />
+      <BottomInset />
     </ScrollView>
   );
 };

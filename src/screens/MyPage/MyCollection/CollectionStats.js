@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { StyleSheet, View, ScrollView, Text } from 'react-native';
+import { Alert, StyleSheet, View, ScrollView } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   useTheme,
@@ -9,8 +9,10 @@ import {
   Subheading,
   Caption,
   Chip,
+  Text,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import CollectionExportSection from '../../../components/CollectionExportSection';
 import CollectionSearchSection from './CollectionSearchSection';
 import CollectionGroupingSection from './CollectionGroupingSection';
@@ -43,6 +45,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tabHeaderScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
     padding: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#ccc',
@@ -172,7 +176,10 @@ const CollectionStats = ({ navigation }) => {
         setTasteSummary(text.trim());
       }
     } catch (err) {
-      // Ignored or could show toast
+      Alert.alert(
+        i18n.aiSettingsTitle,
+        `${i18n.aiSettingsTestFailure}\n${err.message}`,
+      );
     } finally {
       setIsGeneratingTasteSummary(false);
     }
@@ -493,6 +500,7 @@ const CollectionStats = ({ navigation }) => {
             <Subheading>{i18n.backup}</Subheading>
             <CollectionExportSection />
           </Card>
+          <BottomInset />
         </ScrollView>
       )}
     </View>

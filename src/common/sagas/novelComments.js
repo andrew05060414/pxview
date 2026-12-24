@@ -1,10 +1,11 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchNovelCommentsSuccess,
   fetchNovelCommentsFailure,
 } from '../actions/novelComments';
 import { addError } from '../actions/error';
+import takeLatestPerList from './takeLatestPerList';
 import pixiv from '../helpers/apiClient';
 import { NOVEL_COMMENTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
@@ -37,5 +38,9 @@ export function* handleFetchNovelComments(action) {
 }
 
 export function* watchFetchNovelComments() {
-  yield takeEvery(NOVEL_COMMENTS.REQUEST, handleFetchNovelComments);
+  yield takeLatestPerList(
+    NOVEL_COMMENTS.REQUEST,
+    handleFetchNovelComments,
+    ({ novelId }) => novelId,
+  );
 }

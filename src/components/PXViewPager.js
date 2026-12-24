@@ -1,4 +1,4 @@
-import React, { Component } from 'react';
+import React, { Component, createRef } from 'react';
 import { View, Platform, FlatList } from 'react-native';
 import { withTheme } from 'react-native-paper';
 import ViewPager from 'react-native-pager-view';
@@ -11,12 +11,40 @@ const LIST_WINDOW_SIZE = 3;
 class PXViewPager extends Component {
   state = {
     isMounted: false,
+    items: this.props.items,
+    pagerKey: 0,
   };
+
+  listRef = createRef();
+
+  static getDerivedStateFromProps({ items, keyExtractor }, state) {
+    if (items === state.items) {
+      return null;
+    }
+    // Both pagers keep the current page when pages are added at the end. Any
+    // other change can move or remove that page, so start over at `index`.
+    const isOnlyAppended = state.items.every(
+      (item, i) =>
+        i < items.length && keyExtractor(items[i], i) === keyExtractor(item, i),
+    );
+    return {
+      items,
+      pagerKey: isOnlyAppended ? state.pagerKey : state.pagerKey + 1,
+    };
+  }
 
   componentDidMount() {
     this.setState({
       isMounted: true,
     });
+  }
+
+  componentDidUpdate({ windowWidth: prevWindowWidth }) {
+    const { index, windowWidth } = this.props;
+    if (Platform.OS !== 'android' && windowWidth !== prevWindowWidth) {
+      // The pages have another width now, but the list keeps its offset.
+      this.listRef.current?.scrollToIndex({ index, animated: false });
+    }
   }
 
   handleOnIOSViewPagerPageSelected = (e) => {
@@ -49,9 +77,12 @@ class PXViewPager extends Component {
         return renderContent({ item, index: i });
       }
       const key = keyExtractor(item, i);
+      // The pager holds every item of the list, often hundreds, so only the
+      // pages that a quick swipe can reach get an animated Loader.
+      const isNextToContent = i >= index - size - 1 && i <= index + size + 1;
       return (
         <View key={key} style={{ backgroundColor: theme.colors.background }}>
-          <Loader />
+          {isNextToContent && <Loader />}
         </View>
       );
     });
@@ -64,11 +95,10 @@ class PXViewPager extends Component {
       keyExtractor,
       renderContent,
       onEndReached,
-      viewPagerRef,
       theme,
       windowWidth,
     } = this.props;
-    const { isMounted } = this.state;
+    const { isMounted, pagerKey } = this.state;
     const currentWidth = windowWidth || globalStyleVariables.getWindowWidth();
     if (Platform.OS === 'android') {
       if (!isMounted) {
@@ -76,8 +106,7 @@ class PXViewPager extends Component {
       }
       return (
         <ViewPager
-          ref={viewPagerRef}
-          key={`pxViewPager-${items.length}`} // https://github.com/facebook/react-native/issues/4775
+          key={`pxViewPager-${pagerKey}`}
           initialPage={index}
           style={[
             globalStyles.container,
@@ -91,7 +120,8 @@ class PXViewPager extends Component {
     }
     return (
       <FlatList
-        ref={viewPagerRef}
+        ref={this.listRef}
+        key={`pxViewPager-${pagerKey}`}
         data={items}
         keyExtractor={keyExtractor}
         renderItem={renderContent}

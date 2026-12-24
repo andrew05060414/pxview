@@ -786,7 +786,7 @@ export const makeGetUserItem = () =>
     const userId = props.userId || props.route.params.userId;
     return (
       denormalize(userId, Schemas.USER, entities) ||
-      denormalize(userId, Schemas.USER_PROFILE, entities)
+      denormalize(userId, Schemas.USER_PROFILE, entities)?.user
     );
   });
 
@@ -883,6 +883,16 @@ export const makeGetDetailNovelItem = () =>
     }
     return denormalize(id, Schemas.NOVEL, entities);
   });
+
+// Whether the lists leave this work out because of its author or a tag.
+export const isHiddenByMute = ({ muteSettings, muteTags, muteUsers }, item) =>
+  Boolean(item) &&
+  !getNonMutedTagsAndUsersItems(
+    muteSettings.isHideMute,
+    [item],
+    muteTags.items,
+    muteUsers.items,
+  ).length;
 
 export const makeGetIllustItem = () =>
   createIllustItemSelector([selectEntities, getProps], (entities, props) => {

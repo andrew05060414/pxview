@@ -6,6 +6,10 @@ class RNLocalization {
     this.setLanguage(lang);
   }
 
+  getInterfaceLanguage() {
+    return lang;
+  }
+
   setLanguage(interfaceLanguage) {
     const bestLanguage = interfaceLanguage;
     this.language = bestLanguage;

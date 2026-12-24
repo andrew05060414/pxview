@@ -13,20 +13,22 @@ const MyPixivIllusts = (props) => {
   const scrollableRef = useRef(null);
   const dummyRef = useRef(null);
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const myPixivIllusts = useSelector((state) => state.myPixivIllusts);
-  const navigationState = useNavigationState((state) => state);
-  const items = getMyPixivIllustsItems(allState, props);
-  const listKey = `${navigationState.key}-myPixivIllusts`;
+  const navigationStateKey = useNavigationState((state) => state.key);
+  const items = useSelector(getMyPixivIllustsItems);
+  const listKey = `${navigationStateKey}-myPixivIllusts`;
 
   // only apply scroll to top when current tab is active
   useScrollToTop(active ? scrollableRef : dummyRef);
 
   useEffect(() => {
-    if (!myPixivIllusts.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!myPixivIllusts.loaded && !myPixivIllusts.loading) {
       dispatch(clearMyPixivIllusts());
       dispatch(fetchMyPixivIllusts());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, myPixivIllusts.loaded]);
 
   const loadMoreItems = () => {

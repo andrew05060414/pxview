@@ -1,6 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import {
+  Alert,
   Platform,
   PermissionsAndroid,
   DeviceEventEmitter,
@@ -51,6 +52,7 @@ jest.mock('../../src/components/Localization', () => {
           permissionPromptStorageToSaveImage: 'prompt',
           permissionPromptMessage: 'msg',
           permissionStorage: 'storage',
+          permissionPhotos: 'photos',
           permissionPromptLater: 'later',
           permissionGrantAppSettings: 'settings',
         },
@@ -389,6 +391,46 @@ describe('enhanceSaveImage (CameraRoll v7 MediaStore & sanitize-filename contrac
         ),
       );
       expect(mockSaveAsset).not.toHaveBeenCalled();
+    } finally {
+      delete NativeModules.PXPhotoSaver;
+    }
+  });
+
+  it('offers the app settings once when iOS denies access to the photos', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    const denied = Object.assign(new Error('denied'), {
+      code: 'E_PHOTO_LIBRARY_AUTH_DENIED',
+    });
+    const mockNativeSave = jest.fn(() => Promise.reject(denied));
+    NativeModules.PXPhotoSaver = { saveImage: mockNativeSave };
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      await createHocInstance().saveImage({
+        imageUrls: [
+          'https://i.pximg.net/img-original/img/1_p0.png',
+          'https://i.pximg.net/img-original/img/1_p1.png',
+        ],
+        workId: 1,
+        workTitle: 'Test',
+        workType: 'illust',
+        userId: 99,
+        userName: 'Artist',
+      });
+
+      expect(mockNativeSave).toHaveBeenCalledTimes(1);
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(alertSpy.mock.calls[0][1]).toBe('msg:photos');
+
+      mockNativeSave.mockRejectedValueOnce(new Error('disk full'));
+      await createHocInstance().saveImage({
+        imageUrls: ['https://i.pximg.net/img-original/img/1_p0.png'],
+        workId: 1,
+        workTitle: 'Test',
+        workType: 'illust',
+        userId: 99,
+        userName: 'Artist',
+      });
+      expect(alertSpy).toHaveBeenCalledTimes(1);
     } finally {
       delete NativeModules.PXPhotoSaver;
     }
