@@ -1,4 +1,5 @@
 import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
+import { Alert } from 'react-native';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import { createNetworkMiddleware } from 'react-native-offline';
@@ -557,7 +558,18 @@ export default function configureStore(options = {}) {
     },
   };
 
-  let migrationResult = { source: 'empty', state: undefined };
+  let migrationResult = null;
+  let migrationReadOnly = false;
+  const keepFilesForNextLaunch = () => {
+    if (migrationReadOnly) return;
+    migrationReadOnly = true;
+    persistor.pause();
+    Alert.alert(
+      'Saved data is read-only',
+      'Startup could not verify your saved data. Changes will not be saved this session. Restart the app to retry; do not clear its data.',
+    );
+  };
+  const readOnlyError = () => new Error('saved data is read-only until restart');
 
   const persistConfig = {
     key: 'root',
@@ -590,7 +602,20 @@ export default function configureStore(options = {}) {
       'i18n',
       'theme',
     ],
-    storage: fileStorage,
+    storage: {
+      ...fileStorage,
+      setItem: (key, ...args) => {
+        // pause() cannot withdraw writes already queued before the timeout.
+        if (migrationReadOnly || (key === 'persist:root' && !migrationResult)) {
+          return Promise.reject(readOnlyError());
+        }
+        return fileStorage.setItem(key, ...args);
+      },
+      ...(typeof fileStorage.removeItem === 'function' && {
+        removeItem: (key, ...args) =>
+          migrationReadOnly ? Promise.reject(readOnlyError()) : fileStorage.removeItem(key, ...args),
+      }),
+    },
     transforms: [myTransform],
     getStoredState: getStoredStateMigrateToFileSystemStorage(
       v5Config,
@@ -600,6 +625,7 @@ export default function configureStore(options = {}) {
         toPersistedForm: (state) => toPersistedForm(persistConfig, state),
         onResult: (result) => {
           migrationResult = result || { source: 'empty', state: undefined };
+          if (migrationResult.baselineUnavailable) keepFilesForNextLaunch();
         },
       },
     ),
@@ -621,6 +647,12 @@ export default function configureStore(options = {}) {
 
   const verifyAndClearLegacyStorage = async () => {
     try {
+      // A redux-persist timeout can dispatch REHYDRATE before the native
+      // reads finish. Never let a late result reopen this session for writes.
+      if (!migrationResult || migrationReadOnly) {
+        keepFilesForNextLaunch();
+        return false;
+      }
       const pendingKeys = migrationResult.pendingKeys || [];
       const markerKeys = migrationResult.markerKeys || [];
       const migratedKeys = migrationResult.migratedKeys || [];
@@ -678,7 +710,8 @@ export default function configureStore(options = {}) {
               verifiedBaselinePatch,
             );
           } catch (_err) {
-            // Old baseline stays; the next launch redoes the same write.
+            // A retry has not been receipted. Do not confirm or clean its sources.
+            return false;
           }
         }
         const verifiedMigratedKeys = migratedKeys.filter((key) =>
