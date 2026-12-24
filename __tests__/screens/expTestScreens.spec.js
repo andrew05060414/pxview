@@ -67,6 +67,7 @@ jest.mock('../../src/common/helpers/firebase', () => ({
 }));
 
 let Root;
+let RankingList;
 
 beforeAll(() => {
   // redux-persist's rehydrate timeout (15 s) must not keep Jest waiting
@@ -87,6 +88,8 @@ beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
   const register = jest.spyOn(AppRegistry, 'registerComponent');
   require('../../src/screens/App/Root');
+  RankingList = require('../../src/screens/Ranking/RankingList').default
+    .WrappedComponent;
   Root = register.mock.calls.find(([name]) => name === 'PxViewR')[1]();
 }, 120000);
 
@@ -136,6 +139,10 @@ test.each([
 
     expect(tree.toJSON()).not.toBeNull();
     expect(getShownScreen()).toBe(routeName);
+    if (routeName === 'Ranking') {
+      // nothing has loaded this list before
+      expect(tree.root.findByType(RankingList).props.items).toHaveLength(30);
+    }
     await act(async () => tree.unmount());
   },
   60000,
