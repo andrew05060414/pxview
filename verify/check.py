@@ -6,7 +6,7 @@ failed = False
 
 
 def check(version, name, is_right, detail=''):
-    """main has no fence, and old is the reviewed 754902b9: neither has to pass."""
+    """main has no fence, and old is the reviewed fbb82458: neither has to pass."""
     global failed
     print(f"{version:5} {'PASS' if is_right else 'FAIL'} {name} {detail}")
     if version == 'fix' and not is_right:
@@ -64,6 +64,12 @@ for path in sys.argv[1:]:
         real = after(lines, '# swipe 4')
         check(version, 'a real drag afterwards is saved', bool(real and saves(real)),
               saves(real or []))
+        for name in ('drag', 'fling'):
+            first = after(lines, f'# readerLong, answer during the {name}', r'^#(?! (release|swipe))') or []
+            count = sum('reader command' in line for line in first)
+            check(version, f'a short {name} right after a normal restore is saved',
+                  any('BeginDrag' in line for line in first) and len(saves(first)) == 1,
+                  f'{saves(first)} after {count} commands')
     else:
         drag = next((r for r in runs if '# inDrag' in r), None)
         untouched = next((r for r in runs if '# release0' in r

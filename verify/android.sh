@@ -33,6 +33,12 @@ for version in main old fix; do
   sleep 2
   adb shell input swipe 500 1700 500 800 900
   sleep 3
+  wait_for '# swipe 5'
+  adb shell input swipe 500 1300 500 900 900    # less than a screen
+  sleep 2
+  wait_for '# swipe 6'
+  adb shell input swipe 500 1300 500 1100 60
+  sleep 3
   wait_for '# landscape'
   adb shell settings put system accelerometer_rotation 0
   adb shell settings put system user_rotation 1

@@ -59,6 +59,9 @@ const watch = (name, props = {}, onEvent = () => {}) =>
         const max = Math.round(contentSize.height - layoutMeasurement.height);
         log(`  ${name}.${event} y=${at(e)} max=${max}`);
         if (props[event]) props[event](e);
+        if (event === 'onScrollBeginDrag' && isAnswerHeld) {
+          setTimeout(releaseAnswer, 100);
+        }
         if (event === 'onScrollBeginDrag' && isHeld && isInDrag) {
           setTimeout(() => {
             log('# release400 during the drag');
@@ -101,8 +104,31 @@ const { scrollTo } = Commands;
 let isHeld = false;
 let isInDrag = false;
 let held = [];
+// Only holds the fence of the reader back, whose first command is for its list.
+let isAnswerHeld = false;
+let readerList = null;
+let answers = [];
+const holdAnswer = () => {
+  isAnswerHeld = true;
+  readerList = null;
+  answers = [];
+};
+const releaseAnswer = () => {
+  isAnswerHeld = false;
+  log(`# release answer, ${answers.length} asked`);
+  answers.splice(0).forEach((args) => scrollTo(...args));
+};
 Commands.scrollTo = (ref, x, y, animated) => {
-  if (isHeld) {
+  if (isAnswerHeld) {
+    readerList = readerList || ref;
+    if (ref === readerList) {
+      log(`  reader command ${y}`);
+      scrollTo(ref, x, y, animated);
+    } else {
+      log('  reader asks');
+      answers.push([ref, x, y, animated]);
+    }
+  } else if (isHeld) {
     held.push([ref, x, y, animated]);
   } else {
     scrollTo(ref, x, y, animated);
@@ -418,6 +444,9 @@ const SCENES = {
   readerLong: () => (
     <Reader items={[makeText(20000)]} position={{ block: 8, offset: 0.4 }} />
   ),
+  readerLongAgain: () => (
+    <Reader items={[makeText(20000)]} position={{ block: 8, offset: 0.4 }} />
+  ),
   readerPages: () => (
     <Reader
       items={[makeText(9000), makeText(9000), makeText(9000)]}
@@ -501,9 +530,23 @@ const Probe = () => {
           setTimeout(() => {
             isHeld = false;
             isInDrag = false;
+            held = [];
+            holdAnswer();
+            log('# readerLong, answer during the drag');
+            setScene('readerLong');
+            setTimeout(() => log('# swipe 5'), 4000);
+          }, 25000);
+          setTimeout(() => {
+            holdAnswer();
+            log('# readerLong, answer during the fling');
+            setScene('readerLongAgain');
+            setTimeout(() => log('# swipe 6'), 4000);
+          }, 37000);
+          setTimeout(() => {
+            isAnswerHeld = false;
             log('# landscape');
             setScene('readerPages');
-          }, 25000);
+          }, 49000);
         }, 32000);
       }, 13500);
     };
