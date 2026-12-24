@@ -7,6 +7,9 @@ import {
 import { navigateToTestScreen } from '../../src/common/helpers/expTestHarness';
 import { SCREENS } from '../../src/common/constants';
 
+jest.mock('react-native-bootsplash', () => ({
+  hide: jest.fn(() => Promise.resolve()),
+}));
 jest.mock('../../src/components/IllustItem', () => () => null);
 jest.mock('../../src/components/Loader', () => () => null);
 jest.mock('../../src/components/LoadFailedView', () => () => null);
