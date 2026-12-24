@@ -1012,9 +1012,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
                 initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
               }
               const baselineV5Written = initialV5Written.filter(
-                (key) =>
-                  key !== 'entities' ||
-                  (!failed.has(entitiesV4Key) && !failed.has(v4Prefix)),
+                (key) => key !== 'entities',
               );
               if (baselineV5Written.length) {
                 initialBaseline[BASELINE_V5_WRITTEN] = baselineV5Written;
