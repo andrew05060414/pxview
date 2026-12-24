@@ -47,6 +47,7 @@ test('says that events could not be delivered yet, and can drop them', async () 
   const saved = {
     enabled: true,
     endpoint: 'http://192.168.1.5:18000',
+    httpConsentOrigin: 'http://192.168.1.5:18000',
     hasToken: false,
     queue: [{ event: { item_id: 1 }, attempts: 0, due: 0 }],
   };
@@ -80,6 +81,11 @@ test('says that events could not be delivered yet, and can drop them', async () 
   await act(async () =>
     buttons.find(({ text }) => text === en.eventQueueDiscard).onPress(),
   );
+  const [title, warning, httpButtons] = alert.mock.calls[1];
+  expect(title).toBe(en.eventHttpTitle);
+  expect(warning).toContain('http://192.168.1.6:18000');
+  expect(reporter.snapshot().queue).toHaveLength(1);
+  await act(async () => httpButtons.find((b) => b.text === en.eventHttpAllow).onPress());
   expect(reporter.snapshot()).toMatchObject({
     enabled: true,
     endpoint: 'http://192.168.1.6:18000',
@@ -138,7 +144,7 @@ test('says what to do about a saved http address of a public host', async () => 
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const answer = (title) => {
     const [, , buttons] = alert.mock.calls.pop();
-    expect(buttons).toHaveLength(3);
+    expect(buttons).toHaveLength(title === en.eventHttpAllow ? 2 : 3);
     return act(async () =>
       buttons.find(({ text }) => text === title).onPress?.(),
     );
@@ -151,7 +157,7 @@ test('says what to do about a saved http address of a public host', async () => 
   await save();
   expect(alert).toHaveBeenLastCalledWith(
     en.eventQueueTitle,
-    `${en.eventQueueInfo}\n\nhttp://192.168.1.5:18000`,
+    expect.stringContaining(en.eventQueueInfo),
     expect.any(Array),
   );
   await answer(en.cancel);
@@ -160,6 +166,8 @@ test('says what to do about a saved http address of a public host', async () => 
 
   await save();
   await answer(en.eventQueueSend);
+  expect(post).not.toHaveBeenCalled();
+  await answer(en.eventHttpAllow);
   expect(hasText(en.eventAddressHeld)).toBe(false);
   expect(tree.root.findByType(Switch).props.value).toBe(true);
   expect(reporter.snapshot().queue).toEqual([]);

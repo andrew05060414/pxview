@@ -81,14 +81,26 @@ const defaults = { enabled: false, endpoint: '', queue: [] };
 const silent = () => {};
 const MAX_ATTEMPTS = 5;
 
-const hostOf = (endpoint) =>
-  endpoint
-    .match(/^https?:\/\/([\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[^?#\s]*)?$/i)?.[1]
-    .toLowerCase();
-// Events name private bookmarks and carry the token, so http only within the
-// local network.
-export const isEndpointAllowed = (endpoint) =>
-  isBackendUrlAllowed(endpoint) && !!hostOf(endpoint);
+// Keep a strict origin boundary independent of the URL path and its spelling.
+export const eventOrigin = (url) => {
+  const match =
+    typeof url === 'string' &&
+    /^(https?):\/\/([\w.-]+|\[[\da-f:]+\])(?::(\d+))?(?:\/[^?#\s\\]*)?$/i.exec(url);
+  if (!match) return '';
+  const scheme = match[1].toLowerCase();
+  const port = match[3] ? Number(match[3]) : scheme === 'https' ? 443 : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return '';
+  return `${scheme}://${match[2].toLowerCase()}:${port}`;
+};
+export const isEndpointAllowed = (url) =>
+  !!eventOrigin(url) && isBackendUrlAllowed(url);
+export const mayDeliver = (saved) => {
+  const origin = eventOrigin(saved.endpoint);
+  return (
+    isEndpointAllowed(saved.endpoint) &&
+    (!origin.startsWith('http:') || saved.httpConsentOrigin === origin)
+  );
+};
 
 export function createReporter() {
   let state = defaults;
@@ -103,6 +115,7 @@ export function createReporter() {
   let deliveryGeneration = 0;
   let writes = Promise.resolve();
   const listeners = new Set();
+  const prompts = new WeakMap();
   const notify = () => listeners.forEach((fn) => fn());
   function serialize(job) {
     const result = writes.then(job);
@@ -110,7 +123,11 @@ export function createReporter() {
     return result;
   }
   async function persist(updated, onCommit) {
-    await storage.setItem(storageKey, JSON.stringify(updated));
+    // Keychain can be temporarily locked. Keep that observation in memory,
+    // not in the durable configuration that must survive a later unlock.
+    const durable = { ...updated };
+    delete durable.tokenUnavailable;
+    await storage.setItem(storageKey, JSON.stringify(durable));
     state = updated;
     onCommit?.();
     notify();
@@ -124,8 +141,8 @@ export function createReporter() {
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled || !state.queue.length) return;
-    // Held until the user enters another address.
-    if (!isEndpointAllowed(state.endpoint)) return;
+    // Hold invalid addresses and legacy LAN HTTP until explicitly approved.
+    if (!mayDeliver(state)) return;
     const entry = state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
     const delay = entry.due - Date.now();
     if (!force && delay > 0) {
@@ -205,6 +222,10 @@ export function createReporter() {
         const raw = await storage.getItem(storageKey);
         if (raw) {
           const saved = JSON.parse(raw);
+          // Older builds may have persisted a transient Keychain read error.
+          // Recompute it from the authoritative slot on every startup.
+          delete saved.tokenUnavailable;
+          token = '';
           if (saved.hasToken) {
             try {
               token = (
@@ -231,13 +252,35 @@ export function createReporter() {
         if (status === 'active') retry(true);
       });
     },
-    // `waiting` says what to do with the events that wait when the address
-    // changes: 'send' them to the new one, or 'discard' them.
-    configure(enabled, url, newSecret, waiting) {
+    // Decisions made in the settings UI cover only the displayed state, destination
+    // and enable/disable operation. Never apply a late decision to a new queue.
+    configure(enabled, url, newSecret, decision) {
       return serialize(async () => {
         const endpoint = url.trim().replace(/\/+$/, '');
         const secret = newSecret?.trim();
         const changed = endpoint !== state.endpoint;
+        const preview = decision?.preview;
+        const offered = preview && prompts.get(preview);
+        if (
+          decision &&
+          (!offered ||
+            preview.from !== state ||
+            preview.to !== endpoint ||
+            preview.enabled !== enabled ||
+            offered.secret !== secret)
+        )
+          throw new Error('staleDecision');
+        if (preview) prompts.delete(preview);
+        if (!enabled && !changed && secret === undefined) {
+          // Switching reporting off must also work with unreadable credentials.
+          // Keep the queue and vault pointer untouched; this is not consent.
+          await persist({ ...state, enabled: false }, () => {
+            deliveryGeneration += 1;
+            if (active) NativeModules.PXEventTransport?.cancel();
+          });
+          clearTimeout(timer);
+          return;
+        }
         if (state.tokenUnavailable && secret === undefined)
           throw new Error('Token');
         // Turning it off has to work with a held address too.
@@ -250,22 +293,31 @@ export function createReporter() {
           throw new Error('URL');
         // What an http header can carry. Android refuses to send the rest.
         if (secret && !/^[ -~]+$/.test(secret)) throw new Error('TokenText');
-        // Token and events are for the saved host, and encrypted if they were.
-        // Only the user can decide to send them elsewhere, and the old address
-        // may never answer again.
-        const isHttps = (address) => /^https:/i.test(address);
-        const elsewhere =
-          changed &&
-          (hostOf(endpoint) !== hostOf(state.endpoint) ||
-            (isHttps(state.endpoint) && !isHttps(endpoint)));
-        if (elsewhere && endpoint && token && secret === undefined)
+        const origin = eventOrigin(endpoint);
+        const previous = eventOrigin(state.endpoint);
+        const moved = changed && (!origin || origin !== previous);
+        if (moved && endpoint && state.hasToken && secret === undefined)
           throw new Error('Token');
-        const discard = elsewhere && waiting === 'discard';
-        const send = elsewhere && !!endpoint && waiting === 'send';
-        if (elsewhere && state.queue.length && !discard && !send)
-          throw new Error('queue');
-        const nextToken =
-          secret === undefined && !elsewhere ? token : secret || '';
+        const prompt = (reason, queueChoice) => {
+          const error = new Error(reason);
+          error.preview = Object.freeze({ from: state, to: endpoint, enabled });
+          prompts.set(error.preview, { reason, queueChoice, secret });
+          throw error;
+        };
+        const hasWaiting = moved && state.queue.length > 0;
+        const choice =
+          offered?.reason === 'queue' ? decision.choice : offered?.queueChoice;
+        const discard = hasWaiting && choice === 'discard';
+        const send = hasWaiting && !!endpoint && choice === 'send';
+        if (hasWaiting && !discard && !send) prompt('queue');
+        const http = origin.startsWith('http:');
+        const alreadyApproved =
+          http && origin === previous && state.httpConsentOrigin === origin;
+        const approvedNow =
+          offered?.reason === 'confirmHttp' && decision.allowHttp === true;
+        if (enabled && http && !alreadyApproved && !approvedNow)
+          prompt('confirmHttp', choice);
+        const nextToken = secret === undefined && !moved ? token : secret || '';
         // Stage the new secret in the inactive service. The durable config
         // always names the sole authoritative one; never guess the other slot.
         const priorSlot = state.credentialSlot ?? 0;
@@ -283,6 +335,9 @@ export function createReporter() {
             enabled,
             endpoint,
             hasToken: !!nextToken,
+            ...(http && (alreadyApproved || (enabled && approvedNow))
+              ? { httpConsentOrigin: origin }
+              : {}),
             ...(nextToken ? { credentialSlot } : {}),
             queue: discard
               ? []
@@ -296,7 +351,7 @@ export function createReporter() {
               : state.queue,
             redirected: !changed && !tokenChanged && !!state.redirected,
             // Given up while the user was asked where to send them.
-            failed: !!waiting && !!state.failed,
+            failed: (changed || !!decision) && !!state.failed,
           },
           () => {
             token = nextToken;
