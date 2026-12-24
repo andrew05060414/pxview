@@ -1,0 +1,19 @@
+name: ScrollProbe
+options:
+  bundleIdPrefix: test.px3462
+targets:
+  ScrollTests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: '16.4'
+    sources: [ScrollTests.swift]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGN_IDENTITY: '-'
+schemes:
+  ScrollTests:
+    build:
+      targets:
+        ScrollTests: [test]
+    test:
+      targets: [ScrollTests]

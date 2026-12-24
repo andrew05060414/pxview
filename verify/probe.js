@@ -1,0 +1,359 @@
+// Test builds only (PX-3462). Logs what the native scroll view of React Native
+// really reports, for a bare FlatList and for the reader of the app.
+import 'react-native-gesture-handler';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  AppRegistry,
+  FlatList,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Provider as PaperProvider } from 'react-native-paper';
+import Commands from 'react-native/Libraries/Components/ScrollView/ScrollViewCommands';
+import NovelViewer from './src/components/NovelViewer';
+
+const start = Date.now();
+const lines = [];
+const log = (...args) => {
+  const line = `${String(Date.now() - start).padStart(6)} ${args.join(' ')}`;
+  if (Platform.OS === 'android') {
+    // eslint-disable-next-line no-console
+    console.log(`PROBE ${line}`);
+  } else {
+    lines.push(line);
+  }
+};
+const flush = async () => {
+  if (lines.length) {
+    const body = lines.splice(0).join('\n');
+    await fetch('http://localhost:8099/', { method: 'POST', body }).catch(
+      () => {},
+    );
+  }
+  setTimeout(flush, 200);
+};
+flush();
+
+const at = (e) => Math.round(e.nativeEvent.contentOffset.y * 100) / 100;
+
+const EVENTS = [
+  'onScroll',
+  'onScrollBeginDrag',
+  'onScrollEndDrag',
+  'onMomentumScrollBegin',
+  'onMomentumScrollEnd',
+  'onScrollToTop',
+];
+const watch = (name, props = {}, onEvent = () => {}) =>
+  Object.fromEntries(
+    EVENTS.map((event) => [
+      event,
+      (e) => {
+        const { contentSize, layoutMeasurement } = e.nativeEvent;
+        const max = Math.round(contentSize.height - layoutMeasurement.height);
+        log(`  ${name}.${event} y=${at(e)} max=${max}`);
+        if (props[event]) props[event](e);
+        onEvent(event, e);
+      },
+    ]),
+  );
+
+// The list of the reader, with its own handlers.
+const runtime = require('react/jsx-runtime');
+
+['jsx', 'jsxs'].forEach((key) => {
+  const create = runtime[key];
+  runtime[key] = (type, props, ...rest) =>
+    create(
+      type,
+      type === FlatList && props.CellRendererComponent
+        ? { ...props, ...watch('reader', props) }
+        : props,
+      ...rest,
+    );
+});
+
+// Holds every scroll command back, in order, until they are released.
+const { scrollTo } = Commands;
+let isHeld = false;
+let held = [];
+Commands.scrollTo = (ref, x, y, animated) => {
+  if (isHeld) {
+    held.push([ref, x, y, animated]);
+  } else {
+    scrollTo(ref, x, y, animated);
+  }
+};
+const release = (...extra) => {
+  isHeld = false;
+  const [list] = held[0] || [];
+  const count = held.map(([ref]) => ref === list).lastIndexOf(true) + 1;
+  const old = held.slice(0, count);
+  const newer = held.slice(count);
+  held = [];
+  log(`  ${old.length} old ones, then ${extra}, then ${newer.length} newer`);
+  [...old, ...extra.map((y) => [list, 0, y, false]), ...newer].forEach((args) =>
+    scrollTo(...args),
+  );
+};
+
+// All commands share one queue of the UI thread, so the scroll event of this
+// view tells that every command sent before has run.
+const Fence = ({ apiRef }) => {
+  const ref = useRef();
+  const offset = useRef(0);
+  apiRef.current = () => {
+    offset.current = (offset.current + 10) % 100;
+    log(`  fence ${offset.current} sent`);
+    ref.current.scrollTo({ y: offset.current, animated: false });
+  };
+  return (
+    <ScrollView
+      ref={ref}
+      style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}
+      scrollsToTop={false}
+      onScroll={(e) => log(`  FENCE y=${at(e)}`)}
+    >
+      <View style={{ width: 1, height: 200 }} />
+    </ScrollView>
+  );
+};
+
+const Heavy = ({ count }) => (
+  <View
+    style={{ position: 'absolute', height: 1, width: 1, overflow: 'hidden' }}
+  >
+    {Array.from({ length: count }, (_, i) => (
+      <View key={i} style={{ borderWidth: 1, borderRadius: 3 }}>
+        <Text>{`row ${i} 文字`}</Text>
+      </View>
+    ))}
+  </View>
+);
+
+const api = { current: {} };
+
+const Bare = ({ name }) => {
+  const list = useRef();
+  const fence = useRef();
+  const afterCommit = useRef(null);
+  const interrupt = useRef(null);
+  const [state, setState] = useState({
+    extra: name === 'long' ? 9000 : 400,
+    heavy: 0,
+    height: 0,
+  });
+  useLayoutEffect(() => {
+    const run = afterCommit.current;
+    afterCommit.current = null;
+    if (run) run();
+  });
+  const send = (...offsets) => {
+    offsets.forEach((offset) => {
+      log(`  command ${offset} sent`);
+      list.current.scrollToOffset({ offset, animated: false });
+    });
+    fence.current();
+  };
+  // The list still has its old height when the command gets there.
+  const grow = (extra) => {
+    setState((old) => ({ ...old, extra }));
+    setTimeout(() => {
+      log('  grows');
+      afterCommit.current = () => send(300);
+      setState((old) => ({ ...old, extra: 400 }));
+    }, 700);
+  };
+  api.current = {
+    command: () => send(200),
+    same: () => send(200),
+    animated: () => {
+      list.current.scrollToOffset({ offset: 20, animated: true });
+      fence.current();
+    },
+    // The UI thread has many new views to mount, and then the commands.
+    late: () => {
+      afterCommit.current = () => send(64, 300);
+      setState((old) => ({ ...old, heavy: old.heavy + 1500 }));
+    },
+    clamp: () => grow(64),
+    clamp0: () => grow(-100),
+    // A command that arrives while the list is on its way to the top.
+    interrupt: () => {
+      interrupt.current = () => send(150);
+    },
+  };
+  const { height, extra, heavy } = state;
+  return (
+    <View
+      style={{ flex: 1 }}
+      onLayout={(e) => {
+        const { layout } = e.nativeEvent;
+        setState((old) => ({ ...old, height: layout.height }));
+      }}
+    >
+      {height > 0 && (
+        <FlatList
+          ref={list}
+          data={[0, 1, 2, 3]}
+          keyExtractor={String}
+          extraData={state}
+          renderItem={({ item }) => (
+            <View
+              style={{
+                height: (height + extra) / 4,
+                backgroundColor: item % 2 ? '#cde' : '#edc',
+              }}
+            />
+          )}
+          scrollEventThrottle={64}
+          {...watch(name, {}, (event) => {
+            const run = interrupt.current;
+            if (event === 'onScroll' && run) {
+              interrupt.current = null;
+              run();
+            }
+          })}
+        />
+      )}
+      <Fence apiRef={fence} />
+      <Heavy count={heavy} />
+    </View>
+  );
+};
+
+const makeText = (length) => {
+  const rows = [];
+  for (let total = 0; total < length; ) {
+    const line = `${rows.length}`.padEnd(rows.length % 3 ? 60 : 15, '文');
+    rows.push(line);
+    total += line.length + 1;
+  }
+  return rows.join('\n');
+};
+
+const Reader = ({ items, position }) => {
+  const [openPosition] = useState({ index: 0, ...position });
+  const [index, setIndex] = useState(0);
+  return (
+    <NovelViewer
+      novelId={1}
+      items={items}
+      index={index}
+      openPosition={openPosition}
+      onIndexChange={setIndex}
+      onPositionChange={(i, { block, offset }) =>
+        log(`  SAVE page=${i} block=${block} offset=${offset}`)
+      }
+      onPressPageLink={() => {}}
+      fontSize={16}
+      lineHeight={1.5}
+      i18n={{}}
+    />
+  );
+};
+
+const SCENES = {
+  short: () => <Bare name="short" />,
+  long: () => <Bare name="long" />,
+  // No command to go to the saved place arrives until it is released.
+  readerShort: () => (
+    <Reader items={[makeText(1100)]} position={{ block: 0, offset: 0.1 }} />
+  ),
+  readerLong: () => (
+    <Reader items={[makeText(20000)]} position={{ block: 8, offset: 0.4 }} />
+  ),
+  readerPages: () => (
+    <Reader
+      items={[makeText(9000), makeText(9000), makeText(9000)]}
+      position={{ block: 0, offset: 0 }}
+    />
+  ),
+};
+const COMMANDS = [
+  'command',
+  'same',
+  'late',
+  'clamp',
+  'clamp0',
+  'animated',
+  'interrupt',
+];
+
+const Button = ({ name, onPress }) => (
+  <Pressable
+    testID={name}
+    accessibilityLabel={name}
+    onPress={() => {
+      log(`# ${name}`);
+      onPress();
+    }}
+    style={{ padding: 5, margin: 1, backgroundColor: '#999' }}
+  >
+    <Text style={{ fontSize: 9 }}>{name}</Text>
+  </Pressable>
+);
+
+const Probe = () => {
+  const [scene, setScene] = useState(null);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    // Without taps; adb only adds swipes afterwards.
+    const steps = ['short', ...COMMANDS.slice(0, 6), 'long', 'command', 'late'];
+    const next = () => {
+      const step = steps.shift();
+      log(`# ${step || 'done'}`);
+      if (SCENES[step]) setScene(step);
+      else if (step) api.current[step]();
+      if (step) setTimeout(next, 2000);
+    };
+    setTimeout(next, 1000);
+  }, []);
+  const Scene = SCENES[scene];
+  return (
+    <SafeAreaProvider>
+      <PaperProvider>
+        <View style={{ flex: 1, backgroundColor: '#fff' }}>
+          <View style={{ flex: 1 }}>{Scene && <Scene key={scene} />}</View>
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              paddingBottom: 30,
+              paddingHorizontal: 20,
+            }}
+          >
+            {Object.keys(SCENES).map((name) => (
+              <Button
+                key={name}
+                name={name}
+                onPress={() => {
+                  held = [];
+                  isHeld = /^reader(Short|Long)$/.test(name);
+                  setScene(name);
+                }}
+              />
+            ))}
+            {COMMANDS.map((name) => (
+              <Button
+                key={name}
+                name={name}
+                onPress={() => api.current[name]()}
+              />
+            ))}
+            <Button name="release" onPress={() => release()} />
+            <Button name="release64" onPress={() => release(64)} />
+            <Button name="release0" onPress={() => release(0)} />
+          </View>
+        </View>
+      </PaperProvider>
+    </SafeAreaProvider>
+  );
+};
+
+AppRegistry.registerComponent('PxViewR', () => Probe);
+log('started', Platform.OS, Platform.Version);

@@ -1,0 +1,143 @@
+name: PX-3462 scroll events
+
+# Lives on this branch only, not meant to be merged. Puts the probe into the apps
+# that run 51411221300 built with the same package-lock.json (React Native 0.87.1).
+on:
+  push:
+    branches: [verify/px-3462-scroll-source]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: verify-px-3462
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # `main` has the reader as it is there, `fix` the one of the pull request.
+      - run: |
+          mkdir -p out
+          bundle() {
+            npx react-native bundle --platform $1 --dev false --minify false --entry-file probe.js --bundle-output /tmp/$1.js --assets-dest /tmp/assets
+            node_modules/hermes-compiler/hermesc/linux64-bin/hermesc -w -O -emit-binary -out out/$1-$2.jsbundle /tmp/$1.js
+          }
+          cp verify/probe.js probe.js
+          git checkout -q origin/main -- src/components/NovelViewer.js
+          bundle ios main
+          bundle android main
+          fix=$(cat verify/fix-ref)
+          if [ -n "$fix" ]; then
+            git checkout -q "$fix" -- src/components
+            bundle ios fix
+            bundle android fix
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles
+          path: out
+
+  ios:
+    needs: bundle
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundles
+          path: bundles
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-new
+          path: in
+          run-id: 51411221300
+          github-token: ${{ github.token }}
+      - run: brew install xcodegen
+      - name: Run the probe in a simulator
+        run: |
+          mkdir app logs
+          tar xf in/new.tar -C app
+          device=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          found = [d['udid'] for runtime, ds in sorted(json.load(sys.stdin)['devices'].items())
+                   if 'iOS' in runtime for d in ds if d['name'].startswith('iPhone')]
+          print(found[-1])")
+          xcrun simctl list devices available | grep "$device" | tee logs/device.txt
+          xcrun simctl boot "$device"
+          (cd verify/ios && xcodegen -q && xcodebuild build-for-testing -quiet -project ScrollProbe.xcodeproj -scheme ScrollTests -destination "id=$device" -derivedDataPath /tmp/dd)
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl getenv "$device" SIMULATOR_RUNTIME_VERSION | tee -a logs/device.txt
+          for version in main fix; do
+            [ -f bundles/ios-$version.jsbundle ] || continue
+            cp bundles/ios-$version.jsbundle app/PxViewR.app/main.jsbundle
+            codesign --force --sign - app/PxViewR.app
+            xcrun simctl install "$device" app/PxViewR.app
+            python3 verify/server.py > logs/ios-$version.log & server=$!
+            xcodebuild test-without-building -project verify/ios/ScrollProbe.xcodeproj -scheme ScrollTests -destination "id=$device" -derivedDataPath /tmp/dd -resultBundlePath logs/$version.xcresult > logs/xcodebuild-$version.log 2>&1 || true
+            grep -E "Test Case|error:" logs/xcodebuild-$version.log || tail -40 logs/xcodebuild-$version.log
+            kill $server
+            echo "===== $version"; cat logs/ios-$version.log
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-logs
+          path: logs
+
+  android:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundles
+          path: bundles
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-new
+          path: in
+          run-id: 51411221300
+          github-token: ${{ github.token }}
+      - name: Put the probe into the app
+        run: |
+          mkdir -p assets logs
+          cp bundles/android-main.jsbundle assets/index.android.bundle
+          cp in/new.apk app.apk
+          zip -q -d app.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/MANIFEST.MF' || true
+          zip -q -0 app.apk assets/index.android.bundle
+          tools=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          $tools/zipalign -f -p 4 app.apk aligned.apk
+          keytool -genkeypair -keystore k.jks -storepass android -alias k -keyalg RSA -validity 30 -dname CN=probe
+          $tools/apksigner sign --ks k.jks --ks-pass pass:android aligned.apk
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash verify/android.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-logs
+          path: logs
