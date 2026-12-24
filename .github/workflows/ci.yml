@@ -154,15 +154,11 @@ jobs:
   # One job for both builds: macOS runners are scarce, and a job that waits too
   # long for one is cancelled.
   ios-simulator:
-    name: iOS Simulator Build (${{ matrix.runner }})
+    name: iOS Simulator Build
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    # The SDK of Xcode 26 or later decides that iOS draws the app in Liquid Glass.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, xcode-27]
-    runs-on: ${{ matrix.runner }}
+    # iOS draws the app in Liquid Glass because of the SDK of Xcode 26 or later.
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -215,7 +211,7 @@ jobs:
         if: ${{ !cancelled() && steps.launch_check.outputs.evidence_dir != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: pxviewr-ios-launch-check-${{ matrix.runner }}
+          name: pxviewr-ios-launch-check
           path: ios-launch-check/${{ steps.launch_check.outputs.evidence_dir }}/
           if-no-files-found: error
 
@@ -230,6 +226,6 @@ jobs:
         if: ${{ !cancelled() && steps.device_archive.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: pxviewr-ios-unsigned-ipa-${{ matrix.runner }}
+          name: pxviewr-ios-unsigned-ipa
           path: PxViewR-unsigned.ipa
           if-no-files-found: error

@@ -71,6 +71,17 @@ test('picks the newest iPhone with a Dynamic Island on the runtime of the SDK', 
   );
 });
 
+test('prefers an older runtime to an iPhone with two displays', () => {
+  const runtimes = [
+    runtime('27.1', ['iPhone Duo']),
+    runtime('26.2', ['iPhone 17', 'iPhone 17 Pro']),
+  ];
+  assert.equal(
+    pickSimulator({ runtimes }, '27.1'),
+    `type.iPhone-17-Pro ${IOS_26}`,
+  );
+});
+
 test('falls back to any iPhone, and reports when there is none', () => {
   assert.equal(
     pickSimulator({ runtimes: [runtime('18.5', ['iPhone Air'])] }, '26.0'),
