@@ -8,7 +8,12 @@ import { connectLocalization } from '../../components/Localization';
 import UserCover from '../../components/UserCover';
 import BottomInset from '../../components/BottomInset';
 import PXListItem from '../../components/PXListItem';
-import { ListGroup, rowChevron, rowIcon } from '../../components/GroupedList';
+import {
+  GlassBackground,
+  ListGroup,
+  rowChevron,
+  rowIcon,
+} from '../../components/GroupedList';
 import * as authActionCreators from '../../common/actions/auth';
 import * as browsingHistoryIllustsActionCreators from '../../common/actions/browsingHistoryIllusts';
 import * as browsingHistoryNovelsActionCreators from '../../common/actions/browsingHistoryNovels';
@@ -202,6 +207,7 @@ class MyPage extends Component {
           },
         ]}
       >
+        <GlassBackground />
         <ScrollView
           ref={scrollRef}
           style={styles.container}

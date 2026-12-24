@@ -1,14 +1,13 @@
 import React, { useState, useSyncExternalStore } from 'react';
 import {
   Alert,
-  Button,
   Switch,
   Text,
   TextInput,
   View,
   StyleSheet,
 } from 'react-native';
-import { useTheme } from 'react-native-paper';
+import { Button, useTheme } from 'react-native-paper';
 import { useLocalization } from '../../components/Localization';
 import { isEndpointAllowed, mayDeliver, reporter } from '../../common/helpers/pxviewEvents';
 
@@ -19,7 +18,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  input: { padding: 10, borderRadius: 6, borderWidth: 1, minHeight: 46 },
+  input: {
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    minHeight: 46,
+    backgroundColor: 'rgba(127, 127, 127, .14)',
+  },
+  button: { borderRadius: 22 },
   title: { fontSize: 16, fontWeight: '600' },
 });
 
@@ -39,11 +44,8 @@ export default function EventSettings() {
     !saved.redirected &&
     saved.queue.some((row) => row.attempts > 0);
   const text = { color: colors.onSurface || colors.text };
-  const input = [
-    styles.input,
-    text,
-    { borderColor: colors.outline || colors.text },
-  ];
+  const input = [styles.input, text];
+  const placeholderColor = colors.placeholder || colors.onSurfaceVariant;
   const save = async (enabled, { toggle = false, decision } = {}) => {
     setBusy(true);
     try {
@@ -131,6 +133,7 @@ export default function EventSettings() {
         accessibilityLabel="后端地址"
         style={input}
         placeholder="https://pxread.example:18000"
+        placeholderTextColor={placeholderColor}
         keyboardType="url"
         autoCapitalize="none"
         autoCorrect={false}
@@ -144,6 +147,7 @@ export default function EventSettings() {
         accessibilityLabel="Bearer Token"
         style={input}
         secureTextEntry
+        placeholderTextColor={placeholderColor}
         autoCapitalize="none"
         autoCorrect={false}
         placeholder={
@@ -159,26 +163,32 @@ export default function EventSettings() {
         <Text style={text}>无法读取令牌，请重新输入或移除。</Text>
       )}
       {saved.hasToken && (
-        <Button
-          title={secret === '' ? '保存后移除令牌' : '移除令牌'}
-          onPress={() => setSecret('')}
-        />
+        <Button style={styles.button} onPress={() => setSecret('')}>
+          {secret === '' ? '保存后移除令牌' : '移除令牌'}
+        </Button>
       )}
       <Button
-        title="保存配置"
+        mode="contained"
+        style={styles.button}
         disabled={busy}
         onPress={() => save(saved.enabled)}
-      />
+      >
+        保存配置
+      </Button>
       {!!message && <Text style={text}>{message}</Text>}
       {saved.failed && <Text style={text}>{i18n.eventDeliveryFailed}</Text>}
       {isStuck && <Text style={text}>{i18n.eventNotDeliveredYet}</Text>}
       <View style={styles.row}>
         <Text style={text}>待重试 · {saved.queue.length}</Text>
         <Button
-          title="立即重试"
+          compact
+          mode="outlined"
+          style={styles.button}
           disabled={!saved.enabled || !saved.queue.length || held || needsHttp}
           onPress={reporter.retry}
-        />
+        >
+          立即重试
+        </Button>
       </View>
     </View>
   );

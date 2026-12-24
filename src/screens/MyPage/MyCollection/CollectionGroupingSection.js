@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { StyleSheet, View, FlatList, ScrollView } from 'react-native';
+import { StyleSheet, View, FlatList } from 'react-native';
 import { useSelector } from 'react-redux';
-import { useTheme, Chip, List, Divider } from 'react-native-paper';
+import { List, Divider } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
 import BottomInset from '../../../components/BottomInset';
+import SegmentBar from '../../../components/SegmentBar';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import {
@@ -18,18 +19,9 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  tabScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
-    padding: 10,
-  },
-  chip: {
-    marginRight: 8,
-  },
 });
 
 const CollectionGroupingSection = ({ navigation }) => {
-  const theme = useTheme();
   const { i18n } = useLocalization();
 
   const items = useSelector((state) => state.bookmarkLibrary.items);
@@ -124,36 +116,25 @@ const CollectionGroupingSection = ({ navigation }) => {
   );
 
   return (
-    <View
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-    >
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.tabScroll}
-      >
-        <Chip
-          selected={subTab === 'author'}
-          style={styles.chip}
-          onPress={() => setSubTab('author')}
-        >
-          {i18n.collectionGroupAuthor} ({authorGroups.length})
-        </Chip>
-        <Chip
-          selected={subTab === 'series'}
-          style={styles.chip}
-          onPress={() => setSubTab('series')}
-        >
-          {i18n.collectionGroupSeries} ({seriesGroups.series.length})
-        </Chip>
-        <Chip
-          selected={subTab === 'duplicates'}
-          style={styles.chip}
-          onPress={() => setSubTab('duplicates')}
-        >
-          {i18n.collectionGroupDuplicates} ({duplicateClusters.length})
-        </Chip>
-      </ScrollView>
+    <View style={styles.container}>
+      <SegmentBar
+        items={[
+          {
+            key: 'author',
+            title: `${i18n.collectionGroupAuthor} (${authorGroups.length})`,
+          },
+          {
+            key: 'series',
+            title: `${i18n.collectionGroupSeries} (${seriesGroups.series.length})`,
+          },
+          {
+            key: 'duplicates',
+            title: `${i18n.collectionGroupDuplicates} (${duplicateClusters.length})`,
+          },
+        ]}
+        selected={subTab}
+        onSelect={setSubTab}
+      />
 
       {subTab === 'author' &&
         (authorGroups.length === 0 ? (

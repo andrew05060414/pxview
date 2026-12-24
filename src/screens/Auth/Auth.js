@@ -8,10 +8,11 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme, Button, Text } from 'react-native-paper';
+import { Button, Text } from 'react-native-paper';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import { connectLocalization } from '../../components/Localization';
 import WalkthroughIllustList from '../../containers/WalkthroughIllustList';
+import { Card } from '../../components/GroupedList';
 import * as modalActionCreators from '../../common/actions/modal';
 import { MODAL_TYPES, SCREENS } from '../../common/constants';
 import PKCE from '../../common/helpers/pkce';
@@ -34,11 +35,14 @@ const styles = StyleSheet.create({
   },
   formContainer: {
     justifyContent: 'center',
-    margin: 15,
     padding: 20,
   },
   buttonContainer: {
     marginTop: 15,
+    borderRadius: 24,
+  },
+  buttonContent: {
+    height: 44,
   },
   outlineButtonContainer: {
     borderColor: globalStyleVariables.PRIMARY_COLOR,
@@ -106,7 +110,6 @@ class Auth extends Component {
       auth: { loading },
       modal,
       i18n,
-      theme,
     } = this.props;
     return (
       <View style={styles.container}>
@@ -127,33 +130,34 @@ class Auth extends Component {
                   style={styles.logo}
                 />
               </View>
-              <View
-                style={[
-                  styles.formContainer,
-                  { backgroundColor: theme.colors.background },
-                ]}
-              >
-                <Button
-                  style={styles.buttonContainer}
-                  mode="contained"
-                  onPress={this.handleOnPressLogin}
-                >
-                  {i18n.login}
-                </Button>
-                <Button
-                  style={[
-                    styles.buttonContainer,
-                    styles.outlineButtonContainer,
-                  ]}
-                  mode="outlined"
-                  onPress={this.handleOnPressSignUp}
-                >
-                  {i18n.loginNoAccount}
-                </Button>
-                <TouchableOpacity onPress={this.handleOnPressPrivacyPolicy}>
-                  <Text style={styles.privacyPolicy}>{i18n.privacyPolicy}</Text>
-                </TouchableOpacity>
-              </View>
+              <Card>
+                <View style={styles.formContainer}>
+                  <Button
+                    style={styles.buttonContainer}
+                    contentStyle={styles.buttonContent}
+                    mode="contained"
+                    onPress={this.handleOnPressLogin}
+                  >
+                    {i18n.login}
+                  </Button>
+                  <Button
+                    style={[
+                      styles.buttonContainer,
+                      styles.outlineButtonContainer,
+                    ]}
+                    contentStyle={styles.buttonContent}
+                    mode="outlined"
+                    onPress={this.handleOnPressSignUp}
+                  >
+                    {i18n.loginNoAccount}
+                  </Button>
+                  <TouchableOpacity onPress={this.handleOnPressPrivacyPolicy}>
+                    <Text style={styles.privacyPolicy}>
+                      {i18n.privacyPolicy}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </Card>
             </KeyboardAvoidingView>
             <OverlaySpinner visible={loading} />
           </View>
@@ -163,21 +167,19 @@ class Auth extends Component {
   }
 }
 
-export default withTheme(
-  connectLocalization(
-    connect(
-      (state, props) => ({
-        auth: state.auth,
-        modal: state.modal,
-        onLoginSuccess:
-          props.onLoginSuccess ||
-          (props.route &&
-            props.route.params &&
-            props.route.params.onLoginSuccess),
-      }),
-      {
-        ...modalActionCreators,
-      },
-    )(Auth),
-  ),
+export default connectLocalization(
+  connect(
+    (state, props) => ({
+      auth: state.auth,
+      modal: state.modal,
+      onLoginSuccess:
+        props.onLoginSuccess ||
+        (props.route &&
+          props.route.params &&
+          props.route.params.onLoginSuccess),
+    }),
+    {
+      ...modalActionCreators,
+    },
+  )(Auth),
 );
