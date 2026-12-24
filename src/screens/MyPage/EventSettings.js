@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { useLocalization } from '../../components/Localization';
-import { isEndpointAllowed, reporter } from '../../common/helpers/pxviewEvents';
+import { isEndpointAllowed, mayDeliver, reporter } from '../../common/helpers/pxviewEvents';
 
 const styles = StyleSheet.create({
   section: { padding: 16, gap: 12 },
@@ -32,9 +32,10 @@ export default function EventSettings() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const held = !!saved.endpoint && !isEndpointAllowed(saved.endpoint);
+  const needsHttp = !!saved.endpoint && !held && !mayDeliver(saved);
   const isStuck =
     saved.enabled &&
-    !held &&
+    !held && !needsHttp &&
     !saved.redirected &&
     saved.queue.some((row) => row.attempts > 0);
   const text = { color: colors.onSurface || colors.text };
@@ -43,7 +44,7 @@ export default function EventSettings() {
     text,
     { borderColor: colors.outline || colors.text },
   ];
-  const save = async (enabled, { toggle = false, waiting } = {}) => {
+  const save = async (enabled, { toggle = false, decision } = {}) => {
     setBusy(true);
     try {
       const disable = toggle && !enabled;
@@ -51,7 +52,7 @@ export default function EventSettings() {
         enabled,
         disable ? saved.endpoint : url ?? saved.endpoint,
         disable ? undefined : secret,
-        waiting,
+        decision,
       );
       if (!disable) {
         setSecret(undefined);
@@ -59,25 +60,41 @@ export default function EventSettings() {
       }
       setMessage('已保存');
     } catch (error) {
-      if (error.message === 'queue') {
-        setMessage('');
-        const address = (url ?? saved.endpoint).trim();
-        const button = (title, choice) => ({
-          text: title,
-          style: choice === 'discard' ? 'destructive' : 'default',
-          onPress: () => save(enabled, { waiting: choice }),
+      if (error.preview) {
+        const preview = error.preview;
+        const details = [
+          preview.from.endpoint || '∅',
+          '→ ' + (preview.to || '∅'),
+          i18n.eventQueueTitle + ': ' + preview.from.queue.length,
+        ].join('\n');
+        const cancel = { text: i18n.cancel, style: 'cancel' };
+        const confirm = (label, change, style = 'default') => ({
+          text: label,
+          style,
+          onPress: () => save(enabled, {
+            toggle,
+            decision: { preview, ...change },
+          }),
         });
-        const info = `${i18n.eventQueueInfo}\n\n${address}`.trim();
-        Alert.alert(i18n.eventQueueTitle, info, [
-          { text: i18n.cancel, style: 'cancel' },
-          button(i18n.eventQueueDiscard, 'discard'),
-          // Without an address there is nowhere to send them.
-          ...(address ? [button(i18n.eventQueueSend, 'send')] : []),
-        ]);
+        setMessage('');
+        if (error.message === 'queue') {
+          Alert.alert(i18n.eventQueueTitle, i18n.eventQueueInfo + '\n' + details, [
+            cancel,
+            confirm(i18n.eventQueueDiscard, { choice: 'discard' }, 'destructive'),
+            ...(preview.to ? [confirm(i18n.eventQueueSend, { choice: 'send' })] : []),
+          ]);
+        } else {
+          // Explicit and separate from the send/discard decision. Cancelling
+          // either dialog does not change saved settings or the queue.
+          Alert.alert(i18n.eventHttpTitle, i18n.eventHttpInfo + '\n' + details, [
+            cancel, confirm(i18n.eventHttpAllow, { allowHttp: true }),
+          ]);
+        }
         return;
       }
       setMessage(
         {
+          staleDecision: i18n.eventDecisionStale,
           URL: i18n.backendUrlNotAllowed,
           Token: i18n.eventTokenNeeded,
           TokenText: i18n.eventTokenInvalid,
@@ -103,6 +120,7 @@ export default function EventSettings() {
         会明文传输事件和令牌，只能用于本地网络中的地址。
       </Text>
       {held && <Text style={text}>{i18n.eventAddressHeld}</Text>}
+      {needsHttp && <Text style={text}>{i18n.eventHttpInfo}</Text>}
       {saved.redirected && (
         <Text style={text}>
           服务器要求跳转到别的地址，已拦下，待发送事件都还在。请改填同一主机上不会跳转的
@@ -158,7 +176,7 @@ export default function EventSettings() {
         <Text style={text}>待重试 · {saved.queue.length}</Text>
         <Button
           title="立即重试"
-          disabled={!saved.enabled || !saved.queue.length || held}
+          disabled={!saved.enabled || !saved.queue.length || held || needsHttp}
           onPress={reporter.retry}
         />
       </View>

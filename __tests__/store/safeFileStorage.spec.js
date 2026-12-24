@@ -11,7 +11,11 @@ import {
   clearSearchHistory,
 } from '../../src/common/actions/searchHistory';
 import { logout } from '../../src/common/actions/auth';
-import { addBrowsingHistoryIllusts } from '../../src/common/actions/browsingHistoryIllusts';
+import { setProperties as setNovelSettings } from '../../src/common/actions/novelSettings';
+import {
+  addBrowsingHistoryIllusts,
+  clearBrowsingHistoryIllusts,
+} from '../../src/common/actions/browsingHistoryIllusts';
 import { addBrowsingHistoryNovels } from '../../src/common/actions/browsingHistoryNovels';
 import {
   AUTH_LOGIN,
@@ -723,6 +727,567 @@ const breakFile = (path) => {
 };
 
 const oldSearch = (item) => JSON.stringify({ items: [item] });
+
+describe('PX-3458 legacy history receipt safety', () => {
+  const receiptPath = '/persistStore/pxviewLegacyMigrationBaseline';
+  const pendingPath = '/persistStore/pxviewLegacyMigrationPending';
+  const quarantinePath = '/persistStore/pxviewLegacyV4HistoryQuarantine';
+  const slice = 'browsingHistoryIllusts';
+  const historyKey = `reduxPersist:${slice}`;
+  const receipt = JSON.stringify({ _v4HistoryWritten: { [slice]: ['202'] } });
+
+  const fixture = () => {
+    const entities = {
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: {
+        101: { id: 101, user: 1, title: 'I101' },
+        202: { id: 202, user: 1, title: 'I202' },
+        303: { id: 303, user: 1, title: 'I303' },
+      },
+      novels: {},
+    };
+    const history = JSON.stringify({ items: [101, 202, 303] });
+    const raw = new Map([
+      ['reduxPersist:entities', JSON.stringify(entities)],
+      [historyKey, history],
+    ]);
+    files.set(ROOT, JSON.stringify({
+      entities: JSON.stringify(entities),
+      [slice]: JSON.stringify({ items: [] }),
+      _persist: JSON.stringify({ version: 1, rehydrated: true }),
+    }));
+    files.set(receiptPath, receipt);
+    files.set(pendingPath, JSON.stringify(['reduxPersist:entities']));
+    files.set(quarantinePath, JSON.stringify([`${slice}:101`]));
+    return {
+      raw,
+      history,
+      legacyStorage: {
+        getItem: jest.fn(async (key) => raw.get(key) ?? null),
+        getAllKeys: jest.fn(async () => Array.from(raw.keys())),
+        removeMany: jest.fn(async (keys) => keys.forEach((key) => raw.delete(key))),
+      },
+    };
+  };
+
+  test.each(['read failure', 'invalid JSON', 'empty text', 'invalid ID list'])(
+    '%s preserves the cleared root and raw history, then retries',
+    async (fault) => {
+      const { raw, history: rawHistory, legacyStorage } = fixture();
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      let restore = () => {};
+      if (fault === 'read failure') restore = failReads(receiptPath);
+      else files.set(receiptPath, {
+        'invalid JSON': '{broken',
+        'empty text': '',
+        'invalid ID list': '{"_v4HistoryWritten":{"browsingHistoryIllusts":false}}',
+      }[fault]);
+      const before = Array.from(files.entries());
+      const oldLegacy = Array.from(raw.entries());
+      const app = await launch({ legacyStorage });
+      expect(app.store.getState()[slice].items).toEqual([]);
+      expect(alert).toHaveBeenLastCalledWith(
+        en.savedStateLoadError, en.savedStateLoadErrorInfo, [{ text: en.ok }],
+      );
+      app.store.dispatch(addSearchHistory('not saved'));
+      await tick(5000);
+      expect(writes).toEqual([]);
+      expect(moves).toEqual([]);
+      expect(Array.from(files.entries())).toEqual(before);
+      expect(legacyStorage.getItem).not.toHaveBeenCalled();
+      expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+      expect(Array.from(raw.entries())).toEqual(oldLegacy);
+
+      kill();
+      restore();
+      files.set(receiptPath, receipt);
+      const healthy = await launch({ legacyStorage });
+      expect(healthy.store.getState()[slice].items).toEqual([303]);
+      expect(raw.get(historyKey)).toBe(rawHistory);
+      expect(savedSlice(slice).items).toEqual([303]);
+    },
+  );
+
+  test.each([false, true])(
+    'a receipt that settles after the 60-second deadline cannot reopen writes (failure=%s)',
+    async (failLate) => {
+      const { raw, legacyStorage } = fixture();
+      const before = Array.from(files.entries());
+      const oldLegacy = Array.from(raw.entries());
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const read = RNFetchBlob.fs.readFile;
+      let resume;
+      const wait = new Promise((resolve) => { resume = resolve; });
+      RNFetchBlob.fs.readFile = async (path, ...args) => {
+        if (path === receiptPath) {
+          await wait;
+          if (failLate) throw new Error('EIO');
+        }
+        return read(path, ...args);
+      };
+      const app = configureStore({ runSagas: false, legacyStorage });
+      await tick(59999);
+      expect(alert).not.toHaveBeenCalled();
+      await tick(2);
+      await app.persistor.legacyCleanupPromise;
+      expect(alert).toHaveBeenLastCalledWith(
+        en.savedStateLoadError, en.savedStateLoadErrorInfo, expect.any(Array),
+      );
+      // The existing root-load reset option is still available; a stale
+      // confirmation must become harmless if the late result is ambiguous.
+      const reset = alert.mock.calls.at(-1)[2].find(({ text }) => text === en.savedStateReset);
+      expect(reset).toBeDefined();
+      if (failLate) reset.onPress();
+      const confirmation = failLate
+        ? alert.mock.calls.at(-1)[2].find(({ text }) => text === en.savedStateReset)
+        : null;
+      resume();
+      await tick(5000);
+      if (confirmation) confirmation.onPress();
+      app.store.dispatch(addSearchHistory('after timeout'));
+      await tick(5000);
+      expect(writes).toEqual([]);
+      expect(moves).toEqual([]);
+      expect(Array.from(files.entries())).toEqual(before);
+      expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+      expect(Array.from(raw.entries())).toEqual(oldLegacy);
+      if (failLate) {
+        expect(alert).toHaveBeenLastCalledWith(
+          en.savedStateLoadError, en.savedStateLoadErrorInfo, [{ text: en.ok }],
+        );
+      }
+    },
+  );
+
+  test.each([false, true])(
+    'user clears are held until the first imported root has a durable receipt (failure=%s)',
+    async (failLate) => {
+      const { raw, history: rawHistory, legacyStorage } = fixture();
+      const read = RNFetchBlob.fs.readFile;
+      let reads = 0;
+      let armed = false;
+      let resume;
+      const wait = new Promise((resolve) => { resume = resolve; });
+      RNFetchBlob.fs.readFile = async (path, ...args) => {
+        if (path === receiptPath && ++reads > 1) {
+          armed = true;
+          await wait;
+          if (failLate) throw new Error('EIO');
+        }
+        return read(path, ...args);
+      };
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const app = configureStore({ runSagas: false, legacyStorage });
+      for (let i = 0; i < 100 && !armed; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await tick(10);
+      }
+      expect(armed).toBe(true);
+      expect(app.persistor.getState().bootstrapped).toBe(true);
+      expect(savedSlice(slice).items).toEqual([303]);
+      const imported = files.get(ROOT);
+      const writesBefore = writes.length;
+
+      app.store.dispatch(clearBrowsingHistoryIllusts());
+      expect(app.store.getState()[slice].items).toEqual([]);
+      // Far beyond the normal one-second persistence coalescing window.
+      await tick(2000);
+      expect(files.get(ROOT)).toBe(imported);
+      expect(writes).toHaveLength(writesBefore);
+      expect(raw.get(historyKey)).toBe(rawHistory);
+      expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+
+      resume();
+      await tick(5000);
+      await app.persistor.legacyCleanupPromise;
+      if (failLate) {
+        expect(files.get(ROOT)).toBe(imported);
+        expect(files.get(receiptPath)).toBe(receipt);
+        expect(alert).toHaveBeenLastCalledWith(
+          en.savedStateLoadError, en.savedStateLoadErrorInfo, [{ text: en.ok }],
+        );
+        expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+      } else {
+        expect(savedSlice(slice).items).toEqual([]);
+        expect(JSON.parse(files.get(receiptPath))._v4HistoryWritten[slice]).toContain('303');
+        expect(alert).not.toHaveBeenCalled();
+      }
+      expect(raw.get(historyKey)).toBe(rawHistory);
+
+      kill();
+      RNFetchBlob.fs.readFile = read;
+      const next = await launch({ legacyStorage });
+      // A failed commit never promised to save the clear; a successful one did.
+      expect(next.store.getState()[slice].items).toEqual(failLate ? [303] : []);
+    },
+  );
+
+  test('a failed initial receipt write leaves the imported history read-only', async () => {
+    const { raw, history: rawHistory, legacyStorage } = fixture();
+    files.delete(ROOT);
+    files.delete(receiptPath);
+    const write = RNFetchBlob.fs.writeFile;
+    RNFetchBlob.fs.writeFile = async (path, ...args) => {
+      if (path === receiptPath || path === `${receiptPath}.tmp`) {
+        throw new Error('EIO');
+      }
+      return write(path, ...args);
+    };
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const app = await launch({ legacyStorage });
+    expect(app.store.getState()[slice].items).toEqual([202, 303]);
+    expect(alert).toHaveBeenLastCalledWith(
+      en.savedStateLoadError, en.savedStateLoadErrorInfo, [{ text: en.ok }],
+    );
+    app.store.dispatch(clearBrowsingHistoryIllusts());
+    await tick(5000);
+    expect(files.has(ROOT)).toBe(false);
+    expect(raw.get(historyKey)).toBe(rawHistory);
+    expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+
+    kill();
+    RNFetchBlob.fs.writeFile = write;
+    expect((await launch({ legacyStorage })).store.getState()[slice].items).toEqual([202, 303]);
+  });
+
+  test.each(['quarantine', 'pending'])(
+    'F1: skipped baseline after a failed %s write keeps retained history read-only',
+    async (failedRecord) => {
+      const entities = {
+        users: { 2: { id: 2, name: 'U2' } },
+        illusts: { 202: { id: 202, user: 2, title: 'I202' } },
+        novels: {},
+      };
+      const history = JSON.stringify({ items: [101, 202] });
+      const raw = new Map([
+        ['persist:root', JSON.stringify({
+          entities: JSON.stringify(entities),
+          _persist: JSON.stringify({ version: 1, rehydrated: true }),
+        })],
+        ['reduxPersist:entities', '{corrupt'],
+        [historyKey, history],
+      ]);
+      const legacyStorage = {
+        getItem: async (key) => raw.get(key) ?? null,
+        getAllKeys: async () => Array.from(raw.keys()),
+        removeMany: jest.fn(async (keys) => keys.forEach((key) => raw.delete(key))),
+      };
+      // The pending prefix requires scanning the corrupt entities and history.
+      // Resolving it to concrete keys also forces a pending-record write.
+      files.set(pendingPath, JSON.stringify(['reduxPersist:']));
+      const failedPath = failedRecord === 'quarantine' ? quarantinePath : pendingPath;
+      const write = RNFetchBlob.fs.writeFile;
+      RNFetchBlob.fs.writeFile = async (path, ...args) => {
+        if (path === failedPath || path === `${failedPath}.tmp`) throw new Error('EIO');
+        return write(path, ...args);
+      };
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const first = await launch({ legacyStorage });
+      expect(first.store.getState()[slice].items).toEqual([202]);
+      expect(alert).toHaveBeenLastCalledWith(
+        en.savedStateLoadError, en.savedStateLoadErrorInfo, [{ text: en.ok }],
+      );
+      first.store.dispatch(clearBrowsingHistoryIllusts());
+      await tick(5000);
+      expect(files.has(ROOT)).toBe(false);
+      expect(raw.get(historyKey)).toBe(history);
+      expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+
+      kill();
+      RNFetchBlob.fs.writeFile = write;
+      const second = await launch({ legacyStorage });
+      expect(second.store.getState()[slice].items).toEqual([202]);
+      expect(JSON.parse(files.get(receiptPath))._v4HistoryWritten[slice]).toContain('202');
+      second.store.dispatch(clearBrowsingHistoryIllusts());
+      await tick(5000);
+      expect(savedSlice(slice).items).toEqual([]);
+      kill();
+      expect((await launch({ legacyStorage })).store.getState()[slice].items).toEqual([]);
+      expect(raw.get(historyKey)).toBe(history);
+    },
+  );
+
+  test('F2A: healthy retained history with an orphan does not block saves', async () => {
+    const { raw, history: rawHistory, legacyStorage } = fixture();
+    const legacyEntities = JSON.parse(raw.get('reduxPersist:entities'));
+    delete legacyEntities.illusts[303];
+    raw.set('reduxPersist:entities', JSON.stringify(legacyEntities));
+    const root = JSON.parse(files.get(ROOT));
+    root.entities = JSON.stringify(legacyEntities);
+    files.set(ROOT, JSON.stringify(root));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+
+    const first = await launch({ legacyStorage });
+    expect(first.store.getState()[slice].items).toEqual([]);
+    expect(alert).not.toHaveBeenCalled();
+    first.store.dispatch(addSearchHistory('user-edit-should-save'));
+    await tick(5000);
+    expect(savedSlice('searchHistory').items).toEqual(['user-edit-should-save']);
+    expect(raw.get(historyKey)).toBe(rawHistory);
+    expect(JSON.parse(files.get(quarantinePath))).toContain(`${slice}:303`);
+
+    kill();
+    // A later cache fill is not proof that the cold-backup ID was a new visit.
+    const warmed = JSON.parse(files.get(ROOT));
+    warmed.entities = JSON.stringify({
+      users: { 1: { id: 1, name: 'U1' } },
+      illusts: { 303: { id: 303, user: 1, title: 'I303' } },
+      novels: {},
+    });
+    files.set(ROOT, JSON.stringify(warmed));
+    expect((await launch({ legacyStorage })).store.getState()[slice].items).toEqual([]);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])(
+    'F2B: deferred unresolved v5 muteUsers do not lock unrelated saves (mixed=%s)',
+    async (mixed) => {
+      const oldMuteUsers = mixed ? [{ id: 1000, name: 'U1000' }, 999] : [999];
+      const oldRoot = JSON.stringify({
+        muteUsers: JSON.stringify({ items: oldMuteUsers }),
+        searchHistory: oldSearch('from-v5'),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+      const raw = new Map([
+        ['persist:root', oldRoot],
+        ['reduxPersist:entities', JSON.stringify({
+          users: { 999: { id: 999, name: 'U999' } }, illusts: {}, novels: {},
+        })],
+      ]);
+      let failEntities = true;
+      const legacyStorage = {
+        getItem: async (key) => {
+          if (key === 'reduxPersist:entities' && failEntities) throw new Error('EIO');
+          return raw.get(key) ?? null;
+        },
+        getAllKeys: async () => Array.from(raw.keys()),
+        removeMany: async (keys) => keys.forEach((key) => raw.delete(key)),
+      };
+      files.set(ROOT, JSON.stringify({
+        entities: JSON.stringify({ users: {}, illusts: {}, novels: {} }),
+        muteUsers: JSON.stringify({ items: [] }),
+        searchHistory: JSON.stringify({ items: [] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }));
+      files.set(receiptPath, '{}');
+      files.set(pendingPath, JSON.stringify(['persist:root', 'reduxPersist:entities']));
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const first = await launch({ legacyStorage });
+      expect(alert).not.toHaveBeenCalled();
+      expect(first.store.getState().muteUsers.items).toEqual([]);
+      expect(history(first)).toEqual(['from-v5']);
+      expect(JSON.parse(files.get(receiptPath))._v5Written).toContain('searchHistory');
+      expect(JSON.parse(files.get(receiptPath))._v5Written).not.toContain('muteUsers');
+      first.store.dispatch(clearSearchHistory());
+      first.store.dispatch(addSearchHistory('new-search'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['new-search']);
+      expect(raw.get('persist:root')).toBe(oldRoot);
+
+      kill();
+      failEntities = false;
+      const second = await launch({ legacyStorage });
+      expect(history(second)).toEqual(['new-search']);
+      expect(second.store.getState().muteUsers.items.map((item) => item.id)).toEqual(
+        mixed ? [1000, 999] : [999],
+      );
+      expect(alert).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    ['cached missing id, pending', { name: 'invalid' }, { id: 999 }, true, false],
+    ['cached mismatched id, pending', { id: 888 }, { id: 999 }, true, false],
+    ['cached missing id, readable', { name: 'invalid' }, { id: 999 }, false, false],
+    ['cached mismatched id, readable', { id: 888 }, { id: 999 }, false, false],
+    ['legacy missing id', null, { name: 'invalid' }, false, false],
+    ['legacy mismatched id', null, { id: 888 }, false, false],
+    ['matching numeric cache id', { id: 999 }, { id: 999 }, true, true],
+    ['matching string cache id', { id: '999' }, { id: 999 }, false, true],
+  ])(
+    'F2B: primitive v5 mute ID must match its resolved user (%s)',
+    async (_name, cachedUser, legacyUser, initiallyPending, valid) => {
+      const oldRoot = JSON.stringify({
+        muteUsers: JSON.stringify({ items: [999] }),
+        searchHistory: oldSearch('from-v5'),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+      const entityKey = 'reduxPersist:entities';
+      const oldEntities = JSON.stringify({
+        users: { 999: legacyUser }, illusts: {}, novels: {},
+      });
+      const raw = new Map([['persist:root', oldRoot], [entityKey, oldEntities]]);
+      let failEntities = initiallyPending;
+      const legacyStorage = {
+        getItem: async (key) => {
+          if (key === entityKey && failEntities) throw new Error('EIO');
+          return raw.get(key) ?? null;
+        },
+        getAllKeys: async () => Array.from(raw.keys()),
+        removeMany: async (keys) => keys.forEach((key) => raw.delete(key)),
+      };
+      files.set(ROOT, JSON.stringify({
+        entities: JSON.stringify({
+          users: cachedUser ? { 999: cachedUser } : {}, illusts: {}, novels: {},
+        }),
+        muteUsers: JSON.stringify({ items: [] }),
+        searchHistory: JSON.stringify({ items: [] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }));
+      files.set(receiptPath, '{}');
+      files.set(pendingPath, JSON.stringify(['persist:root', entityKey]));
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+
+      const first = await launch({ legacyStorage });
+      const expected = valid ? ['999'] : [];
+      expect(first.store.getState().muteUsers.items.map((item) => String(item.id))).toEqual(expected);
+      expect(savedSlice('muteUsers').items.map((item) => String(item.id))).toEqual(expected);
+      expect(alert).not.toHaveBeenCalled();
+      expect(history(first)).toEqual(['from-v5']);
+      if (!valid) {
+        expect(raw.get('persist:root')).toBe(oldRoot);
+        expect(raw.get(entityKey)).toBe(oldEntities);
+        expect(JSON.parse(files.get(receiptPath))._v5Written).not.toContain('muteUsers');
+      }
+      first.store.dispatch(clearSearchHistory());
+      first.store.dispatch(addSearchHistory('new-search'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['new-search']);
+
+      kill();
+      failEntities = false;
+      if (!valid) {
+        // Models the old entity source becoming healthy; no wrong mute ID
+        // may have been saved or receipted before this point.
+        raw.set(entityKey, JSON.stringify({
+          users: { 999: { id: 999, name: 'U999' } }, illusts: {}, novels: {},
+        }));
+      }
+      const next = await launch({ legacyStorage });
+      expect(next.store.getState().muteUsers.items.map((item) => String(item.id))).toEqual(['999']);
+      expect(savedSlice('muteUsers').items.map((item) => String(item.id))).toEqual(['999']);
+      expect(history(next)).toEqual(['new-search']);
+      expect(alert).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([false, true])(
+    'F2B: a previously confirmed raw entity is retried, not deleted, when needed (prefix=%s)',
+    async (prefixConfirmed) => {
+      const entityKey = 'reduxPersist:entities';
+      const unrelatedKey = 'reduxPersist:searchHistory';
+      const oldRoot = JSON.stringify({
+        muteUsers: JSON.stringify({ items: [999] }),
+        searchHistory: oldSearch('from-v5'),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+      const oldEntities = JSON.stringify({
+        users: { 999: { id: 999, name: 'U999' } }, illusts: {}, novels: {},
+      });
+      const raw = new Map([
+        ['persist:root', oldRoot],
+        [entityKey, oldEntities],
+        [unrelatedKey, oldSearch('already-confirmed-do-not-replay')],
+      ]);
+      const legacyStorage = {
+        getItem: jest.fn(async (key) => raw.get(key) ?? null),
+        getAllKeys: async () => Array.from(raw.keys()),
+        removeMany: async (keys) => keys.forEach((key) => raw.delete(key)),
+      };
+      files.set(ROOT, JSON.stringify({
+        entities: JSON.stringify({
+          users: { 999: { id: 888, name: 'stale cache' } }, illusts: {}, novels: {},
+        }),
+        muteUsers: JSON.stringify({ items: [] }),
+        searchHistory: JSON.stringify({ items: [] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }));
+      files.set(receiptPath, '{}');
+      files.set(pendingPath, JSON.stringify(['persist:root']));
+      files.set('/persistStore/pxviewLegacyMigrationConfirmed', JSON.stringify(
+        prefixConfirmed ? ['reduxPersist:'] : [entityKey, unrelatedKey],
+      ));
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+
+      const first = await launch({ legacyStorage });
+      expect(first.store.getState().muteUsers.items).toEqual([]);
+      expect(history(first)).toEqual(['from-v5']);
+      expect(raw.get(entityKey)).toBe(oldEntities);
+      expect(raw.get('persist:root')).toBe(oldRoot);
+      expect(JSON.parse(files.get(pendingPath))).toContain(entityKey);
+      expect(legacyStorage.getItem).not.toHaveBeenCalledWith(entityKey);
+      expect(legacyStorage.getItem).not.toHaveBeenCalledWith(unrelatedKey);
+      first.store.dispatch(clearSearchHistory());
+      first.store.dispatch(addSearchHistory('new-search'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['new-search']);
+      expect(alert).not.toHaveBeenCalled();
+
+      kill();
+      const next = await launch({ legacyStorage });
+      expect(legacyStorage.getItem).toHaveBeenCalledWith(entityKey);
+      expect(legacyStorage.getItem).not.toHaveBeenCalledWith(unrelatedKey);
+      expect(next.store.getState().muteUsers.items.map((item) => String(item.id))).toEqual(['999']);
+      expect(savedSlice('muteUsers').items.map((item) => String(item.id))).toEqual(['999']);
+      expect(history(next)).toEqual(['new-search']);
+      expect(alert).not.toHaveBeenCalled();
+    },
+  );
+
+  test('the scalar-only missing-baseline fallback still preserves a local setting edit', async () => {
+    const raw = new Map([
+      ['reduxPersist:highlightTags', JSON.stringify({ items: ['seed'] })],
+      ['reduxPersist:novelSettings', JSON.stringify({ fontSize: 18, lineHeight: 1.5 })],
+    ]);
+    let failScalarRead = true;
+    const legacyStorage = {
+      getItem: async (key) => {
+        if (key === 'reduxPersist:novelSettings' && failScalarRead) throw new Error('EIO');
+        return raw.get(key) ?? null;
+      },
+      getAllKeys: async () => Array.from(raw.keys()),
+      removeMany: async (keys) => keys.forEach((key) => raw.delete(key)),
+    };
+    const write = RNFetchBlob.fs.writeFile;
+    RNFetchBlob.fs.writeFile = async (path, ...args) => {
+      if (path === receiptPath || path === `${receiptPath}.tmp`) throw new Error('EIO');
+      return write(path, ...args);
+    };
+    const app = await launch({ legacyStorage });
+    app.store.dispatch(setNovelSettings({ fontSize: 20, lineHeight: 1.2 }));
+    await tick(5000);
+    expect(savedSlice('novelSettings')).toEqual({ fontSize: 20, lineHeight: 1.2 });
+
+    kill();
+    RNFetchBlob.fs.writeFile = write;
+    failScalarRead = false;
+    const next = await launch({ legacyStorage });
+    expect(next.store.getState().novelSettings).toEqual({ fontSize: 20, lineHeight: 1.2 });
+    expect(raw.has('reduxPersist:novelSettings')).toBe(true);
+  });
+
+  test('a failed receipt update stops later user edits and legacy cleanup', async () => {
+    const { raw, history: rawHistory, legacyStorage } = fixture();
+    const read = RNFetchBlob.fs.readFile;
+    let receiptReads = 0;
+    RNFetchBlob.fs.readFile = async (path, ...args) => {
+      if (path === receiptPath && ++receiptReads > 1) throw new Error('EIO');
+      return read(path, ...args);
+    };
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const app = await launch({ legacyStorage });
+    expect(app.store.getState()[slice].items).toEqual([303]);
+    expect(alert).toHaveBeenLastCalledWith(
+      en.savedStateLoadError, en.savedStateLoadErrorInfo, [{ text: en.ok }],
+    );
+    expect(raw.get(historyKey)).toBe(rawHistory);
+    expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+    const persisted = files.get(ROOT);
+    app.store.dispatch(addSearchHistory('not saved'));
+    await tick(5000);
+    expect(files.get(ROOT)).toBe(persisted);
+  });
+});
 
 describe('reset of a state that can never be read again', () => {
   let alert;
