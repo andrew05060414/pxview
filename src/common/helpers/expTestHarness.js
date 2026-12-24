@@ -145,9 +145,21 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
   }
 
   if (store) {
-    store.dispatch({
-      type: AUTH_LOGIN.SUCCESS,
-      payload: { user: mockUser, timestamp: Date.now() },
+    const logMockUserIn = () =>
+      store.dispatch({
+        type: AUTH_LOGIN.SUCCESS,
+        payload: { user: mockUser, timestamp: Date.now() },
+      });
+    logMockUserIn();
+    // The saved state, which is read later, replaces the user.
+    const unsubscribe = store.subscribe(() => {
+      const { _persist: persist, auth } = store.getState();
+      if (persist?.rehydrated) {
+        unsubscribe();
+        if (!auth.user) {
+          logMockUserIn();
+        }
+      }
     });
     store.dispatch({
       type: AUTH_REHYDRATE.SUCCESS,
@@ -181,6 +193,8 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
   }
 
   if (pixiv) {
+    // The mock user has no token, and a refused refresh logs out.
+    pixiv.refreshAccessToken = () => new Promise(() => {});
     pixiv.illustDetail = async () => ({ illust: mockIllust });
     pixiv.illustRecommended = async () => ({
       illusts: mockFeed,

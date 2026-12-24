@@ -1,8 +1,10 @@
 import zlib from 'zlib';
+import { combineReducers, createStore } from 'redux';
 import DeviceInfo from 'react-native-device-info';
 import BootSplash from 'react-native-bootsplash';
 import RNFetchBlob from 'react-native-blob-util';
 import pixiv from '../../src/common/helpers/apiClient';
+import { AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 import {
   MOCK_PNG,
   reportShownScreen,
@@ -73,6 +75,32 @@ describe('expTestHarness', () => {
         name,
         'function',
       ]);
+    });
+  });
+
+  it('keeps the mock user when the saved state has none', () => {
+    // It is set up once for each start of the app.
+    jest.isolateModules(() => {
+      require('react-native-device-info').default.getBundleId = () =>
+        'com.utopia.pxviewr.exp';
+      const harness = require('../../src/common/helpers/expTestHarness');
+      const auth = require('../../src/common/reducers/auth').default;
+      const { REHYDRATE } = require('redux-persist');
+      const store = createStore(
+        combineReducers({
+          auth,
+          _persist: (state = { rehydrated: false }, { type }) =>
+            type === REHYDRATE ? { rehydrated: true } : state,
+        }),
+      );
+      harness.setupExpMockEnvironment(store, 'my_page');
+      store.dispatch({
+        type: REHYDRATE,
+        payload: { auth: { user: null } },
+      });
+      expect(store.getState().auth.user).toBe(harness.mockUser);
+      store.dispatch({ type: AUTH_LOGOUT.SUCCESS });
+      expect(store.getState().auth.user).toBeNull();
     });
   });
 
