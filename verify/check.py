@@ -27,7 +27,7 @@ def after(lines, marker, end=r'^#(?! release)'):
 
 
 for path in sys.argv[1:]:
-    platform, version = re.search(r'(android|ios)-(\w+)\.log', path).groups()
+    platform, version = re.search(r'(android|ios)-(?:ipad-)?(\w+)\.log', path).groups()
     text = open(path, encoding='utf-8', errors='replace').read()
     if platform == 'android':
         text = '\n'.join(l.split('PROBE ')[1] for l in text.splitlines() if 'PROBE ' in l)
@@ -47,6 +47,16 @@ for path in sys.argv[1:]:
             runs.append(run)
         run.append(line)
 
+    wide = next((i for i, line in enumerate(lines) if line == 'window wide'), None)
+    if platform == 'android' or 'ipad' in path:
+        kept = saves(lines[wide:]) if wide is not None else []
+        check(version, 'dragging in landscape is saved', bool(kept), kept)
+    if 'ipad' in path:
+        check(version, 'a tap on the status bar in landscape saves the top',
+              any('ScrollToTop y=0' in line for line in lines[wide or 0:])
+              and bool(kept) and kept[-1].endswith('offset=0'))
+        continue
+
     if platform == 'android':
         drag = after(lines, '# swipe 3')
         untouched = after(lines, '# readerShort, untouched')
@@ -57,9 +67,9 @@ for path in sys.argv[1:]:
         drag = next((r for r in runs if '# inDrag' in r), None)
         untouched = next((r for r in runs if '# release0' in r
                           and not any('BeginDrag' in line for line in r)), None)
-        wide = next((r for r in runs if '# readerPages' in r), None)
-        check(version, 'a page is saved by dragging', bool(wide and saves(wide)),
-              saves(wide or []))
+        pages = next((r for r in runs if '# readerPages' in r), None)
+        check(version, 'a page is saved by dragging', bool(pages and saves(pages)),
+              saves(pages or []))
     moved = drag and any('release400' in line for line in drag)
     check(version, 'a command during a short drag is not saved',
           bool(moved and not saves(drag)), saves(drag or []) if moved else 'NOT RUN')

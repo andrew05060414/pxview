@@ -94,6 +94,20 @@ jobs:
             kill $server
             echo "===== $version"; cat logs/ios-$version.log
           done
+          # The app is portrait only on an iPhone.
+          pad=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          print([d['udid'] for runtime, ds in sorted(json.load(sys.stdin)['devices'].items())
+                 if 'iOS-26' in runtime for d in ds if d['name'].startswith('iPad')][-1])")
+          xcrun simctl shutdown "$device"
+          xcrun simctl boot "$pad"
+          xcrun simctl bootstatus "$pad" -b
+          xcrun simctl list devices | grep "$pad" | tee -a logs/device.txt
+          xcrun simctl install "$pad" app/PxViewR.app
+          python3 verify/server.py > logs/ios-ipad-fix.log & server=$!
+          xcodebuild test-without-building -project verify/ios/ScrollProbe.xcodeproj -scheme ScrollTests -only-testing:ScrollTests/ScrollTests/testReaderLandscape -destination "id=$pad" -derivedDataPath /tmp/dd -resultBundlePath logs/ipad.xcresult > logs/xcodebuild-ipad.log 2>&1 || true
+          kill $server
+          cat logs/ios-ipad-fix.log
           python3 verify/check.py logs/ios-*.log
       - if: always()
         uses: actions/upload-artifact@v4

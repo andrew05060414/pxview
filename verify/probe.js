@@ -4,6 +4,7 @@ import 'react-native-gesture-handler';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AppRegistry,
+  Dimensions,
   FlatList,
   Platform,
   Pressable,
@@ -452,6 +453,9 @@ const Probe = () => {
   const [scene, setScene] = useState(null);
   useEffect(() => {
     BootSplash.hide().catch(() => {});
+    Dimensions.addEventListener('change', ({ window }) =>
+      log(`window ${window.width > window.height ? 'wide' : 'tall'}`),
+    );
   }, []);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -494,6 +498,12 @@ const Probe = () => {
           setScene('readerShort');
           setTimeout(() => log('# swipe 3'), 6500);
           setTimeout(() => log('# swipe 4'), 13500);
+          setTimeout(() => {
+            isHeld = false;
+            isInDrag = false;
+            log('# landscape');
+            setScene('readerPages');
+          }, 25000);
         }, 32000);
       }, 13500);
     };

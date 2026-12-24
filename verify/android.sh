@@ -33,6 +33,16 @@ for version in main old fix; do
   sleep 2
   adb shell input swipe 500 1700 500 800 900
   sleep 3
+  wait_for '# landscape'
+  adb shell settings put system accelerometer_rotation 0
+  adb shell settings put system user_rotation 1
+  sleep 4
+  adb shell input swipe 1200 600 1200 200 900
+  sleep 2
+  adb exec-out screencap -p > logs/android-$version-landscape.png
+  adb shell input swipe 1200 600 1200 200 900
+  sleep 3
+  adb shell settings put system user_rotation 0
   echo "===== $version"
   adb logcat -d -s ReactNativeJS AndroidRuntime | tee logs/android-$version.log
 done
