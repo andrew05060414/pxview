@@ -1583,11 +1583,15 @@ export default function getStoredStateMigrateToFileSystemStorage(
                 combined.entities,
               );
               if (!normalizedMute.unresolved) {
-                if (normalizedMute.slice) combined.muteUsers = normalizedMute.slice;
+                if (normalizedMute.slice) {
+                  combined.muteUsers = normalizedMute.slice;
+                }
                 return finish('asyncstorage_v5', combined);
               }
               delete combined.muteUsers;
-              initialV5Written = v5SliceKeys.filter((key) => key !== 'muteUsers');
+              initialV5Written = v5SliceKeys.filter(
+                (key) => key !== 'muteUsers',
+              );
               v5Migrated = false;
               resolved.delete(v5Key);
               failed.add(v5Key);
