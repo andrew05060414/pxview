@@ -1036,8 +1036,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
               initialHistoryVerified = true;
             }
           } catch (_err) {
-            cleanupBlocked = true;
-            baselineUnavailable = true;
+            // Scalar-only missing-baseline fallback is still allowed.
           }
         }
       }
