@@ -947,6 +947,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           fallbackHistoryKeys.forEach((key) => resolved.add(key));
         } catch (_err) {
           cleanupBlocked = true;
+          baselineUnavailable = !markerReadable;
           // If this record cannot be verified, keep the exact decisions in
           // the already-verified pending receipt before Redux can write.
           quarantinedV4History.forEach((token) =>
@@ -976,6 +977,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           markerKeys = nextMarker;
         } catch (_err) {
           cleanupBlocked = true;
+          baselineUnavailable = true;
         }
       }
       // Capture scalar/auth baseline strictly from the pre-edit migrated or
@@ -1034,7 +1036,23 @@ export default function getStoredStateMigrateToFileSystemStorage(
               initialHistoryVerified = true;
             }
           } catch (_err) {
-            // Scalar-only missing-baseline fallback is still allowed.
+            const replaySensitive = (key) =>
+              key !== 'entities' && COLLECTION_SLICES.has(key);
+            const hasReplayRisk =
+              hasInitialHistory ||
+              initialV5Written.some(replaySensitive) ||
+              pendingKeys.some(
+                (key) =>
+                  key === v4Prefix ||
+                  (isV4Key(key) &&
+                    COLLECTION_SLICES.has(key.slice(v4Prefix.length))),
+              ) ||
+              (pendingKeys.includes(v5Key) &&
+                Object.keys(state || {}).some(replaySensitive));
+            if (hasReplayRisk) {
+              cleanupBlocked = true;
+              baselineUnavailable = true;
+            }
           }
         }
       }
