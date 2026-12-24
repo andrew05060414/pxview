@@ -1522,7 +1522,7 @@ class NovelPage extends PureComponent {
 
   // Only iOS sends this, and only after a tap on the status bar. So the reader
   // did scroll there, even if it looked like a late command until now: this comes
-  // half a second after the last scroll event.
+  // half a second or more after the last scroll event.
   handleScrollToTop = (e) => {
     this.handleScroll(e);
     // A command can stop the list on its way, which sends this as well.
