@@ -1,12 +1,13 @@
 import React, { useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useNavigationState, useScrollToTop } from '@react-navigation/native';
+import { useNavigationState } from '@react-navigation/native';
 import NovelList from '../../components/NovelList';
 import {
   clearMyPixivNovels,
   fetchMyPixivNovels,
 } from '../../common/actions/myPixivNovels';
 import { getMyPixivNovelsItems } from '../../common/selectors';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const MyPixivNovels = (props) => {
   const { active, renderHeader } = props;

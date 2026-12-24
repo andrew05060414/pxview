@@ -1,6 +1,5 @@
 import React, { useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useScrollToTop } from '@react-navigation/native';
 import UserList from '../../components/UserList';
 import {
   clearRecommendedUsers,
@@ -9,6 +8,7 @@ import {
 import SimpleUserList from '../../components/SimpleUserList';
 import SearchHistory from '../../components/SearchHistory';
 import { getRecommendedUsersItems } from '../../common/selectors';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const TrendingRecommendedUsers = ({ onPressSearchHistoryItem }) => {
   const ref = useRef();

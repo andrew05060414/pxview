@@ -18,6 +18,7 @@ import { SCREENS } from '../common/constants';
 import { addSearchHistory } from '../common/actions/searchHistory';
 import { getResponsiveGridColumns } from '../common/helpers/gridColumns';
 import { globalStyles, globalStyleVariables } from '../styles';
+import { useBottomInset } from './BottomInset';
 
 const styles = StyleSheet.create({
   contentContainer: {
@@ -63,6 +64,7 @@ const TagList = forwardRef(
     const theme = useTheme();
     const navigation = useNavigation();
     const { width: windowWidth } = useWindowDimensions();
+    const bottomInset = useBottomInset();
     const illustColumns = getResponsiveGridColumns(
       windowWidth || globalStyleVariables.getWindowWidth(),
     );
@@ -153,7 +155,10 @@ const TagList = forwardRef(
         {!isInitialLoading ? (
           <ScrollView
             ref={ref}
-            contentContainerStyle={isFailed ? null : styles.contentContainer}
+            contentContainerStyle={[
+              !isFailed && styles.contentContainer,
+              { paddingBottom: bottomInset },
+            ]}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }

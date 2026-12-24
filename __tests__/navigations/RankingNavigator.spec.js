@@ -7,6 +7,7 @@ const mockNavigate = jest.fn();
 jest.mock('react-native-gesture-handler', () => ({}));
 
 jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({
     openDrawer: jest.fn(),
     navigate: mockNavigate,
@@ -36,6 +37,7 @@ jest.mock('../../src/components/Localization', () => ({
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual('react-native-safe-area-context'),
   SafeAreaView: 'SafeAreaView',
 }));
 jest.mock('../../src/components/DrawerMenuButton', () => 'DrawerMenuButton');

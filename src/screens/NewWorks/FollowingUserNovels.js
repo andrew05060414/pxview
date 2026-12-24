@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useNavigationState, useScrollToTop } from '@react-navigation/native';
+import { useNavigationState } from '@react-navigation/native';
 import NovelList from '../../components/NovelList';
 import {
   clearFollowingUserNovels,
@@ -8,6 +8,7 @@ import {
 } from '../../common/actions/followingUserNovels';
 import { getFollowingUserNovelsItems } from '../../common/selectors';
 import usePrevious from '../../common/hooks/usePrevious';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const FollowingUserNovels = (props) => {
   const { active, options, renderEmpty, renderHeader } = props;

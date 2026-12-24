@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useNavigationState, useScrollToTop } from '@react-navigation/native';
+import { useNavigationState } from '@react-navigation/native';
 import NovelList from '../../components/NovelList';
 import {
   fetchRecommendedNovels,
   clearRecommendedNovels,
 } from '../../common/actions/recommendedNovels';
 import { getRecommendedNovelsItems } from '../../common/selectors';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const RecommendedNovels = (props) => {
   const { active } = props;

@@ -117,6 +117,9 @@ const getShownScreen = () => {
 test.each([
   [undefined, 'Auth'],
   ['home', 'Main'],
+  ['home_end', 'Main'],
+  ['trending', 'Main'],
+  ['my_page', 'Main'],
   ['search', 'SearchResult'],
   ['detail', 'Detail'],
   ['settings', 'Settings'],

@@ -1,12 +1,12 @@
 import React, { useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useScrollToTop } from '@react-navigation/native';
 import UserList from '../../components/UserList';
 import {
   clearRecommendedUsers,
   fetchRecommendedUsers,
 } from '../../common/actions/recommendedUsers';
 import { getRecommendedUsersItems } from '../../common/selectors';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const RecommendedUsers = () => {
   const ref = useRef();

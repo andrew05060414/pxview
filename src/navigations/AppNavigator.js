@@ -3,10 +3,14 @@ import { Platform, View } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 // import AppDrawerNavigator from './AppDrawerNavigator';
-import AppTabNavigator from './AppTabNavigator';
 import { useLocalization } from '../components/Localization';
 import { globalStyleVariables, getThemedHeaderStyle } from '../styles';
 import { SCREENS } from '../common/constants';
+import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
+
+const AppTabNavigator = HAS_LIQUID_GLASS
+  ? require('./AppGlassTabNavigator').default
+  : require('./AppTabNavigator').default;
 
 const Stack = createNativeStackNavigator();
 

@@ -12,6 +12,7 @@ jest.mock('react-native-paper', () => ({
   Caption: 'Caption',
 }));
 jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({ push: jest.fn() }),
   useScrollToTop: () => {},
 }));

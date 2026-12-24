@@ -10,6 +10,7 @@ import Separator from './Separator';
 import { SCREENS } from '../common/constants';
 import { addSearchHistory } from '../common/actions/searchHistory';
 import { globalStyles } from '../styles';
+import BottomInset from './BottomInset';
 
 const styles = StyleSheet.create({
   row: {
@@ -74,6 +75,7 @@ const SimpleTagList = forwardRef(
                 </Fragment>
               );
             })}
+            <BottomInset />
           </ScrollView>
         ) : null}
       </View>

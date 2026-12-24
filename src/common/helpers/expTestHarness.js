@@ -1,3 +1,4 @@
+import { FlatList } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import BootSplash from 'react-native-bootsplash';
 import RNFetchBlob from 'react-native-blob-util';
@@ -116,12 +117,32 @@ export const mockBookmarkItems = [
   },
 ];
 
+// Enough to scroll below the tab bar.
+const mockFeed = Array.from({ length: 30 }, (_, i) => ({
+  ...mockIllust,
+  id: mockIllust.id + i,
+  title: `Exp Artwork ${i + 1}`,
+}));
+
+// There are no touches in ios-launch-check.sh, and what is behind the tab bar
+// shows only at the end of a list.
+const openListsAtEnd = () => {
+  FlatList.prototype.componentDidMount = function componentDidMount() {
+    if (!this.props.horizontal) {
+      setTimeout(() => this.scrollToEnd({ animated: false }), 2000);
+    }
+  };
+};
+
 let isMockSetup = false;
 
 export const setupExpMockEnvironment = (store, screenTarget) => {
   if (!isExpBuild()) return;
   if (isMockSetup) return;
   isMockSetup = true;
+  if (screenTarget === 'home_end') {
+    openListsAtEnd();
+  }
 
   if (store) {
     store.dispatch({
@@ -162,7 +183,7 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
   if (pixiv) {
     pixiv.illustDetail = async () => ({ illust: mockIllust });
     pixiv.illustRecommended = async () => ({
-      illusts: [mockIllust, { ...mockIllust, id: 10002, title: 'Exp Artwork 2' }],
+      illusts: mockFeed,
       next_url: null,
     });
     pixiv.searchIllust = async () => ({
@@ -170,7 +191,10 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
       next_url: null,
     });
     pixiv.trendingTagsIllust = async () => ({
-      trend_tags: [{ tag: 'ExpTest', illust: mockIllust }],
+      trend_tags: mockFeed.map((illust, i) => ({
+        tag: `ExpTest${i + 1}`,
+        illust,
+      })),
     });
     pixiv.illustRanking = async () => ({
       illusts: [mockIllust],
@@ -217,7 +241,14 @@ export const navigateToTestScreen = (navigation, target) => {
 
   switch (screen) {
     case 'home':
+    case 'home_end':
       navigation.navigate(SCREENS.Main);
+      break;
+    case 'trending':
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.Trending });
+      break;
+    case 'my_page':
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.MyPageTab });
       break;
     case 'search':
       navigation.navigate(SCREENS.SearchResult, {
