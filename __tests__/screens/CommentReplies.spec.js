@@ -37,6 +37,8 @@ jest.mock('react-native-paper', () => {
         ...props,
         theme: { colors: { background: '#fff', surface: '#fff' } },
       }),
+    useTheme: () => ({ colors: { background: '#fff', surface: '#fff' } }),
+    Divider: 'Divider',
     Text: 'Text',
     TextInput: 'TextInput',
     FAB: () => null,
