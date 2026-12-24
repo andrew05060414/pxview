@@ -2,36 +2,43 @@ import React, { Component } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import moment from 'moment';
-import Icon from 'react-native-vector-icons/FontAwesome';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 import { withTheme, Text, Button } from 'react-native-paper';
 import DateTimePicker from 'react-native-modal-datetime-picker';
 import { connectLocalization } from '../../components/Localization';
+import {
+  Card,
+  GlassBackground,
+  ListGroup,
+  rowChevron,
+  rowIcon,
+} from '../../components/GroupedList';
 import PXListItem from '../../components/PXListItem';
-import { globalStyles, globalStyleVariables } from '../../styles';
+import { globalStyles } from '../../styles';
 
 const styles = StyleSheet.create({
-  infoContainer: {
+  content: {
     flex: 1,
-    margin: 20,
   },
-  infoSubContainer: {
+  infoCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
   },
   info: {
-    marginLeft: 5,
+    flex: 1,
+    marginLeft: 10,
   },
   searchFilterButtonContainer: {
-    padding: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  searchFilterButton: {
-    backgroundColor: globalStyleVariables.PRIMARY_COLOR,
-    padding: 10,
-    alignItems: 'center',
+  confirmButton: {
+    borderRadius: 24,
   },
-  searchFilterButtonText: {
-    color: '#fff',
+  confirmButtonContent: {
+    paddingVertical: 4,
   },
 });
 
@@ -139,26 +146,44 @@ class SearchFilterPeriodDateModal extends Component {
           { backgroundColor: theme.colors.background },
         ]}
       >
-        <View>
-          <PXListItem
-            title={i18n.searchPeriodStartDate}
-            description={startDate}
-            onPress={this.handleOnPressStartDate}
-          />
-          <PXListItem
-            title={i18n.searchPeriodEndDate}
-            description={endDate}
-            onPress={this.handleOnPressEndDate}
-          />
-        </View>
-        <View style={styles.infoContainer}>
-          <View style={styles.infoSubContainer}>
-            <Icon name="info-circle" size={20} color={theme.colors.text} />
-            <Text style={styles.info}>{i18n.searchPeriodInfo}</Text>
-          </View>
+        <GlassBackground />
+        <View style={styles.content}>
+          <ListGroup>
+            <PXListItem
+              key="startDate"
+              title={i18n.searchPeriodStartDate}
+              description={startDate}
+              left={rowIcon('calendar-outline')}
+              right={rowChevron}
+              onPress={this.handleOnPressStartDate}
+            />
+            <PXListItem
+              key="endDate"
+              title={i18n.searchPeriodEndDate}
+              description={endDate}
+              left={rowIcon('calendar-outline')}
+              right={rowChevron}
+              onPress={this.handleOnPressEndDate}
+            />
+          </ListGroup>
+          <Card>
+            <View style={styles.infoCard}>
+              <Ionicons
+                name="information-circle-outline"
+                size={20}
+                color={theme.colors.text}
+              />
+              <Text style={styles.info}>{i18n.searchPeriodInfo}</Text>
+            </View>
+          </Card>
         </View>
         <View style={styles.searchFilterButtonContainer}>
-          <Button mode="contained" onPress={this.handleOnPressConfirm}>
+          <Button
+            mode="contained"
+            style={styles.confirmButton}
+            contentStyle={styles.confirmButtonContent}
+            onPress={this.handleOnPressConfirm}
+          >
             {i18n.ok}
           </Button>
         </View>

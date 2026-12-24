@@ -1,12 +1,18 @@
 /* eslint-disable camelcase */
 
 import React, { Component } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { connect } from 'react-redux';
 import qs from 'qs';
 import { withTheme, Button } from 'react-native-paper';
 import { connectLocalization } from '../../components/Localization';
+import {
+  GlassBackground,
+  ListGroup,
+  rowChevron,
+  rowIcon,
+} from '../../components/GroupedList';
 import PXListItem from '../../components/PXListItem';
 import SingleChoiceDialog from '../../components/SingleChoiceDialog';
 import TextInputDialog from '../../components/TextInputDialog';
@@ -18,22 +24,42 @@ import {
   SCREENS,
 } from '../../common/constants';
 import { mapSearchAiTypeToAiType } from '../../common/helpers/searchOptions';
-import { globalStyles, globalStyleVariables } from '../../styles';
+import { globalStyles } from '../../styles';
+
+const FILTER_ICONS = {
+  target: 'locate-outline',
+  period: 'calendar-outline',
+  bookmarkCountsTag: 'pricetag-outline',
+  minBookmarks: 'bookmark-outline',
+  sort: 'swap-vertical-outline',
+  aiType: 'sparkles-outline',
+  excludeKeywords: 'remove-circle-outline',
+  likes: 'heart-outline',
+};
+
+const SCOPE_FILTER_KEYS = [
+  'target',
+  'period',
+  'bookmarkCountsTag',
+  'minBookmarks',
+];
 
 const styles = StyleSheet.create({
   listContainer: {
     flex: 1,
   },
+  listContent: {
+    paddingBottom: 16,
+  },
   searchFilterButtonContainer: {
-    padding: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  searchFilterButton: {
-    backgroundColor: globalStyleVariables.PRIMARY_COLOR,
-    padding: 10,
-    alignItems: 'center',
+  applyButton: {
+    borderRadius: 24,
   },
-  searchFilterButtonText: {
-    color: '#fff',
+  applyButtonContent: {
+    paddingVertical: 4,
   },
 });
 
@@ -513,6 +539,22 @@ class SearchFilterModal extends Component {
       excludeKeywords,
       isOpenExcludeKeywordsDialog,
     } = this.state;
+    const scopeFilters = filterList.filter((list) =>
+      SCOPE_FILTER_KEYS.includes(list.key),
+    );
+    const otherFilters = filterList.filter(
+      (list) => !SCOPE_FILTER_KEYS.includes(list.key),
+    );
+    const renderFilterRow = (list) => (
+      <PXListItem
+        key={list.key}
+        title={this.getSearchTypeName(list.key)}
+        description={this.getSelectedFilterName(list.key, list.options)}
+        left={rowIcon(FILTER_ICONS[list.key])}
+        right={rowChevron}
+        onPress={() => this.handleOnPressFilterOption(list.key)}
+      />
+    );
     return (
       <SafeAreaView
         edges={['left', 'right', 'bottom']}
@@ -521,18 +563,25 @@ class SearchFilterModal extends Component {
           { backgroundColor: theme.colors.background },
         ]}
       >
-        <View style={styles.listContainer}>
-          {filterList.map((list) => (
-            <PXListItem
-              key={list.key}
-              title={this.getSearchTypeName(list.key)}
-              description={this.getSelectedFilterName(list.key, list.options)}
-              onPress={() => this.handleOnPressFilterOption(list.key)}
-            />
-          ))}
-        </View>
+        <GlassBackground />
+        <ScrollView
+          style={styles.listContainer}
+          contentContainerStyle={styles.listContent}
+        >
+          {scopeFilters.length > 0 && (
+            <ListGroup>{scopeFilters.map(renderFilterRow)}</ListGroup>
+          )}
+          {otherFilters.length > 0 && (
+            <ListGroup>{otherFilters.map(renderFilterRow)}</ListGroup>
+          )}
+        </ScrollView>
         <View style={styles.searchFilterButtonContainer}>
-          <Button mode="contained" onPress={this.handleOnPressApplyFilter}>
+          <Button
+            mode="contained"
+            style={styles.applyButton}
+            contentStyle={styles.applyButtonContent}
+            onPress={this.handleOnPressApplyFilter}
+          >
             {i18n.searchApplyFilter}
           </Button>
         </View>

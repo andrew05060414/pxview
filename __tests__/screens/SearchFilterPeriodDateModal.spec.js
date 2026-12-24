@@ -3,7 +3,7 @@ import renderer, { act } from 'react-test-renderer';
 import moment from 'moment';
 
 jest.mock('react-native-modal-datetime-picker', () => 'DateTimePicker');
-jest.mock('react-native-vector-icons/FontAwesome', () => () => null);
+jest.mock('react-native-vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('react-native-paper', () => {
   const ReactLib = require('react');
   return {
@@ -12,6 +12,8 @@ jest.mock('react-native-paper', () => {
         ...props,
         theme: { colors: { background: '#fff', text: '#000' } },
       }),
+    useTheme: () => ({ colors: { background: '#fff', text: '#000' } }),
+    Divider: 'Divider',
     Text: 'Text',
     Button: 'PaperButton',
   };

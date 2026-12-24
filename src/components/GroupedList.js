@@ -7,6 +7,8 @@ import GlassView from './GlassView';
 import { TopInsetList } from './FloatingTop';
 import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
 
+const CARD_RADIUS = 22;
+
 const styles = StyleSheet.create({
   page: {
     flex: 1,
@@ -17,7 +19,7 @@ const styles = StyleSheet.create({
   card: {
     marginTop: 16,
     marginHorizontal: 16,
-    borderRadius: 22,
+    borderRadius: CARD_RADIUS,
     overflow: 'hidden',
   },
   // Without glass the card is a plain surface that lifts off the page.
@@ -36,7 +38,19 @@ const styles = StyleSheet.create({
   },
   chevron: {
     alignSelf: 'center',
-    opacity: 0.35,
+  },
+  groupedRow: {
+    marginHorizontal: 16,
+    overflow: 'hidden',
+  },
+  groupedRowFirst: {
+    marginTop: 16,
+    borderTopLeftRadius: CARD_RADIUS,
+    borderTopRightRadius: CARD_RADIUS,
+  },
+  groupedRowLast: {
+    borderBottomLeftRadius: CARD_RADIUS,
+    borderBottomRightRadius: CARD_RADIUS,
   },
 });
 
@@ -54,18 +68,44 @@ export const rowIcon =
     );
 
 // For the "right" of a PXListItem that opens another page.
+const RowChevron = ({ color, style }) => {
+  const theme = useTheme();
+  return (
+    <Ionicons
+      name="chevron-forward"
+      size={18}
+      color={color}
+      style={[style, styles.chevron, { opacity: theme.dark ? 0.55 : 0.35 }]}
+    />
+  );
+};
+
 export const rowChevron = ({ color, style }) => (
-  <Ionicons
-    name="chevron-forward"
-    size={18}
-    color={color}
-    style={[style, styles.chevron]}
-  />
+  <RowChevron color={color} style={style} />
 );
 
 // For the "right" of a PXListItem that turns something on and off.
 export const rowSwitch = (value, onValueChange) => () =>
   <Switch style={styles.switch} value={value} onValueChange={onValueChange} />;
+
+export const getCardBackgroundColor = (theme) => {
+  // the dark theme of paper has the same color for page and surface
+  if (HAS_LIQUID_GLASS) {
+    return theme.dark ? 'rgba(31, 31, 31, 0.78)' : 'rgba(255, 255, 255, 0.82)';
+  }
+  return theme.dark ? '#1f1f1f' : '#ffffff';
+};
+
+// Keeps long FlatLists virtualized while giving rows the rounded card look.
+export const getGroupedRowStyle = (index, count, theme) => [
+  styles.groupedRow,
+  !HAS_LIQUID_GLASS && styles.solidCard,
+  { backgroundColor: getCardBackgroundColor(theme) },
+  index === 0 && styles.groupedRowFirst,
+  index === count - 1 && styles.groupedRowLast,
+];
+
+export const groupedDividerStyle = styles.divider;
 
 export const Card = ({ children }) => {
   const theme = useTheme();
