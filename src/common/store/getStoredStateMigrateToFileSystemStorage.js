@@ -330,6 +330,37 @@ function getMuteUserKey(item) {
   return str.length > 0 ? str : null;
 }
 
+function isValidMuteUserId(value) {
+  return (
+    (typeof value === 'string' && value.trim().length > 0) ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+function hasUnresolvedMuteUsers(state) {
+  const items = state && state.muteUsers && state.muteUsers.items;
+  if (!Array.isArray(items)) {
+    return false;
+  }
+  const users = (state.entities && state.entities.users) || {};
+  return items.some((item) => {
+    if (item && typeof item === 'object') {
+      return !isValidMuteUserId(item.id);
+    }
+    if (!isValidMuteUserId(item)) {
+      return true;
+    }
+    const user = Object.prototype.hasOwnProperty.call(users, item)
+      ? users[item]
+      : null;
+    return (
+      !user ||
+      !isValidMuteUserId(user.id) ||
+      String(user.id) !== String(item)
+    );
+  });
+}
+
 function mergeMuteUsers(legacySlice, fileSlice) {
   if (!legacySlice || typeof legacySlice !== 'object') {
     return fileSlice;
@@ -1506,6 +1537,14 @@ export default function getStoredStateMigrateToFileSystemStorage(
           } catch (_v4Err) {
             failed.add(v4Prefix);
           }
+        }
+        if (hasUnresolvedMuteUsers(normalizedV5State)) {
+          // Keep the original v5 root for a later retry; never persist an ID
+          // resolved through a missing or contradictory entity record.
+          delete normalizedV5State.muteUsers;
+          v5Migrated = false;
+          resolved.delete(v5Key);
+          failed.add(v5Key);
         }
         return finish('asyncstorage_v5', normalizedV5State);
       }
