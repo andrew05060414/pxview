@@ -629,11 +629,28 @@ export default function configureStore(options = {}) {
       // migrate from array of id to array of object
       const items = muteItems
         .map((idOrUser) => {
-          if (idOrUser && typeof idOrUser === 'object' && idOrUser.id != null) {
-            return idOrUser;
+          if (idOrUser && typeof idOrUser === 'object') {
+            if (
+              typeof idOrUser.id === 'string' &&
+              idOrUser.id.trim().length > 0
+            ) {
+              return idOrUser;
+            }
+            if (
+              typeof idOrUser.id === 'number' &&
+              Number.isFinite(idOrUser.id)
+            ) {
+              return idOrUser;
+            }
+            return null;
           }
           const user = usersMap[idOrUser];
-          if (user) {
+          if (
+            user &&
+            ((typeof user.id === 'string' && user.id.trim().length > 0) ||
+              (typeof user.id === 'number' && Number.isFinite(user.id))) &&
+            String(user.id) === String(idOrUser)
+          ) {
             return {
               id: user.id,
               name: user.name,
