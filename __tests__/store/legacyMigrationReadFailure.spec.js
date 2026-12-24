@@ -1984,6 +1984,92 @@ describe('PX-2949: ENTITY_GROUP parse corruption vs transient read failure', () 
     expect(legacyStorage.map.get(historyKey)).toBe(history);
   });
 
+  test('PX-3458: a late baseline read cannot overwrite the file after startup timed out', async () => {
+    jest.useFakeTimers();
+    try {
+      const root = JSON.stringify({ theme: JSON.stringify({ name: 'dark' }) });
+      const fileStorage = createInMemoryKv([['persist:root', root]]);
+      const legacyStorage = createInMemoryKv(legacyEntries());
+      const before = [...legacyStorage.map];
+      const read = fileStorage.getItem;
+      let release;
+      fileStorage.getItem = jest.fn((key) =>
+        key === LEGACY_BASELINE_KEY
+          ? new Promise((resolve) => { release = resolve; })
+          : read(key));
+      const app = configureStore({
+        fileStorage, legacyStorage, fileSystem: createFakeFs(fileStorage.map), runSagas: false,
+      });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(release).toEqual(expect.any(Function));
+      await jest.advanceTimersByTimeAsync(15001);
+      await app.persistor.legacyCleanupPromise;
+      // The receipt was absent, not corrupt, but this healthy answer is too late.
+      release(null);
+      await jest.advanceTimersByTimeAsync(0);
+      app.store.dispatch(addSearchHistory('after-timeout'));
+      await app.persistor.flush();
+      expect(fileStorage.map.get('persist:root')).toBe(root);
+      expect(fileStorage.setItem).not.toHaveBeenCalled();
+      expect([...legacyStorage.map]).toEqual(before);
+      app.persistor.pause();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test.each(['read failure', 'invalid JSON', 'empty text', 'invalid ID list'])(
+    'PX-3458: preserves the cleared file and raw history on %s, then retries',
+    async (fault) => {
+      const slice = 'browsingHistoryIllusts';
+      const historyKey = `reduxPersist:${slice}`;
+      const quarantine = 'pxviewLegacyV4HistoryQuarantine';
+      const legacyItems = JSON.stringify({ items: [101, 202, 303] });
+      const entities = {
+        users: { 1: { id: 1 } },
+        illusts: {
+          101: { id: 101, user: 1 }, 202: { id: 202, user: 1 },
+          303: { id: 303, user: 1 },
+        },
+        novels: {},
+      };
+      const root = JSON.stringify({
+        entities: JSON.stringify(entities), [slice]: JSON.stringify({ items: [] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+      const baseline = JSON.stringify({ _v4HistoryWritten: { [slice]: ['202'] } });
+      const fileStorage = createInMemoryKv([
+        ['persist:root', root], [LEGACY_BASELINE_KEY, baseline],
+        [LEGACY_PENDING_KEY, JSON.stringify(['reduxPersist:entities'])],
+        [quarantine, JSON.stringify([`${slice}:101`])],
+      ]);
+      const legacyStorage = createInMemoryKv([
+        ['reduxPersist:entities', JSON.stringify(entities)], [historyKey, legacyItems],
+      ]);
+      if (fault === 'read failure') failReads(fileStorage, LEGACY_BASELINE_KEY);
+      else fileStorage.map.set(LEGACY_BASELINE_KEY, {
+        'invalid JSON': '{broken', 'empty text': '',
+        'invalid ID list': '{"_v4HistoryWritten":{"browsingHistoryIllusts":false}}',
+      }[fault]);
+      const before = [...fileStorage.map];
+      const blocked = await boot({ fileStorage, legacyStorage });
+      await blocked.persistor.flush();
+      expect(blocked.store.getState()[slice].items).toEqual([]);
+      expect([...fileStorage.map]).toEqual(before);
+      expect(fileStorage.setItem).not.toHaveBeenCalled();
+      expect(legacyStorage.getItem).not.toHaveBeenCalled();
+      expect(legacyStorage.removeItem).not.toHaveBeenCalled();
+      expect(legacyStorage.removeMany).not.toHaveBeenCalled();
+      expect(legacyStorage.map.get(historyKey)).toBe(legacyItems);
+
+      restoreReads(fileStorage);
+      fileStorage.map.set(LEGACY_BASELINE_KEY, baseline);
+      const healthy = await boot({ fileStorage, legacyStorage });
+      expect(healthy.store.getState()[slice].items).toEqual([303]);
+      expect(legacyStorage.map.get(historyKey)).toBe(legacyItems);
+    },
+  );
+
   test('PX-2952: prior verified v4 history remains cleared after entities repair on upgrade', async () => {
     const entities = {
       users: { 1: { id: 1, name: 'U1' } },
