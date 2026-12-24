@@ -466,7 +466,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.HighlightTagsSettings}
           options={{
             title: i18n.tagHighlightSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -482,7 +482,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.MuteTagsSettings}
           options={{
             title: i18n.tagMuteSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen

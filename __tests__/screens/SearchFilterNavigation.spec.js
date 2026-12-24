@@ -35,6 +35,8 @@ jest.mock('react-native-paper', () => {
         ...props,
         theme: { colors: { background: '#fff', surface: '#fff' } },
       }),
+    useTheme: () => ({ colors: { background: '#fff', surface: '#fff' } }),
+    Divider: 'Divider',
     Button: (props) => ReactLib.createElement('PaperButton', props, props.children),
     TextInput: (props) => ReactLib.createElement('TextInput', props),
   };
@@ -45,6 +47,7 @@ jest.mock('react-navigation-backhandler', () => ({
 }));
 
 jest.mock('react-native-vector-icons/FontAwesome', () => () => null);
+jest.mock('react-native-vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('react-native-loading-spinner-overlay', () => () => null);
 jest.mock('../../src/components/Localization', () => {
   const ReactLib = require('react');
