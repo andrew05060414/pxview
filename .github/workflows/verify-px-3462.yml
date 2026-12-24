@@ -94,6 +94,7 @@ jobs:
             kill $server
             echo "===== $version"; cat logs/ios-$version.log
           done
+          python3 verify/check.py logs/ios-*.log
       - if: always()
         uses: actions/upload-artifact@v4
         with:

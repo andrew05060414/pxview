@@ -28,6 +28,12 @@ for version in main old fix; do
   wait_for '# swipe 3'
   adb shell input swipe 500 1200 500 1050 1500  # short, a command comes meanwhile
   sleep 3
+  wait_for '# swipe 4'
+  adb shell input swipe 500 600 500 1700 900
+  sleep 2
+  adb shell input swipe 500 1700 500 800 900
+  sleep 3
   echo "===== $version"
   adb logcat -d -s ReactNativeJS AndroidRuntime | tee logs/android-$version.log
 done
+python3 verify/check.py logs/android-*.log

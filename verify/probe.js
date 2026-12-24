@@ -493,6 +493,7 @@ const Probe = () => {
           isInDrag = true;
           setScene('readerShort');
           setTimeout(() => log('# swipe 3'), 6500);
+          setTimeout(() => log('# swipe 4'), 13500);
         }, 32000);
       }, 13500);
     };
