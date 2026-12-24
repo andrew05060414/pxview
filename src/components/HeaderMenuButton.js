@@ -3,12 +3,18 @@ import { StyleSheet } from 'react-native';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import PXTouchable from './PXTouchable';
 import useHeaderTint from '../common/hooks/useHeaderTint';
+import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
 
 const styles = StyleSheet.create({
   icon: {
     paddingVertical: 10,
     paddingLeft: 10,
     paddingRight: 20,
+  },
+  iconOnGlass: {
+    width: 44,
+    paddingVertical: 12,
+    textAlign: 'center',
   },
 });
 
@@ -19,7 +25,7 @@ const HeaderMenuButton = ({ onPress, color, style, ...restProps }) => {
       <Icon
         name="ellipsis-v"
         size={20}
-        style={styles.icon}
+        style={HAS_LIQUID_GLASS ? styles.iconOnGlass : styles.icon}
         color={color || tint}
       />
     </PXTouchable>

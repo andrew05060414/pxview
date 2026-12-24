@@ -28,6 +28,41 @@ export const isExpBuild = () => {
 export const MOCK_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADIAQMAAACXljzdAAAABlBMVEUhe7LysTQ6xPRhAAAAR0lEQVR42u3WsQ3AMAgEQCQP4JGyukfKAJZs5ZMyG/hoeHH0UJW61lN3ckteRQgh58nbRmY9eX7bhBBynrgLhBDiTySEkB/Zh1+6xIhIhJUAAAAASUVORK5CYII=';
 
+// "novel_detail" and "novel_reader" open this one.
+const mockNovel = {
+  id: 20001,
+  title: 'Exp Test Novel',
+  caption: 'A mock novel for exp screen testing without Pixiv.',
+  restrict: 0,
+  x_restrict: 0,
+  image_urls: {
+    square_medium: MOCK_PNG,
+    medium: MOCK_PNG,
+    large: MOCK_PNG,
+  },
+  user: {
+    id: 99999,
+    name: 'Exp Artist',
+    account: 'exp_artist',
+    profile_image_urls: { medium: MOCK_PNG },
+    is_followed: false,
+  },
+  tags: [{ name: 'ExpBuild', translated_name: null }],
+  create_date: '2026-10-01T12:00:00+09:00',
+  text_length: 4200,
+  page_count: 1,
+  series: {},
+  total_view: 980,
+  total_bookmarks: 120,
+  is_bookmarked: false,
+  visible: true,
+};
+
+const MOCK_NOVEL_TEXT = Array.from(
+  { length: 40 },
+  (_, i) => `Paragraph ${i + 1}. The reader needs enough text to fill a page.`,
+).join('\n\n');
+
 export const mockIllust = {
   id: 10001,
   title: 'Exp Test Artwork',
@@ -222,12 +257,20 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
     // The mock user has no token, and a refused refresh logs out.
     pixiv.refreshAccessToken = () => new Promise(() => {});
     pixiv.illustDetail = async () => ({ illust: mockIllust });
+    pixiv.novelDetail = async () => ({ novel: mockNovel });
+    pixiv.requestUrl = async () => ({
+      error: false,
+      body: { id: String(mockNovel.id), content: MOCK_NOVEL_TEXT },
+    });
     pixiv.illustRecommended = async () => ({
       illusts: mockFeed,
       next_url: null,
     });
     pixiv.searchIllust = async () => ({
-      illusts: [mockIllust, { ...mockIllust, id: 10003, title: 'Exp Search Result' }],
+      illusts: [
+        mockIllust,
+        { ...mockIllust, id: 10003, title: 'Exp Search Result' },
+      ],
       next_url: null,
     });
     pixiv.trendingTagsIllust = async () => ({
@@ -301,6 +344,16 @@ export const navigateToTestScreen = (navigation, target) => {
         items: [mockIllust],
         index: 0,
       });
+      break;
+    case 'novel_detail':
+      navigation.navigate(SCREENS.NovelDetail, {
+        novelId: mockNovel.id,
+        items: [mockNovel],
+        index: 0,
+      });
+      break;
+    case 'novel_reader':
+      navigation.navigate(SCREENS.NovelReader, { novelId: mockNovel.id });
       break;
     case 'ranking':
       navigation.navigate(SCREENS.Ranking, {

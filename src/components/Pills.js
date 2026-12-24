@@ -1,5 +1,11 @@
 import React from 'react';
-import { View, StyleSheet, Platform, TouchableOpacity, Text } from 'react-native';
+import {
+  View,
+  StyleSheet,
+  Platform,
+  TouchableOpacity,
+  Text,
+} from 'react-native';
 import { withTheme } from 'react-native-paper';
 import GlassView from './GlassView';
 import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
@@ -40,72 +46,89 @@ const styles = StyleSheet.create({
   pillText: {
     fontSize: 14,
   },
-  glass: {
-    marginHorizontal: 12,
+  glassRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: 40,
     marginBottom: 8,
-    padding: 4,
-    borderRadius: 24,
-    borderBottomWidth: 0,
-    backgroundColor: 'transparent',
+  },
+  glassPill: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 20,
+  },
+  glassButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: 17,
+  },
+  glassRightButton: {
+    position: 'absolute',
+    right: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });
 
 const Pills = (props) => {
-  const {
-    items,
-    selectedIndex,
-    style,
-    onPressItem,
-    renderRightButton,
-    theme,
-  } = props;
-  const Container = HAS_LIQUID_GLASS ? GlassView : View;
+  const { items, selectedIndex, style, onPressItem, renderRightButton, theme } =
+    props;
+  // selected the same way as in the glass tab bar of PXTabView
   const selectedColor = HAS_LIQUID_GLASS
-    ? theme.colors.primary
+    ? 'rgba(127, 127, 127, .2)'
     : theme.colors.headerBackground;
+  const selectedTextColor = HAS_LIQUID_GLASS ? theme.colors.primary : '#fff';
   const unselectedTextColor = HAS_LIQUID_GLASS ? theme.colors.text : 'gray';
+  const buttons = items.map((item, index) => {
+    const isSelected = index === selectedIndex;
+    return (
+      <TouchableOpacity
+        key={item.title}
+        onPress={() => onPressItem(index)}
+        style={[
+          HAS_LIQUID_GLASS ? styles.glassButton : styles.pillButton,
+          isSelected && !HAS_LIQUID_GLASS && styles.pillButtonSelected,
+          { backgroundColor: isSelected ? selectedColor : 'transparent' },
+        ]}
+      >
+        <Text
+          style={[
+            styles.pillText,
+            { color: isSelected ? selectedTextColor : unselectedTextColor },
+          ]}
+        >
+          {item.title}
+        </Text>
+      </TouchableOpacity>
+    );
+  });
+  if (HAS_LIQUID_GLASS) {
+    return (
+      <View style={styles.glassRow} pointerEvents="box-none">
+        <GlassView style={styles.glassPill}>{buttons}</GlassView>
+        {renderRightButton && (
+          <GlassView style={styles.glassRightButton}>
+            {renderRightButton()}
+          </GlassView>
+        )}
+      </View>
+    );
+  }
   return (
-    <Container
+    <View
       style={[
         styles.container,
-        {
-          backgroundColor: theme.colors.background,
-        },
+        { backgroundColor: theme.colors.background },
         style,
-        HAS_LIQUID_GLASS && styles.glass,
       ]}
     >
-      <View style={styles.subContainer}>
-        {items.map((item, index) => {
-          const isSelected = index === selectedIndex;
-          return (
-            <TouchableOpacity
-              key={item.title}
-              onPress={() => onPressItem(index)}
-              style={[
-                styles.pillButton,
-                isSelected && styles.pillButtonSelected,
-                {
-                  backgroundColor: isSelected ? selectedColor : 'transparent',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.pillText,
-                  {
-                    color: isSelected ? '#fff' : unselectedTextColor,
-                  },
-                ]}
-              >
-                {item.title}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <View style={styles.subContainer}>{buttons}</View>
       {renderRightButton && renderRightButton()}
-    </Container>
+    </View>
   );
 };
 

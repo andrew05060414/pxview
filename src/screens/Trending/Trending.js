@@ -1,6 +1,7 @@
 import React, { Component } from 'react';
 import { StyleSheet, View, Keyboard } from 'react-native';
 import { connect } from 'react-redux';
+import { TabView } from 'react-native-tab-view';
 import { AndroidBackHandler } from 'react-navigation-backhandler';
 import TrendingIllustTags from './TrendingIllustTags';
 import TrendingNovelTags from './TrendingNovelTags';
@@ -24,6 +25,8 @@ const styles = StyleSheet.create({
     padding: 10,
   },
 });
+
+const ROUTES = [{ key: 'illust' }, { key: 'novel' }, { key: 'user' }];
 
 class Trending extends Component {
   constructor(props) {
@@ -123,22 +126,21 @@ class Trending extends Component {
     );
   };
 
-  renderContent = () => {
-    const { index } = this.state;
-    switch (index) {
-      case 0:
+  renderScene = ({ route }) => {
+    switch (route.key) {
+      case 'illust':
         return (
           <TrendingIllustTags
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
           />
         );
-      case 1:
+      case 'novel':
         return (
           <TrendingNovelTags
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
           />
         );
-      case 2:
+      case 'user':
         return (
           <TrendingRecommendUsers
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
@@ -187,7 +189,13 @@ class Trending extends Component {
             }
           >
             <View style={styles.content}>
-              {this.renderContent()}
+              <TabView
+                navigationState={{ index, routes: ROUTES }}
+                renderScene={this.renderScene}
+                renderTabBar={() => null}
+                onIndexChange={this.handleOnChangePill}
+                lazy
+              />
               {isFocusSearchBar && (
                 <Search
                   word={word}

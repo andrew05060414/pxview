@@ -12,6 +12,10 @@ import {
 } from './FloatingTop';
 import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
 
+// Up to this many tabs the glass bar does not need the whole width.
+const COMPACT_TAB_COUNT = 3;
+const COMPACT_TAB_WIDTH = 92;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -35,6 +39,19 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     backgroundColor: 'rgba(127, 127, 127, .2)',
   },
+  compact: {
+    alignSelf: 'center',
+    borderRadius: 20,
+  },
+  compactTab: {
+    width: COMPACT_TAB_WIDTH,
+    minHeight: 38,
+    padding: 4,
+  },
+  compactLabel: {
+    marginVertical: 0,
+    marginHorizontal: 0,
+  },
   // The indicator of tabs with different widths is stretched, which would
   // distort round corners.
   lineOnGlass: {
@@ -46,6 +63,7 @@ const styles = StyleSheet.create({
 // react-native-tab-view 4 reads label styling from the options of TabView,
 // the labelStyle prop of TabBar no longer exists.
 const COMMON_OPTIONS = { labelStyle: styles.label };
+const COMPACT_OPTIONS = { labelStyle: styles.compactLabel };
 
 const PXTabView = ({
   navigationState,
@@ -68,11 +86,26 @@ const PXTabView = ({
   const topInset = useTopInset();
   const [barHeight, setBarHeight] = useFloatingBarHeight(topInset + paddingTop);
 
+  const isCompact =
+    !scrollEnabled && navigationState.routes.length <= COMPACT_TAB_COUNT;
+
   const renderGlassTabBar = (props) => (
-    <GlassView style={styles.glass}>
+    <GlassView
+      style={[
+        styles.glass,
+        isCompact && [
+          styles.compact,
+          { width: navigationState.routes.length * COMPACT_TAB_WIDTH },
+        ],
+      ]}
+    >
       <TabBar
         style={styles.tabBarOnGlass}
-        tabStyle={{ width: scrollEnabled ? 'auto' : undefined }}
+        tabStyle={
+          isCompact
+            ? styles.compactTab
+            : { width: scrollEnabled ? 'auto' : undefined }
+        }
         indicatorStyle={
           scrollEnabled
             ? [styles.lineOnGlass, { backgroundColor: theme.colors.primary }]
@@ -142,7 +175,9 @@ const PXTabView = ({
         onIndexChange={onIndexChange}
         initialLayout={initialLayout}
         renderTabBar={handleRenderTabBar}
-        commonOptions={COMMON_OPTIONS}
+        commonOptions={
+          HAS_LIQUID_GLASS && isCompact ? COMPACT_OPTIONS : COMMON_OPTIONS
+        }
         removeClippedSubviews={Platform.OS === 'android'}
         // renderPager={(props) => (
         //   // eslint-disable-next-line react/jsx-props-no-spreading

@@ -11,6 +11,7 @@ import { connectLocalization } from './Localization';
 import ScreenModal from './ScreenModal';
 import withWindowWidth from './withWindowWidth';
 import { globalStyleVariables } from '../styles';
+import GlassDialog from './GlassDialog';
 
 const styles = StyleSheet.create({
   dialogContentContainer: {
@@ -108,7 +109,11 @@ class SingleChoiceDialog extends Component {
         visible={visible}
         onRequestClose={onPressCancel}
       >
-        <Dialog dismissable={false} onDismiss={onPressCancel} visible={visible}>
+        <GlassDialog
+          dismissable={false}
+          onDismiss={onPressCancel}
+          visible={visible}
+        >
           <Dialog.Title>{title}</Dialog.Title>
           {scrollable ? (
             <Dialog.ScrollArea
@@ -145,7 +150,7 @@ class SingleChoiceDialog extends Component {
               </Button>
             )}
           </Dialog.Actions>
-        </Dialog>
+        </GlassDialog>
       </ScreenModal>
     );
   }

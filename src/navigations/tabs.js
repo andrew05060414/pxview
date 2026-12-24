@@ -8,14 +8,14 @@ const tabs = [
     getComponent: () => require('../screens/Recommended/Recommended').default,
     label: 'recommended',
     icon: 'thumbs-up',
-    sfSymbol: 'hand.thumbsup.fill',
+    sfSymbol: 'house.fill',
   },
   {
     name: SCREENS.RankingPreview,
     getComponent: () => require('../screens/Ranking/RankingPreview').default,
     label: 'ranking',
     icon: 'trophy',
-    sfSymbol: 'trophy.fill',
+    sfSymbol: 'crown.fill',
   },
   {
     name: SCREENS.Trending,
@@ -30,14 +30,14 @@ const tabs = [
     label: 'newest',
     icon: 'fiber-new',
     iconType: 'material',
-    sfSymbol: 'sparkles',
+    sfSymbol: 'clock.fill',
   },
   {
     name: SCREENS.MyPageTab,
     getComponent: () => require('../screens/MyPage/MyPage').default,
     label: 'myPage',
     icon: 'user',
-    sfSymbol: 'person.fill',
+    sfSymbol: 'person.crop.circle.fill',
   },
 ];
 
