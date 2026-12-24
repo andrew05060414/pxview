@@ -150,7 +150,7 @@
   "rankingLanguageSimplifiedChinese": "Simplified Chinese",
   "rankingLanguageAll": "All languages",
   "rankingLanguageOther": "Other languages",
-  "rankingLanguageEmpty": "No novels in this language among the top 100",
+  "rankingLanguageEmpty": "No novels in this language to show from the top 100",
   "rankingLanguageReset": "Restore default",
   "rateApp": "Rate us on {0}",
   "readingSettings": "Reading Settings",

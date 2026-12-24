@@ -1,6 +1,6 @@
 import { normalize } from 'normalizr';
 import qs from 'qs';
-import { all, apply, call, put } from 'redux-saga/effects';
+import { all, apply, call, delay, put } from 'redux-saga/effects';
 import { fetchRankingSuccess, fetchRankingFailure } from '../actions/ranking';
 import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
@@ -92,28 +92,28 @@ const WEB_RANKING_MODES = {
   [RANKING_FOR_UI.DAILY_FEMALE_NOVEL]: 'female',
 };
 // The website ranks 100 novels, 18 on a page, and refuses a page after these.
+const WEB_RANKING_SIZE = 100;
 const WEB_RANKING_LAST_PAGE = 6;
 const APP_RANKING_PAGE_SIZE = 30;
 const NOVEL_DETAIL_BATCH_SIZE = 4;
+const NOVEL_DETAIL_BATCH_DELAY_MS = 700;
 
+// Any error fails the page, which can be loaded again: Pixiv's answers do not
+// tell for sure that a novel is gone, and the website already leaves out those
+// that are.
 function* fetchRankedNovel(id) {
-  try {
-    const { novel } = yield apply(pixiv, pixiv.novelDetail, [id]);
-    return novel;
-  } catch (err) {
-    // Pixiv has a message for the user when the novel is deleted or private.
-    // Anything else, like too many requests, must not shorten the ranking.
-    if (err?.error?.user_message) {
-      return null;
-    }
-    throw err;
+  const { novel } = yield apply(pixiv, pixiv.novelDetail, [id]);
+  if (String(novel.id) !== id) {
+    throw new Error(`Pixiv answered with another novel than ${id}`);
   }
+  return novel;
 }
 
 // The website only tells ids and ranks. The app API knows the novels, with the
-// likes of the user. Its own ranking is asked first, for the same ranks: at most
-// four requests for a page. Novels it does not have are asked for one by one.
-function* fetchRankedNovels(ranking, appMode) {
+// likes of the user. Its ranking of that day is asked first, for the same ranks:
+// at most four requests for a page. Novels it does not have there are asked for
+// one by one.
+function* fetchRankedNovels(ranking, appMode, date) {
   const offsets = [
     ...new Set(
       ranking.map(
@@ -125,7 +125,7 @@ function* fetchRankedNovels(ranking, appMode) {
   ];
   const responses = yield all(
     offsets.map((offset) =>
-      apply(pixiv, pixiv.novelRanking, [{ mode: appMode, offset }]),
+      apply(pixiv, pixiv.novelRanking, [{ mode: appMode, offset, date }]),
     ),
   );
   const novels = new Map(
@@ -133,37 +133,51 @@ function* fetchRankedNovels(ranking, appMode) {
       response.novels.map((novel) => [String(novel.id), novel]),
     ),
   );
-  const missingIds = ranking
-    .map(({ novelId }) => novelId)
-    .filter((id) => !novels.has(id));
+  const ids = ranking.map(({ novelId }) => String(novelId));
+  const missingIds = ids.filter((id) => !novels.has(id));
   for (let i = 0; i < missingIds.length; i += NOVEL_DETAIL_BATCH_SIZE) {
+    if (i > 0) {
+      yield delay(NOVEL_DETAIL_BATCH_DELAY_MS);
+    }
     const batch = missingIds.slice(i, i + NOVEL_DETAIL_BATCH_SIZE);
     const found = yield all(batch.map((id) => call(fetchRankedNovel, id)));
     batch.forEach((id, index) => novels.set(id, found[index]));
   }
-  return ranking.map(({ novelId }) => novels.get(novelId)).filter(Boolean);
+  return ids.map((id) => novels.get(id));
 }
+
+const isWebRanking = ({ ranking, rankingDate }) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(rankingDate) &&
+  Array.isArray(ranking) &&
+  ranking.every(
+    ({ novelId, rank }) =>
+      /^\d+$/.test(novelId) &&
+      Number.isInteger(rank) &&
+      rank >= 1 &&
+      rank <= WEB_RANKING_SIZE,
+  );
 
 // Its next_url is no url but the page and the day of the ranking, so that a new
 // ranking does not continue the one of the day before.
 function* fetchNovelRankingByLanguage(rankingMode, language, nextUrl) {
   const { page = 1, date } = qs.parse(nextUrl);
-  const { ranking, rankingDate } = yield apply(
-    pixiv,
-    pixiv.novelRankingByLanguage,
-    [
-      {
-        mode: WEB_RANKING_MODES[rankingMode],
-        workLang: language.toLowerCase(),
-        page: Number(page),
-        date,
-      },
-    ],
-  );
+  const body = yield apply(pixiv, pixiv.novelRankingByLanguage, [
+    {
+      mode: WEB_RANKING_MODES[rankingMode],
+      workLang: language.toLowerCase(),
+      page: Number(page),
+      date,
+    },
+  ]);
+  if (!isWebRanking(body) || (date && body.rankingDate !== date)) {
+    throw new Error('Pixiv answered with an unexpected ranking');
+  }
+  const { ranking, rankingDate } = body;
   const novels = yield call(
     fetchRankedNovels,
     ranking,
     mapRankingMode(rankingMode),
+    rankingDate,
   );
   const nextPage = Number(page) + 1;
   // A page can have less than 18 novels without being the last one.

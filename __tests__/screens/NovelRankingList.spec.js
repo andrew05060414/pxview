@@ -36,16 +36,20 @@ const renderList = (options) => {
   return tree.root.findByType('NovelList').props;
 };
 
-it('says so when the ranking has no novel in the chosen language', () => {
-  const { renderEmpty } = renderList({
+it('says so when there is no novel to show in the chosen language', () => {
+  const { renderEmpty, maxAutoPages } = renderList({
     language: NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE,
   });
   expect(renderEmpty().props.text).toBe(en.rankingLanguageEmpty);
+  // Its pages take many requests.
+  expect(maxAutoPages).toBe(1);
 });
 
 it.each([[null], [{ language: NOVEL_RANKING_LANGUAGES.ALL }]])(
   'does not blame a language with the options %j',
   (options) => {
-    expect(renderList(options).renderEmpty).toBeUndefined();
+    const { renderEmpty, maxAutoPages } = renderList(options);
+    expect(renderEmpty).toBeUndefined();
+    expect(maxAutoPages).toBeUndefined();
   },
 );

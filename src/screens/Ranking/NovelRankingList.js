@@ -77,6 +77,8 @@ class NovelRankingList extends Component {
         loadMoreItems={this.loadMoreItems}
         onRefresh={this.handleOnRefresh}
         renderEmpty={isFiltered ? this.renderEmpty : undefined}
+        // A page of a filtered ranking takes many requests.
+        maxAutoPages={isFiltered ? 1 : undefined}
       />
     );
   }

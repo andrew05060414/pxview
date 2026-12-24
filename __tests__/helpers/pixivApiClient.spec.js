@@ -68,6 +68,16 @@ describe('PixivApi (native fetch client)', () => {
       text: async () => '<html>challenge</html>',
     });
     await expect(client.novelRankingByLanguage(query)).rejects.toThrow('403');
+
+    // A Wi-Fi login page, and an error that comes with the status 200.
+    const answers = ['<html>login</html>', '{"error":true,"body":[]}', ''];
+    await answers.reduce(async (previous, text) => {
+      await previous;
+      global.fetch.mockResolvedValueOnce({ ok: true, text: async () => text });
+      await expect(client.novelRankingByLanguage(query)).rejects.toThrow(
+        'no ranking',
+      );
+    }, Promise.resolve());
   });
 
   it('exchanges OAuth code via form-urlencoded POST and stores auth token', async () => {

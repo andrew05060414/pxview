@@ -95,7 +95,11 @@ describe('novel ranking language filtering', () => {
         date: undefined,
       });
       expect(appRanking.mock.calls.map(([options]) => options)).toEqual(
-        [0, 30, 60, 90].map((offset) => ({ mode: appMode, offset })),
+        [0, 30, 60, 90].map((offset) => ({
+          mode: appMode,
+          offset,
+          date: '2026-12-23',
+        })),
       );
       // Only for the novel that the ranking of the app does not have.
       expect(novelDetail.mock.calls).toEqual([['29959614']]);
@@ -132,24 +136,77 @@ describe('novel ranking language filtering', () => {
     expect(payload.nextUrl).toBeNull();
   });
 
-  test('leaves out a deleted novel but fails when Pixiv refuses to answer', async () => {
-    const options = { language: SIMPLIFIED_CHINESE };
-    const mode = RANKING_FOR_UI.DAILY_MALE_NOVEL;
-    answerWith([1, 101], [2, 102]);
-    const refuseFirstWith = (error) =>
+  test.each([
+    ['Please log in again.', 'Unauthorized'],
+    ['', 'Rate Limit'],
+  ])(
+    'fails instead of leaving out a novel when Pixiv answers %j %j',
+    async (userMessage, message) => {
+      answerWith([1, 101], [2, 102]);
       novelDetail.mockImplementation(async (id) => {
         if (id === '101') {
-          throw { error };
+          throw { error: { user_message: userMessage, message } };
         }
         return { novel: novel(102) };
       });
+      const { type } = await load(RANKING_FOR_UI.DAILY_MALE_NOVEL, {
+        language: SIMPLIFIED_CHINESE,
+      });
+      expect(type).toBe('PIXIV/RANKING_FAILURE');
+    },
+  );
 
-    refuseFirstWith({ user_message: 'The novel was deleted.', message: '' });
-    expect((await load(mode, options)).payload.items).toEqual([102]);
-
-    refuseFirstWith({ user_message: '', message: 'Rate Limit' });
-    expect((await load(mode, options)).type).toBe('PIXIV/RANKING_FAILURE');
+  test('does not put another novel at the rank of the one it asked for', async () => {
+    answerWith([1, 101]);
+    novelDetail.mockResolvedValue({ novel: novel(102) });
+    const { type } = await load(RANKING_FOR_UI.DAILY_MALE_NOVEL, {
+      language: SIMPLIFIED_CHINESE,
+    });
+    expect(type).toBe('PIXIV/RANKING_FAILURE');
   });
+
+  test('knows a novel by its id as a number or as a string', async () => {
+    webRanking.mockResolvedValue({
+      rankingDate: '2026-12-23',
+      ranking: [
+        { novelId: 101, rank: 1 },
+        { novelId: '102', rank: 2 },
+      ],
+    });
+    appRanking.mockResolvedValue({ novels: [novel(102), novel(101)] });
+    const { payload } = await load(RANKING_FOR_UI.DAILY_MALE_NOVEL, {
+      language: SIMPLIFIED_CHINESE,
+    });
+    expect(payload.items).toEqual([101, 102]);
+    expect(novelDetail).not.toHaveBeenCalled();
+  });
+
+  const page = (extra) => ({
+    rankingDate: '2026-12-23',
+    ranking: [{ novelId: '101', rank: 1 }],
+    ...extra,
+  });
+  test.each([
+    ['another day', page({ rankingDate: '2026-12-24' })],
+    ['no day', page({ rankingDate: undefined })],
+    ['no ranking', page({ ranking: undefined })],
+    ['rank 0', page({ ranking: [{ novelId: '101', rank: 0 }] })],
+    ['rank 101', page({ ranking: [{ novelId: '101', rank: 101 }] })],
+    ['no id', page({ ranking: [{ rank: 1 }] })],
+  ])(
+    'refuses a next page with %s before asking for its novels',
+    async (_name, body) => {
+      webRanking.mockResolvedValue(body);
+      const { type } = await load(
+        RANKING_FOR_UI.DAILY_MALE_NOVEL,
+        { language: SIMPLIFIED_CHINESE },
+        'page=2&date=2026-12-23',
+      );
+      expect(type).toBe('PIXIV/RANKING_FAILURE');
+      expect(appRanking).not.toHaveBeenCalled();
+      expect(novelDetail).not.toHaveBeenCalled();
+    },
+  );
 
   test('keeps the ranking of the app for all languages', async () => {
     appRanking.mockResolvedValue({ novels: [novel(1)], next_url: 'page-2' });

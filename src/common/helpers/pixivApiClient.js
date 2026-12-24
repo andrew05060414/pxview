@@ -1080,18 +1080,22 @@ class PixivApi {
         'X-Requested-With': 'XMLHttpRequest',
       },
     };
+    let response;
     try {
-      const { body } = await callApi(
+      response = await callApi(
         `https://www.pixiv.net/touch/ajax/ranking/novel?${queryString}`,
         options,
       );
-      return body;
     } catch (err) {
       // The website may refuse with a whole HTML page, which is no message.
       throw options.failedStatus
         ? new Error(`Pixiv answered with status ${options.failedStatus}`)
         : err;
     }
+    if (response.error !== false || !response.body) {
+      throw new Error('Pixiv answered with no ranking');
+    }
+    return response.body;
   }
 
   novelBookmarkDetail(id, options) {

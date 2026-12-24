@@ -150,7 +150,7 @@
   "rankingLanguageSimplifiedChinese": "簡体字中国語",
   "rankingLanguageAll": "すべての言語",
   "rankingLanguageOther": "その他の言語",
-  "rankingLanguageEmpty": "トップ100にこの言語の作品はありません",
+  "rankingLanguageEmpty": "トップ100に表示できるこの言語の作品はありません",
   "rankingLanguageReset": "デフォルトに戻す",
   "rateApp": "{0}で評価してください",
   "readingSettings": "閲覧設定",
