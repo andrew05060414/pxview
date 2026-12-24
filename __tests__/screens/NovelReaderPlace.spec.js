@@ -1619,6 +1619,25 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
           expect(getSaved(store)).toEqual(saved);
           await reader.close();
         });
+
+        test('the command that drops it can be late as well', async () => {
+          const { store, reader, device, reply, replyToAll, expectKept } =
+            await openAndChoose();
+          const list = device.getList(reader.getPage());
+          const { scrollY } = list;
+          while (!list.commands.length) {
+            expect(device.replies.length).toBeGreaterThan(0);
+            // eslint-disable-next-line no-await-in-loop
+            await reply(1);
+          }
+          // It is on its way now, and the reader goes on.
+          await reader.drag(-200);
+          await reader.run(300);
+          expectSaved(store, reader.getPlace());
+          await expectKept(scrollY);
+          await replyToAll();
+          await reader.close();
+        });
       }
 
       test('a scroll without a finger counts again after a lost reply', async () => {

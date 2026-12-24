@@ -1278,6 +1278,7 @@ class NovelPage extends PureComponent {
       if (
         Platform.OS === 'android' &&
         this.areCommandsLate &&
+        !openCommands.isInPlace &&
         (this.isDragging || this.hasMomentum)
       ) {
         // Android does not tell whether one of them moved the text during this
@@ -1297,10 +1298,13 @@ class NovelPage extends PureComponent {
   dropKeptCommand() {
     if (this.isCommandKept && !this.openCommands && !this.isMoving()) {
       this.isCommandKept = false;
+      // This one can be late as well.
+      this.openCommands = { isAsked: false, isInPlace: true };
       this.listRef.current?.scrollToOffset({
         offset: this.scrollY,
         animated: false,
       });
+      this.confirmCommands();
     }
   }
 
@@ -1370,7 +1374,8 @@ class NovelPage extends PureComponent {
     }
     if (this.openCommands) {
       this.areCommandsLate = true;
-      this.isCommandKept = Platform.OS === 'android';
+      this.isCommandKept =
+        Platform.OS === 'android' && !this.openCommands.isInPlace;
       if (!this.isMoving()) {
         // It was one of them, not the reader.
         this.partRead = 0;
