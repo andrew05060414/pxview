@@ -98,7 +98,8 @@ const release = (...extra) => {
   isHeld = false;
   const [list] = held[0] || [];
   const count = held.map(([ref]) => ref === list).lastIndexOf(true) + 1;
-  const old = held.slice(0, count);
+  // One old command is enough, and Android leaves out the events of the others.
+  const old = extra.length ? [] : held.slice(0, count);
   const newer = held.slice(count);
   held = [];
   log(`  ${old.length} old ones, then ${extra}, then ${newer.length} newer`);
