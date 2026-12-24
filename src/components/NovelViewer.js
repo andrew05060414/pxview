@@ -1006,8 +1006,8 @@ class NovelPage extends PureComponent {
     // reached this place, as a part of getReadingDistance(). Null once it did, or
     // the reader chose another one.
     this.partRead = this.isAnchorReached ? null : 0;
-    // Where a scroll without a finger started, with `partRead` at that time.
-    this.scrollStart = null;
+    // Whether the reader chose another place already, which was then saved.
+    this.isPlaceReplaced = false;
     this.isDragging = false;
     this.hasMomentum = false;
     // The offset that the list was told to scroll to, until a scroll event
@@ -1372,6 +1372,7 @@ class NovelPage extends PureComponent {
     const position = this.getCurrentPosition();
     if (position && position !== this.reportedPosition) {
       this.reportedPosition = position;
+      this.isPlaceReplaced = true;
       if (onPositionChange) {
         onPositionChange(sceneIndex, position);
       }
@@ -1394,7 +1395,6 @@ class NovelPage extends PureComponent {
 
   handleScrollSettled = () => {
     clearTimeout(this.settleTimer);
-    this.scrollStart = null;
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
     this.queueAnchorUpdate();
@@ -1462,7 +1462,6 @@ class NovelPage extends PureComponent {
 
   handleScroll = (e) => {
     const prevScrollY = this.scrollY;
-    const start = { scrollY: prevScrollY, partRead: this.partRead };
     this.readScrollY(e);
     this.listScrollY = this.scrollY;
     if (this.anchor) {
@@ -1471,9 +1470,6 @@ class NovelPage extends PureComponent {
       } else if (!this.anchorTimer || this.isAtAnchor()) {
         this.queueAnchorUpdate();
       }
-    }
-    if (!this.anchor && !this.isMoving() && !this.scrollStart) {
-      this.scrollStart = start;
     }
     this.scheduleScrollSettled();
     if (!this.isModalDragging) {
@@ -1497,7 +1493,6 @@ class NovelPage extends PureComponent {
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;
     this.hasMomentum = false;
-    this.scrollStart = null;
     this.releaseAnchor();
     clearTimeout(this.settleTimer);
   };
@@ -1526,16 +1521,22 @@ class NovelPage extends PureComponent {
   };
 
   // Only iOS sends this, and only after a tap on the status bar. So the reader
-  // did scroll there, however far that was and whatever else is on its way.
+  // did scroll there, even if it looked like a late command until now: this comes
+  // half a second after the last scroll event.
   handleScrollToTop = (e) => {
     this.handleScroll(e);
-    if (this.anchor || !this.scrollStart) {
+    // A command can stop the list on its way, which sends this as well.
+    if (
+      this.scrollY > ANCHOR_TOLERANCE ||
+      !this.isAnchorReached ||
+      this.isMoving()
+    ) {
       return;
     }
-    const { scrollY, partRead } = this.scrollStart;
-    this.partRead = partRead;
     if (this.isSavedPlaceKept()) {
-      this.partRead += (this.scrollY - scrollY) / this.getReadingDistance();
+      this.partRead = this.isPlaceReplaced
+        ? null
+        : (this.scrollY - this.releasedScrollY) / this.getReadingDistance();
     }
     this.handleScrollSettled();
   };

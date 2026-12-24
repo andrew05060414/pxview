@@ -430,10 +430,12 @@ const openReader = (store) => {
       await move(page, (dy * 3) / 4, 20);
       await send(page, 'onMomentumScrollEnd');
     },
-    // iOS sends no drag and no momentum for this, only where it ends.
-    tapStatusBar: async () => {
+    // iOS sends no drag and no momentum for this, and tells only half a second
+    // after the list stopped what it was. A command stops it halfway.
+    tapStatusBar: async (stopAt = 0) => {
       const page = getPage();
-      await move(page, -device.getList(page).scrollY, 20);
+      await move(page, stopAt - device.getList(page).scrollY, 20);
+      await run(stopAt ? 0 : 500);
       await send(page, 'onScrollToTop');
     },
     tap: () =>
@@ -1279,15 +1281,35 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     });
 
     if (os === 'ios') {
+      test('is not replaced when a late command stops the way to the top', async () => {
+        const { store, reader, runLateCommand } = await openShortPage(
+          800,
+          0.1,
+          [100, WINDOW.height],
+        );
+        await reader.drag(300);
+        await reader.run(300);
+        const chosen = reader.getPlace();
+        expectSaved(store, chosen);
+        await reader.tapStatusBar(156);
+        await runLateCommand(150);
+        await reader.run(300);
+        await emitAppState('background');
+        await reader.close();
+        expect(store.saves).toHaveLength(1);
+        expectSaved(store, chosen);
+      });
+
       test.each([
-        ['at once', 800, 0],
-        ['later on', 800, 3000],
-        ['at once', 60000, 0],
-        ['later on', 60000, 3000],
+        ['at once', 800, 0, null],
+        ['later on', 800, 3000, null],
+        ['after a late command', 800, 0, 64],
+        ['at once', 60000, 0, null],
+        ['later on', 60000, 3000, null],
       ])(
         'is replaced by the top after a tap on the status bar %s (%i characters)',
-        async (_name, length, delay) => {
-          const { store, reader } = await openInVain(GIVEN_UP, {
+        async (_name, length, delay, lateY) => {
+          const { store, reader, runLateCommand } = await openInVain(GIVEN_UP, {
             text: makeText(length),
             place: { page: 0, block: 0, offset: 0.1 },
           });
@@ -1299,6 +1321,10 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
           expectSaved(store, reader.getPlace());
           expect(getSaved(store).offset).toBeGreaterThan(0);
           await reader.run(delay);
+          if (lateY) {
+            await runLateCommand(lateY);
+            await reader.run(300);
+          }
           await reader.tapStatusBar();
           await reader.run(300);
           expect(reader.getPlace()).toMatchObject({ block: 0, offset: 0 });
