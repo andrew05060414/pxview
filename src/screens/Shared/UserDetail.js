@@ -19,6 +19,7 @@ import { connectLocalization } from '../../components/Localization';
 import PremiumBadge from '../../components/PremiumBadge';
 import BottomInset from '../../components/BottomInset';
 import PXHeader from '../../components/PXHeader';
+import HeaderTitleGlass from '../../components/HeaderTitleGlass';
 import FloatingTop, { TopInsetList } from '../../components/FloatingTop';
 import IllustCollection from '../../components/IllustCollection';
 import NovelCollection from '../../components/NovelCollection';
@@ -118,6 +119,7 @@ const styles = StyleSheet.create({
   },
   nameContainer: {
     flexDirection: 'column',
+    flexShrink: 1,
     marginLeft: 10,
   },
 });
@@ -307,23 +309,25 @@ class UserDetail extends Component {
         animation={isScrolled ? (isShowTitle ? 'fadeIn' : 'fadeOut') : null}
         duration={100}
       >
-        <PXThumbnailTouchable uri={user.profile_image_urls.medium} />
-        <View style={styles.nameContainer}>
-          <Text
-            style={{ color: theme.colors.headerTint }}
-            ellipsizeMode="tail"
-            numberOfLines={1}
-          >
-            {user.name}
-          </Text>
-          <Text
-            style={{ color: theme.colors.headerTint }}
-            ellipsizeMode="tail"
-            numberOfLines={1}
-          >
-            {user.account}
-          </Text>
-        </View>
+        <HeaderTitleGlass>
+          <PXThumbnailTouchable uri={user.profile_image_urls.medium} />
+          <View style={styles.nameContainer}>
+            <Text
+              style={{ color: theme.colors.headerTint }}
+              ellipsizeMode="tail"
+              numberOfLines={1}
+            >
+              {user.name}
+            </Text>
+            <Text
+              style={{ color: theme.colors.headerTint }}
+              ellipsizeMode="tail"
+              numberOfLines={1}
+            >
+              {user.account}
+            </Text>
+          </View>
+        </HeaderTitleGlass>
       </Animatable.View>
     );
   };

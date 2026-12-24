@@ -78,7 +78,7 @@ export const TopFade = ({ color }) => {
       style={[
         StyleSheet.absoluteFill,
         {
-          experimental_backgroundImage: `linear-gradient(to bottom, ${base}f2 0%, ${base}cc 75%, ${base}00 100%)`,
+          experimental_backgroundImage: `linear-gradient(to bottom, ${base}f2 0%, ${base}d9 80%, ${base}00 100%)`,
         },
       ]}
     />

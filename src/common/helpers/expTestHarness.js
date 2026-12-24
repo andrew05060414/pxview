@@ -135,7 +135,11 @@ const mockFeed = Array.from({ length: 30 }, (_, i) => ({
 const openListsAtEnd = () => {
   FlatList.prototype.componentDidMount = function componentDidMount() {
     if (!this.props.horizontal) {
-      setTimeout(() => this.scrollToEnd({ animated: false }), 2000);
+      // FlatList itself does not count the room below the floating bars.
+      setTimeout(
+        () => this.getScrollResponder()?.scrollToEnd({ animated: false }),
+        2000,
+      );
     }
   };
 };

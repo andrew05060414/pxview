@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 // import AppDrawerNavigator from './AppDrawerNavigator';
 import { useLocalization } from '../components/Localization';
 import { TopFade, TopInsetProvider } from '../components/FloatingTop';
+import GlassStackHeader from '../components/GlassStackHeader';
 import { getThemedHeaderStyle } from '../styles';
 import { SCREENS } from '../common/constants';
 import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
@@ -16,13 +17,17 @@ const AppTabNavigator = HAS_LIQUID_GLASS
 
 const Stack = createNativeStackNavigator();
 
-const styles = StyleSheet.create({
-  glassHeader: {
-    backgroundColor: 'transparent',
-  },
-});
-
-const renderTopFade = () => <TopFade />;
+// iOS draws an opaque strip behind its own header once a list reaches it, so
+// these pages have the header of the app. Tabs draw the fade for both.
+const renderTabsHeader = ({ back, options, route }) => (
+  <GlassStackHeader back={back} options={options} route={route} />
+);
+const renderListHeader = (props) => (
+  <>
+    <TopFade />
+    {renderTabsHeader(props)}
+  </>
+);
 
 const HeaderInset = ({ children }) => (
   <TopInsetProvider value={useHeaderHeight()}>{children}</TopInsetProvider>
@@ -113,12 +118,12 @@ const AppNavigator = ({ initialRouteName }) => {
   const { i18n } = useLocalization();
   const headerStyle = getThemedHeaderStyle(theme);
   // Content that scrolls behind the header has to use TopInsetList or
-  // TopInsetView. Tabs draw their own fade, which also covers the header.
+  // TopInsetView.
   const tabsHeader = HAS_LIQUID_GLASS
-    ? { headerTransparent: true, headerStyle: styles.glassHeader }
+    ? { headerTransparent: true, header: renderTabsHeader }
     : { headerStyle };
   const listHeader = HAS_LIQUID_GLASS
-    ? { ...tabsHeader, headerBackground: renderTopFade }
+    ? { headerTransparent: true, header: renderListHeader }
     : { headerStyle };
 
   // Opening a work is the most likely next step and should not wait for the

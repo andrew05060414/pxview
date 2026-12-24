@@ -18,6 +18,7 @@ import withWindowWidth from '../../components/withWindowWidth';
 import IllustDetailContent from '../../components/IllustDetailContent';
 import PXFab from '../../components/PXFab';
 import PXHeader from '../../components/PXHeader';
+import HeaderTitleGlass from '../../components/HeaderTitleGlass';
 import FloatingTop from '../../components/FloatingTop';
 import PXViewPager from '../../components/PXViewPager';
 import DetailInfoModal from '../../components/DetailInfoModal';
@@ -53,9 +54,11 @@ const styles = StyleSheet.create({
   headerThumnailNameContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
   },
   nameContainer: {
     flexDirection: 'column',
+    flexShrink: 1,
     marginLeft: 10,
   },
   headerRightContainer: {
@@ -333,31 +336,33 @@ class Detail extends Component {
         : styles.headerTitleContainer;
     return (
       <View style={titleContainerStyle}>
-        <PXTouchable
-          style={styles.headerThumnailNameContainer}
-          onPress={() => push(SCREENS.UserDetail, { userId: item.user.id })}
-        >
-          <PXThumbnail
-            uri={item.user.profile_image_urls.medium}
-            size={THUMBNAIL_SIZE}
-          />
-          <View style={styles.nameContainer}>
-            <Text
-              style={{ color: theme.colors.headerTint }}
-              ellipsizeMode="tail"
-              numberOfLines={1}
-            >
-              {item.user.name}
-            </Text>
-            <Text
-              style={{ color: theme.colors.headerTint }}
-              ellipsizeMode="tail"
-              numberOfLines={1}
-            >
-              {item.user.account}
-            </Text>
-          </View>
-        </PXTouchable>
+        <HeaderTitleGlass>
+          <PXTouchable
+            style={styles.headerThumnailNameContainer}
+            onPress={() => push(SCREENS.UserDetail, { userId: item.user.id })}
+          >
+            <PXThumbnail
+              uri={item.user.profile_image_urls.medium}
+              size={THUMBNAIL_SIZE}
+            />
+            <View style={styles.nameContainer}>
+              <Text
+                style={{ color: theme.colors.headerTint }}
+                ellipsizeMode="tail"
+                numberOfLines={1}
+              >
+                {item.user.name}
+              </Text>
+              <Text
+                style={{ color: theme.colors.headerTint }}
+                ellipsizeMode="tail"
+                numberOfLines={1}
+              >
+                {item.user.account}
+              </Text>
+            </View>
+          </PXTouchable>
+        </HeaderTitleGlass>
       </View>
     );
   };
