@@ -5,13 +5,16 @@ import {
   createOnShouldStartLoadWithRequest,
   defaultOriginWhitelist,
 } from 'react-native-webview/lib/WebViewShared';
-import Login from '../../src/screens/Auth/Login';
+import Login, { challengeFromUrl, getLoginCode } from '../../src/screens/Auth/Login';
+import PKCE from '../../src/common/helpers/pkce';
 import { tokenRequest } from '../../src/common/actions/auth';
 import { SCREENS } from '../../src/common/constants';
 
 const mockDispatch = jest.fn();
+const mockStore = { getState: jest.fn(() => ({ auth: {} })) };
 jest.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
+  useStore: () => mockStore,
   useSelector: (selector) => selector({ auth: {} }),
 }));
 jest.mock('react-native-webview', () => 'WebView');
@@ -25,10 +28,10 @@ jest.mock('../../src/styles', () => ({
   globalStyleVariables: {},
 }));
 jest.mock('../../src/common/helpers/pkce', () => ({
-  getPKCE: async () => ({ codeVerifier: 'verifier' }),
+  getPKCE: jest.fn(async () => ({ codeVerifier: 'verifier' })),
 }));
 
-const loginUrl = 'https://app-api.pixiv.net/web/v1/login?client=pixiv-android';
+const loginUrl = 'https://app-api.pixiv.net/web/v1/login?code_challenge=c&client=pixiv-android';
 
 const mockPopTo = jest.fn();
 
@@ -106,20 +109,26 @@ describe('Login on iOS', () => {
   let tree;
 
   const openLogin = async (callbackUrl) => {
-    NativeModules.PXWebAuth = { start: jest.fn(async () => callbackUrl) };
+    NativeModules.PXWebAuth = {
+      start: jest.fn(async () => callbackUrl),
+      cancel: jest.fn(),
+    };
     await act(async () => {
       tree = renderer.create(<LoginScreen />);
     });
   };
 
   beforeEach(() => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
     mockDispatch.mockClear();
     mockPopTo.mockClear();
+    mockStore.getState.mockReturnValue({ auth: {} });
   });
 
   afterEach(async () => {
     await act(async () => tree.unmount());
     delete NativeModules.PXWebAuth;
+    jest.restoreAllMocks();
   });
 
   // the store here never gets a user, so the exchange counts as failed
@@ -129,11 +138,34 @@ describe('Login on iOS', () => {
     expect(NativeModules.PXWebAuth.start).toHaveBeenCalledWith(
       loginUrl,
       'pixiv',
+      expect.any(String),
     );
     expect(tree.root.findAllByType('WebView')).toHaveLength(0);
     expect(mockDispatch).toHaveBeenCalledWith(
       tokenRequest('a-b_c+1', 'verifier'),
     );
+    expect(mockPopTo).toHaveBeenCalledWith(SCREENS.Auth);
+  });
+
+  it('returns to the login button for malformed or ambiguous callbacks', async () => {
+    await openLogin('pixiv://account/login?code=%');
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(mockPopTo).toHaveBeenCalledWith(SCREENS.Auth);
+  });
+
+  it('fails before presenting when PKCE cannot be read', async () => {
+    PKCE.getPKCE.mockRejectedValueOnce(new Error('synthetic storage error'));
+    await openLogin(null);
+    expect(NativeModules.PXWebAuth.start).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(mockPopTo).toHaveBeenCalledWith(SCREENS.Auth);
+  });
+
+  it('does not open a system session while a previous exchange is busy', async () => {
+    mockStore.getState.mockReturnValue({ auth: { loading: true } });
+    await openLogin('pixiv://account/login?code=new');
+    expect(NativeModules.PXWebAuth.start).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
     expect(mockPopTo).toHaveBeenCalledWith(SCREENS.Auth);
   });
 
@@ -144,3 +176,37 @@ describe('Login on iOS', () => {
     expect(mockPopTo).toHaveBeenCalledWith(SCREENS.Auth);
   });
 });
+
+  
+// Exercise the actual parser rather than relying on native callback validity.
+describe('login callback parser', () => {
+  it.each([
+    'pixiv://account/login?code=%',
+    'pixiv://account/login?code=%00',
+    'pixiv://account/login?code=%20%20',
+    'pixiv://account/login?code=ok&malformed',
+    'pixiv://account/login?code=%E0%A4%A',
+    'pixiv://account/login?code=a&code=b',
+    'pixiv://account/login?code=a&%63ode=b',
+    'pixiv://account/login?error=access_denied&code=a',
+    'pixiv://account/login?via=login#&code=a',
+    'pixiv://illusts/123?code=a',
+  ])('rejects malformed or ambiguous callback %s', (value) => {
+    expect(getLoginCode(value)).toBeUndefined();
+  });
+  it('decodes the valid code exactly once', () => {
+    expect(getLoginCode('pixiv://account/login?code=a%2Bb&via=login')).toBe('a+b');
+  });
+});
+
+  it.each([
+    'https://app-api.pixiv.net/web/v1/login?x=1#&code_challenge=c',
+    'https://app-api.pixiv.net/web/v1/login?code_challenge=a&code_challenge=b',
+    'https://example.invalid/web/v1/login?code_challenge=c',
+    'https://app-api.pixiv.net/web/v1/login?code_challenge=c&bad',
+  ])('rejects ambiguous or foreign PKCE URL %s', (url) => {
+    expect(challengeFromUrl(url)).toBeUndefined();
+  });
+  it('extracts the unique challenge from the Pixiv HTTPS URL', () => {
+    expect(challengeFromUrl(loginUrl)).toBe('c');
+  });
