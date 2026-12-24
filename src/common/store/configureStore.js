@@ -31,6 +31,7 @@ import getStoredStateMigrateToFileSystemStorage, {
   isConfirmedLegacyKey,
   isPendingLegacyKey,
   readConfirmedLegacyKeys,
+  resolveMuteUsers,
   writeConfirmedLegacyKeys,
   writeMigrationBaseline,
   writePendingLegacyKeys,
@@ -193,6 +194,7 @@ const ENTITY_REFERRING_SLICES = [
 
 const markEntitiesToSave = (previous, state) =>
   previous &&
+  state.entities &&
   previous.entities === state.entities &&
   ENTITY_REFERRING_SLICES.some((key) => previous[key] !== state[key])
     ? { ...state, entities: { ...state.entities } }
@@ -631,25 +633,11 @@ export default function configureStore(options = {}) {
         return state;
       }
       const { entities, muteUsers, initialScreenSettings } = state;
-      const usersMap = (entities && entities.users) || {};
-      const muteItems = Array.isArray(muteUsers?.items) ? muteUsers.items : [];
       // migrate from array of id to array of object
-      const items = muteItems
-        .map((idOrUser) => {
-          if (idOrUser && typeof idOrUser === 'object' && idOrUser.id != null) {
-            return idOrUser;
-          }
-          const user = usersMap[idOrUser];
-          if (user) {
-            return {
-              id: user.id,
-              name: user.name,
-              profile_image_urls: user.profile_image_urls,
-            };
-          }
-          return null;
-        })
-        .filter((item) => item);
+      const { items } = resolveMuteUsers(
+        muteUsers,
+        entities && entities.users,
+      ).slice;
       const nextRouteName =
         initialScreenSettings?.routeName === SCREENS.Ranking
           ? SCREENS.RankingPreview
@@ -657,6 +645,7 @@ export default function configureStore(options = {}) {
       return {
         ...state,
         muteUsers: {
+          ...muteUsers,
           items,
         },
         ...(initialScreenSettings
