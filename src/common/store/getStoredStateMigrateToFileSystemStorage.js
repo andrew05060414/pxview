@@ -181,8 +181,11 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
     .filter(passWhitelistBlacklist)
     .filter((key) => !onlyKeys || onlyKeys.indexOf(key) !== -1)
     .filter((key) => {
+      const storageKey = createStorageKey(key);
       const skipConfirmed = v4Config && v4Config.skipConfirmedKeys;
-      return !skipConfirmed || !isConfirmedLegacyKey(createStorageKey(key), skipConfirmed);
+      const forceRestore = v4Config && v4Config.forceRestoreKeys;
+      return (forceRestore && forceRestore.includes(storageKey)) ||
+        !skipConfirmed || !isConfirmedLegacyKey(storageKey, skipConfirmed);
     });
   const failedKeys = [];
   const transientFailedKeys = [];
@@ -617,18 +620,34 @@ export async function writeConfirmedLegacyKeys(storage, keys) {
   );
 }
 
+export class MigrationBaselineReadError extends Error {}
+
 export async function readMigrationBaseline(storage) {
   try {
     const raw = await callStorageMethod(storage, 'getItem', LEGACY_BASELINE_KEY);
-    if (raw == null || raw === '') {
-      return null;
+    // null/undefined means missing. Empty/truncated text and failed reads do not.
+    if (raw == null) return null;
+    const baseline = JSON.parse(raw);
+    const ids = isPlainRecord(baseline) && baseline[BASELINE_V4_HISTORY_WRITTEN];
+    const validIds = (values) =>
+      Array.isArray(values) &&
+      values.every((id) => typeof id === 'string' || Number.isFinite(id));
+    if (
+      !isPlainRecord(baseline) ||
+      (ids !== undefined &&
+        (!isPlainRecord(ids) || !Object.values(ids).every(validIds))) ||
+      [BASELINE_V5_KEYS, BASELINE_V5_WRITTEN].some(
+        (key) => baseline[key] !== undefined &&
+          !(Array.isArray(baseline[key]) && baseline[key].every((s) => typeof s === 'string')),
+      )
+    ) {
+      throw new Error('invalid legacy migration baseline');
     }
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed
-      : null;
+    return baseline;
   } catch (_err) {
-    return null;
+    // Distinguish a failed read from a genuinely absent receipt or a later
+    // failed write, so the scalar-only fallback can remain conservative.
+    throw new MigrationBaselineReadError('legacy migration baseline could not be read');
   }
 }
 
@@ -747,6 +766,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
     // Baseline changes from slices a retry wrote; applied by configureStore
     // only after the written state is verified on disk.
     let baselinePatch = null;
+    let baseline;
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
     const entitiesV4Key = `${v4Prefix}entities`;
@@ -782,12 +802,23 @@ export default function getStoredStateMigrateToFileSystemStorage(
         if (!slice || typeof slice !== 'object' || !Array.isArray(slice.items)) {
           return;
         }
+        const writtenList =
+          previouslyWritten && Array.isArray(previouslyWritten[sliceKey])
+            ? previouslyWritten[sliceKey].map(String)
+            : [];
+        const writtenSet = new Set(writtenList);
+        // A previously retained raw list needs the same entity check even
+        // when the old entities key has become readable. Never receipt an ID
+        // that the persistence transform would discard as an orphan.
+        const retainedHistory =
+          entitiesPending || writtenSet.size > 0 ||
+          slice.items.some((id) => quarantinedV4History.has(`${sliceKey}:${String(id)}`));
         const resolvedItems = slice.items.filter((id) => {
           if (!historyQuarantineReadable || !markerReadable) return false;
           const token = `${sliceKey}:${String(id)}`;
           if (quarantinedV4History.has(token)) return false;
           if (
-            entitiesPending &&
+            retainedHistory &&
             !hasBrowsingHistoryEntity(availableEntities, sliceKey, id)
           ) {
             if (!v5StillPending) {
@@ -802,11 +833,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
         if (droppedAny) {
           succeeded.delete(`${v4Prefix}${sliceKey}`);
         }
-        const writtenList =
-          previouslyWritten && Array.isArray(previouslyWritten[sliceKey])
-            ? previouslyWritten[sliceKey].map(String)
-            : [];
-        const writtenSet = new Set(writtenList);
         const freshItems = resolvedItems.filter(
           (id) => !writtenSet.has(String(id)),
         );
@@ -849,6 +875,16 @@ export default function getStoredStateMigrateToFileSystemStorage(
 
     const finish = async (source, state) => {
       let cleanupBlocked = !markerReadable || !historyQuarantineReadable;
+      let baselineUnavailable = false;
+      const initialHistory = source === 'filesystem' ? null : initialV4HistoryWritten;
+      const hasInitialHistory = initialHistory && Object.keys(initialHistory).length > 0;
+      const previousHistory = baseline && baseline[BASELINE_V4_HISTORY_WRITTEN];
+      let initialHistoryVerified = !hasInitialHistory ||
+        Boolean(previousHistory && Object.keys(initialHistory).every((key) =>
+          initialHistory[key].every((id) =>
+            (previousHistory[key] || []).map(String).includes(String(id)),
+          ),
+        ));
       if (historyQuarantineChanged) {
         try {
           await writeVerifiedJson(
@@ -900,7 +936,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
         markerStorage &&
         typeof markerStorage.setItem === 'function'
       ) {
-        let shouldPersistBaseline = pendingKeys.length > 0;
+        let shouldPersistBaseline = pendingKeys.length > 0 || hasInitialHistory;
         if (!shouldPersistBaseline && v4Config && v4Config.storage) {
           try {
             const allV4Keys =
@@ -919,8 +955,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
         }
         if (shouldPersistBaseline) {
           try {
-            const existingBaseline = await readMigrationBaseline(markerStorage);
-            if (!existingBaseline) {
+            if (!baseline) {
               const initialBaseline = await buildInitialBaseline(state);
               if (v5SliceKeys.length) {
                 initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
@@ -933,11 +968,24 @@ export default function getStoredStateMigrateToFileSystemStorage(
                   initialV4HistoryWritten;
               }
               await writeMigrationBaseline(markerStorage, initialBaseline);
+              initialHistoryVerified = true;
+            } else if (!initialHistoryVerified) {
+              await applyMigrationBaselinePatch(markerStorage, {
+                slices: {}, v5Keys: [], v5Written: [],
+                v4HistoryWritten: initialHistory,
+              });
+              initialHistoryVerified = true;
             }
           } catch (_err) {
-            // Leave baseline absent if persistence fails; never fabricate later.
+            // Scalar-only missing-baseline fallback is still allowed.
           }
         }
+      }
+      // A skipped write (for example a failed pending or quarantine record)
+      // is as unsafe as a failed write for newly imported retained IDs.
+      if (!initialHistoryVerified) {
+        cleanupBlocked = true;
+        baselineUnavailable = true;
       }
       if (onResult) {
         onResult({
@@ -947,6 +995,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           markerKeys,
           migratedKeys,
           cleanupBlocked,
+          baselineUnavailable,
           baselinePatch,
           v5SliceKeys,
         });
@@ -1008,6 +1057,17 @@ export default function getStoredStateMigrateToFileSystemStorage(
         }
       }
       const v4Pending = previousPending.filter(isV4Key);
+      // A deferred unreceipted v5 mute ID may need an entity source that a
+      // previous cleanup confirmed but did not remove. The explicit pending
+      // entity key overrides that confirmation for this retry only, without
+      // reopening other confirmed history or settings.
+      const rawMuteItems = v5Slices.muteUsers && v5Slices.muteUsers.items;
+      const priorV5Written = (baseline && baseline[BASELINE_V5_WRITTEN]) || [];
+      const forcePendingEntities =
+        previousPending.includes(entitiesV4Key) &&
+        !priorV5Written.includes('muteUsers') &&
+        Array.isArray(rawMuteItems) &&
+        rawMuteItems.some((item) => item != null && typeof item !== 'object');
       const shouldScanUnconfirmedV4 =
         v4Pending.indexOf(v4Prefix) !== -1 ||
         previousConfirmed === null ||
@@ -1024,15 +1084,34 @@ export default function getStoredStateMigrateToFileSystemStorage(
             onlyKeys = uniqueSorted([...onlyKeys, ...ENTITY_GROUP]);
           }
         }
+        if (forcePendingEntities) {
+          // In an exact/prefix-confirmed retry, avoid reopening other
+          // confirmed members of ENTITY_GROUP expanded above.
+          skipConfirmedKeys = previousConfirmed || [];
+        }
         try {
-          const { state, failedKeys, succeededKeys } = await getStoredStateV4(
-            skipConfirmedKeys
-              ? { ...v4Config, skipConfirmedKeys }
-              : v4Config,
-            onlyKeys,
-          );
+          const { state, failedKeys, succeededKeys, allKeys } =
+            await getStoredStateV4(
+              skipConfirmedKeys
+                ? {
+                    ...v4Config,
+                    skipConfirmedKeys,
+                    ...(forcePendingEntities
+                      ? { forceRestoreKeys: [entitiesV4Key] }
+                      : {}),
+                  }
+                : v4Config,
+              onlyKeys,
+            );
+          knownV4Keys = allKeys || null;
           v4Slices = state || {};
-          recordV4Read(failedKeys, succeededKeys, v4Pending);
+          const attempted = forcePendingEntities
+            ? v4Pending.filter((key) =>
+                key === entitiesV4Key ||
+                !isConfirmedLegacyKey(key, skipConfirmedKeys),
+              )
+            : v4Pending;
+          recordV4Read(failedKeys, succeededKeys, attempted);
         } catch (_err) {
           failed.add(v4Prefix);
         }
@@ -1085,7 +1164,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
       if (!Object.keys(v4Slices).length && !Object.keys(v5Slices).length) {
         return fileState;
       }
-      const baseline = await readMigrationBaseline(markerStorage);
       const v5Written =
         baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
           ? baseline[BASELINE_V5_WRITTEN]
@@ -1118,6 +1196,54 @@ export default function getStoredStateMigrateToFileSystemStorage(
       );
       v4Slices = filteredV4.state || {};
       const newlyWrittenV4History = filteredV4.newlyWritten || {};
+      // A primitive old mute ID must resolve to the user with that ID in
+      // the eventual merged entities, not merely to a truthy cache entry.
+      // This also applies after a successful read: malformed data is not a
+      // confirmed migration. Defer the whole slice and retain its sources.
+      const muteItems = v5Slices.muteUsers && v5Slices.muteUsers.items;
+      if (
+        v5Written.indexOf('muteUsers') === -1 &&
+        Array.isArray(muteItems)
+      ) {
+        const users = mergeEntities(availableEntities, fileState.entities).users || {};
+        const validId = (id) =>
+          (typeof id === 'string' && id.length > 0) ||
+          (typeof id === 'number' && Number.isFinite(id));
+        const hasUnresolvedId = muteItems.some((item) => {
+          if (item == null || typeof item === 'object') return false;
+          const user = Object.prototype.hasOwnProperty.call(users, item)
+            ? users[item]
+            : null;
+          return !validId(item) || !user || !validId(user.id) ||
+            String(user.id) !== String(item);
+        });
+        if (hasUnresolvedId) {
+          delete v5Slices.muteUsers;
+          v5Migrated = false;
+          failed.add(v5Key);
+          // A v4 entity may still be needed after a malformed file cache
+          // is trimmed/repaired. Include previously confirmed but retained
+          // raw sources: the read scan can skip them, but they must not be
+          // deleted. An unknown key listing is not proof of absence.
+          if (!knownV4Keys) {
+            try {
+              knownV4Keys = await callStorageMethod(
+                v4Config.storage, 'getAllKeys',
+              );
+            } catch (_err) {
+              knownV4Keys = null;
+            }
+          }
+          if (
+            Object.prototype.hasOwnProperty.call(v4Slices, 'entities') ||
+            !Array.isArray(knownV4Keys) ||
+            knownV4Keys.includes(entitiesV4Key)
+          ) {
+            failed.add(entitiesV4Key);
+            succeeded.delete(entitiesV4Key);
+          }
+        }
+      }
       const combinedKeys = uniqueSorted([
         ...Object.keys(v4Slices),
         ...Object.keys(v5Slices),
@@ -1234,6 +1360,30 @@ export default function getStoredStateMigrateToFileSystemStorage(
     } catch (_err) {
       // Not known: the read below tells whether there is a file.
       fileStoreExists = true;
+    }
+
+    try {
+      baseline = await readMigrationBaseline(markerStorage);
+    } catch (_err) {
+      // The old list and the current file disagree after a user clears history.
+      // Without its receipt we cannot tell a new ID from one already cleared.
+      // Use the file alone, or an unsaved session if it too cannot be read.
+      let state;
+      try {
+        state = await getStoredState(currentConfig);
+      } catch (_fileError) {
+        state = undefined;
+      }
+      if (onResult) {
+        onResult({
+          source: hasRestorableState(state) ? 'filesystem' : 'empty',
+          state,
+          cleanupBlocked: true,
+          baselineUnavailable: true,
+          pendingKeys: [], markerKeys: [], migratedKeys: [],
+        });
+      }
+      return state;
     }
 
     try {

@@ -27,6 +27,7 @@ import { withSavedFlags } from '../reducers/entities';
 import rootSaga from '../sagas';
 import getStoredStateMigrateToFileSystemStorage, {
   applyMigrationBaselinePatch,
+  MigrationBaselineReadError,
   isConfirmedLegacyKey,
   isPendingLegacyKey,
   readConfirmedLegacyKeys,
@@ -245,7 +246,7 @@ const getAllLegacyKeys = async (storage) => {
 // fields a reducer resets on REHYDRATE, e.g. auth.rehydrated, come out as
 // they really persist), then the whitelist, inbound transforms, JSON
 // serialization and outbound transforms, as persistStore/getStoredState do.
-const toPersistedForm = async (config, state) => {
+const toPersistedRecord = async (config, state) => {
   const { _persist, ...inbound } = state || {};
   const migrated =
     typeof config.migrate === 'function'
@@ -274,6 +275,12 @@ const toPersistedForm = async (config, state) => {
       ),
     );
   });
+  return raw;
+};
+
+const toPersistedForm = async (config, state) => {
+  const raw = await toPersistedRecord(config, state);
+  const transforms = config.transforms || [];
   const persisted = {};
   Object.keys(raw).forEach((key) => {
     persisted[key] = transforms.reduceRight(
@@ -501,6 +508,9 @@ export default function configureStore(options = {}) {
   // defaults and would save them over it. The file stays as it is instead,
   // for the next start.
   let isSavingPaused = false;
+  // A retry may have added previously unavailable history. Until its receipt
+  // is durable, any user edit is memory-only, never an ordinary root write.
+  let isCommittingMigration = false;
   let startupReadSettled = false;
   let onStartupReadSettled = () => {};
   // Redux PAUSE does not stop a migration that resumes after its timeout.
@@ -510,10 +520,20 @@ export default function configureStore(options = {}) {
       : mutate(...args);
   const fileStorage = {
     ...safeStorage,
-    setItem: whileSaving(safeStorage.setItem),
-    removeItem: whileSaving(safeStorage.removeItem),
+    setItem: whileSaving((key, ...args) =>
+      isCommittingMigration && key === 'persist:root'
+        ? Promise.reject(new Error('Migration receipt not committed'))
+        : safeStorage.setItem(key, ...args),
+    ),
+    removeItem: whileSaving((key, ...args) =>
+      isCommittingMigration && key === 'persist:root'
+        ? Promise.reject(new Error('Migration receipt not committed'))
+        : safeStorage.removeItem(key, ...args),
+    ),
   };
   const pauseSavingAfterFailedLoad = () => (next) => (action) => {
+    // An unrelated request to resume persistence must not bypass the gate.
+    if (action.type === PERSIST && isCommittingMigration) return action;
     if (action.type === REHYDRATE && action.err) {
       isSavingPaused = true;
       next({ type: PAUSE });
@@ -702,6 +722,21 @@ export default function configureStore(options = {}) {
           toPersistedForm: (state) => toPersistedForm(persistConfig, state),
           onResult: (result) => {
             migrationResult = result || { source: 'empty', state: undefined };
+            if (migrationResult.baselineUnavailable) {
+              // Reuse the existing read-only fence before REHYDRATE can save.
+              isSavingPaused = true;
+              store.dispatch({ type: PAUSE });
+            } else if (!isSavingPaused && migrationResult.baselinePatch) {
+              const patch = migrationResult.baselinePatch;
+              // A scalar-only retry has its existing default/baseline
+              // comparison fallback. Retained collections need a durable
+              // replay receipt before the user may save a clear or removal.
+              if ((patch.v5Written || []).length ||
+                Object.keys(patch.v4HistoryWritten || {}).length) {
+                isCommittingMigration = true;
+                store.dispatch({ type: PAUSE });
+              }
+            }
           },
         },
       ),
@@ -737,6 +772,10 @@ export default function configureStore(options = {}) {
       showAlert(i18n.savedStateReset, i18n.savedStateResetError);
       return;
     }
+    if (migrationResult.baselineUnavailable) {
+      showLoadError();
+      return;
+    }
     isSavingPaused = false;
     const stateKey = `persist:${persistConfig.key}`;
     try {
@@ -765,22 +804,28 @@ export default function configureStore(options = {}) {
   // The buttons change places, so that a double tap on the first one does not
   // confirm the reset.
   const showLoadError = () =>
-    showAlert(i18n.savedStateLoadError, i18n.savedStateLoadErrorInfo, [
-      {
-        text: i18n.savedStateReset,
-        style: 'destructive',
-        onPress: () =>
-          showAlert(i18n.savedStateReset, i18n.savedStateResetConfirm, [
-            { text: i18n.cancel, style: 'cancel' },
+    showAlert(
+      i18n.savedStateLoadError,
+      i18n.savedStateLoadErrorInfo,
+      migrationResult.baselineUnavailable
+        ? [{ text: i18n.ok }]
+        : [
             {
               text: i18n.savedStateReset,
               style: 'destructive',
-              onPress: resetSavedState,
+              onPress: () =>
+                showAlert(i18n.savedStateReset, i18n.savedStateResetConfirm, [
+                  { text: i18n.cancel, style: 'cancel' },
+                  {
+                    text: i18n.savedStateReset,
+                    style: 'destructive',
+                    onPress: resetSavedState,
+                  },
+                ]),
             },
-          ]),
-      },
-      { text: i18n.ok },
-    ]);
+            { text: i18n.ok },
+          ],
+    );
 
   let resolveLegacyCleanup;
   const legacyCleanupPromise = new Promise((resolve) => {
@@ -788,6 +833,8 @@ export default function configureStore(options = {}) {
   });
 
   const verifyAndClearLegacyStorage = async () => {
+    const committing = isCommittingMigration;
+    let receiptCommitted = false;
     try {
       if (isSavingPaused) {
         showLoadError();
@@ -832,25 +879,73 @@ export default function configureStore(options = {}) {
       const expectedState = needsVerify ? store.getState() : null;
       let verification = EMPTY_VERIFICATION;
       if (canVerifyRoot && needsVerify) {
-        await persistor.flush();
+        if (committing) {
+          if (migrationResult.cleanupBlocked) return false;
+          // Build from the verified incoming migration, not mutable Redux
+          // state: even a synchronous subscriber may have cleared history.
+          const raw = await toPersistedRecord(persistConfig, migrationResult.state);
+          const written = baselinePatch.v4HistoryWritten || {};
+          const allIdsPresent = Object.keys(written).every((slice) => {
+            const items = JSON.parse(raw[slice] || '{}').items || [];
+            return written[slice].every((id) => items.some((item) => String(item) === String(id)));
+          });
+          if (!allIdsPresent) return false;
+          raw._persist = JSON.stringify({
+            version: persistConfig.version,
+            rehydrated: true,
+          });
+          const text = JSON.stringify(raw);
+          const key = `persist:${persistConfig.key}`;
+          // This one immutable migration snapshot bypasses the ordinary root
+          // gate. A string write is not automatically retried by safeStorage.
+          await safeStorage.setItem(key, text);
+          if ((await safeStorage.getItem(key)) !== text) return false;
+        } else {
+          await persistor.flush();
+        }
         verification = await verifyPersistedRoot(
           fileStorage,
           persistConfig,
           migrationResult,
-          expectedState,
+          committing ? await toPersistedForm(persistConfig, migrationResult.state) : expectedState,
         );
         const verifiedBaselinePatch = filterVerifiedBaselinePatch(
           baselinePatch,
           verification,
         );
+        // Only replay-sensitive receipts fence normal saves. Other slices
+        // may remain unverified and be retried under the existing rules.
+        if (committing && (
+          !verifiedBaselinePatch ||
+          JSON.stringify(verifiedBaselinePatch.v5Written) !==
+            JSON.stringify(baselinePatch.v5Written) ||
+          JSON.stringify(verifiedBaselinePatch.v4HistoryWritten) !==
+            JSON.stringify(baselinePatch.v4HistoryWritten)
+        )) {
+          return false;
+        }
         if (verifiedBaselinePatch) {
           try {
             await applyMigrationBaselinePatch(
               fileStorage,
               verifiedBaselinePatch,
             );
-          } catch (_err) {
-            // Old baseline stays; the next launch redoes the same write.
+            receiptCommitted = true;
+          } catch (err) {
+            if (committing) {
+              // The root was saved but the new replay receipt was not verified.
+              return false;
+            }
+            if (err instanceof MigrationBaselineReadError) {
+              // An unreadable receipt must never authorize legacy cleanup.
+              migrationResult.baselineUnavailable = true;
+              isSavingPaused = true;
+              store.dispatch({ type: PAUSE });
+              showLoadError();
+              return false;
+            }
+            // Preserve the original scalar-only write-failure fallback. A
+            // local scalar edit is compared to the defaults on a future boot.
           }
         }
         const verifiedMigratedKeys = migratedKeys.filter((key) =>
@@ -874,7 +969,7 @@ export default function configureStore(options = {}) {
         }
       }
 
-      if (pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
+      if (!committing && pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
         try {
           await persistor.flush();
         } catch (_err) {
@@ -946,6 +1041,25 @@ export default function configureStore(options = {}) {
     } catch (_e) {
       return false;
     } finally {
+      if (committing) {
+        isCommittingMigration = false;
+        if (receiptCommitted && !isSavingPaused) {
+          // The receipt now covers the saved migration. Replay the actual
+          // current store, including any edits made while it was held.
+          store.dispatch({ type: PERSIST, register() {}, rehydrate() {} });
+          store.dispatch({ type: SAVE_STATE });
+          try {
+            await persistor.flush();
+          } catch (_err) {
+            // Ordinary save failures retain the last complete root.
+          }
+        } else if (!isSavingPaused) {
+          migrationResult.baselineUnavailable = true;
+          isSavingPaused = true;
+          store.dispatch({ type: PAUSE });
+          showLoadError();
+        }
+      }
       resolveLegacyCleanup(true);
     }
   };
