@@ -74,9 +74,10 @@ const styles = StyleSheet.create({
     height: 1,
     opacity: 0,
   },
+  // Enough for thousands of times that the reader takes over.
   fenceContent: {
     width: 1,
-    height: 200,
+    height: 100000,
   },
   scrollIndicatorTrack: {
     position: 'absolute',
@@ -468,6 +469,7 @@ const LIST_CHECK_DELAY = 500;
 const MAX_LIST_REPAIRS = 3;
 const SCROLL_SETTLE_DELAY = 150;
 const ANCHOR_TOLERANCE = 2;
+const FENCE_STEP = 10;
 // A shorter scroll can be an accidental touch.
 const MIN_READING_DISTANCE = 40;
 // Longer than the scrollEventThrottle, so that the retry sends a scroll event.
@@ -526,29 +528,47 @@ class NovelHtmlChunk extends PureComponent {
   }
 }
 
-// Tells when all scroll commands sent so far have run. The commands of all
-// scroll views wait in one queue of the UI thread, and their scroll events come
-// back in one queue too. So once this view reports a scroll, everything from
-// the commands before it has arrived.
+// Tells when all scroll commands sent so far have run and their scroll events
+// have arrived. It scrolls a view of its own, which goes through the same queues,
+// and waits for the scroll event. It does so twice, as one event can be early:
+// - A scroll event that waits for JS is replaced by the next one of its view, in
+//   its old place, ahead of the events that other views sent in between.
+// - Android runs all commands before it mounts views. One that needs a new view
+//   or its layout runs after that, and so after newer commands.
+// Once the last event of this view has arrived none is left to be replaced, and
+// the next command waits for that mount as well.
 class ScrollCommandFence extends PureComponent {
   scrollRef = React.createRef();
 
   offset = 0;
 
-  callbacks = [];
+  waiting = [];
+
+  confirming = [];
 
   afterCommands(callback) {
-    this.callbacks.push(callback);
-    // Only another offset than the last one gives a scroll event.
-    this.offset = (this.offset + 10) % 100;
+    this.waiting.push(callback);
+    this.scroll();
+  }
+
+  scroll() {
+    // Never the same offset again, so that no old event looks like the last one.
+    this.offset += FENCE_STEP;
     this.scrollRef.current.scrollTo({ y: this.offset, animated: false });
   }
 
   handleScroll = ({ nativeEvent: { contentOffset } }) => {
-    // An earlier offset is not the last command yet. Android rounds to pixels.
-    if (Math.abs(contentOffset.y - this.offset) < ANCHOR_TOLERANCE) {
-      this.callbacks.splice(0).forEach((callback) => callback());
+    // Android rounds to pixels.
+    if (Math.abs(contentOffset.y - this.offset) > ANCHOR_TOLERANCE) {
+      return;
     }
+    const confirmed = this.confirming;
+    this.confirming = this.waiting;
+    this.waiting = [];
+    if (this.confirming.length) {
+      this.scroll();
+    }
+    confirmed.forEach((callback) => callback());
   };
 
   render() {
@@ -1000,8 +1020,8 @@ class NovelPage extends PureComponent {
     this.isRestoreTimeUp = false;
     this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
     this.restoreTarget = null;
-    // Whether commands from before the reader took over can still arrive.
-    this.hasLateCommands = false;
+    // Set while commands from before the reader took over can still arrive.
+    this.lateCommands = null;
     // How far the reader has scrolled since taking over from a list that had not
     // reached this place, as a part of getReadingDistance(). Null once it did, or
     // the reader chose another one.
@@ -1282,9 +1302,13 @@ class NovelPage extends PureComponent {
     }
     if (!this.isAnchorReached && this.partRead !== null) {
       this.partRead = 0;
-      this.hasLateCommands = true;
+      const lateCommands = {};
+      this.lateCommands = lateCommands;
       this.props.afterScrollCommands(() => {
-        this.hasLateCommands = false;
+        // Not if the reader has taken over from another list since.
+        if (this.lateCommands === lateCommands) {
+          this.lateCommands = null;
+        }
       });
     }
     this.releasedAnchor = this.isAnchorReached ? this.anchor : null;
@@ -1424,7 +1448,7 @@ class NovelPage extends PureComponent {
       } else if (
         distance !== 0 &&
         this.isAnchorReached &&
-        this.hasLateCommands &&
+        this.lateCommands &&
         // A command moves the list at once, without momentum.
         !this.isMoving()
       ) {
