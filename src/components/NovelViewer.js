@@ -823,7 +823,7 @@ class NovelPage extends PureComponent {
     if (openPosition && openPosition !== prevProps.openPosition) {
       this.anchor = limitPosition(openPosition, this.getBlockCount());
       this.reportedPosition = this.anchor;
-      this.maxRestoreOffset = null;
+      this.restoreOffsets.clear();
       this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
       this.partRead = null;
       this.queueAnchorUpdate();
@@ -947,8 +947,7 @@ class NovelPage extends PureComponent {
     this.isAnchorReached = isTopOfPage(this.anchor);
     // From RESTORE_TIME_LIMIT on, not all blocks have to be measured.
     this.isRestoreTimeUp = false;
-    this.maxRestoreOffset = null;
-    this.readerMomentum = false;
+    this.restoreOffsets = new Set();
     this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
     this.restoreTarget = null;
     this.lateCommandsUntil = 0;
@@ -1145,10 +1144,7 @@ class NovelPage extends PureComponent {
     // offset again, so every other try is a pixel off.
     this.requestedScrollY = retries % 2 ? scrollY : Math.abs(scrollY - 1);
     if (restoring) {
-      this.maxRestoreOffset = Math.max(
-        this.maxRestoreOffset ?? 0,
-        this.requestedScrollY,
-      );
+      this.restoreOffsets.add(this.requestedScrollY);
       this.restoreTriesLeft -= 1;
     }
     list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
@@ -1162,7 +1158,7 @@ class NovelPage extends PureComponent {
   handleAnchorReached() {
     // Already true for a place that the reader scrolled to.
     if (!this.isAnchorReached) {
-      this.maxRestoreOffset = null;
+      this.restoreOffsets.clear();
       this.partRead = null;
     }
     this.isAnchorReached = true;
@@ -1343,7 +1339,6 @@ class NovelPage extends PureComponent {
   }
 
   handleScrollSettled = () => {
-    this.readerMomentum = false;
     clearTimeout(this.settleTimer);
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
@@ -1375,17 +1370,14 @@ class NovelPage extends PureComponent {
         distance !== 0 &&
         this.isAnchorReached &&
         Date.now() < this.lateCommandsUntil &&
-        this.partRead !== null &&
-        !this.isDragging &&
-        !this.isModalDragging &&
-        !(this.hasMomentum && this.readerMomentum) &&
-        this.maxRestoreOffset !== null &&
-        contentOffset.y >= 0 &&
-        contentOffset.y <= this.maxRestoreOffset + ANCHOR_TOLERANCE
+        // A command moves the list at once, without momentum.
+        !this.isMoving() &&
+        Array.from(this.restoreOffsets).some(
+          (y) => Math.abs(contentOffset.y - y) <= ANCHOR_TOLERANCE,
+        )
       ) {
-        // A pending command can land below its requested offset when native
-        // used an older content height. Such an untagged scroll and wheel input
-        // can look identical; favor the bookmark only during the grace period.
+        // A superseded native command can land less than a screen away. It
+        // moved the view, not the bookmark; reading on can choose a new place.
         this.partRead = 0;
       } else {
         this.trackReading(distance);
@@ -1439,7 +1431,6 @@ class NovelPage extends PureComponent {
   }
 
   handleScrollBeginDrag = () => {
-    this.readerMomentum = false;
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;
     this.hasMomentum = false;
@@ -1450,7 +1441,6 @@ class NovelPage extends PureComponent {
   handleScrollEndDrag = (e) => {
     this.setScrollIndicatorDragging(false);
     this.readScrollY(e);
-    this.readerMomentum = this.isDragging;
     this.isDragging = false;
     this.scheduleScrollSettled();
   };
@@ -1466,7 +1456,6 @@ class NovelPage extends PureComponent {
     this.readScrollY(e);
     this.isDragging = false;
     this.hasMomentum = false;
-    this.readerMomentum = false;
     if (!this.anchor && !this.isModalDragging) {
       this.handleScrollSettled();
     }
@@ -1573,7 +1562,6 @@ class NovelPage extends PureComponent {
   }
 
   handleModalGrant = (e) => {
-    this.readerMomentum = false;
     this.isModalDragging = true;
     this.hasMomentum = false;
     this.modalTarget = null;
