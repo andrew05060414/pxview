@@ -1040,11 +1040,14 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
 
   // The answer that no older command is left can come during the first gesture.
   test.each([
-    ['a drag', 'drag', 300],
-    ['a fling', 'fling', 400],
+    ['a drag', 'one command', 'drag', 300, 0],
+    ['a fling', 'one command', 'fling', 400, 0],
+    // The UI thread is still busy with the text, so JS tries again.
+    ['a drag', 'several commands', 'drag', 300, 20],
+    ['a fling', 'several commands', 'fling', 400, 20],
   ])(
-    'is replaced by %s of less than a screen right after it was shown',
-    async (_name, gesture, distance) => {
+    'is replaced by %s of less than a screen right after %s led to it',
+    async (_name, _commands, gesture, distance, busyFrames) => {
       const store = makeStore({
         text: LONG_PAGE,
         progress: { [NOVEL_ID]: { page: 0, block: 8, offset: 0.4 } },
@@ -1052,6 +1055,7 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       const reader = openReader(store);
       const { device } = reader;
       device.repliesFrom = Infinity;
+      device.busyFrames = busyFrames;
       await reader.run(1000);
       const { scrollY } = device.getList(reader.getPage());
       expect(reader.getPlace().block).toBe(8);
