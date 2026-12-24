@@ -1028,6 +1028,10 @@ class NovelPage extends PureComponent {
     this.openCommands = null;
     // Whether the reader took over while they could.
     this.areCommandsLate = false;
+    // Whether Android can still keep one of them for a later layout.
+    this.isCommandKept = false;
+    // Whether the next scroll event can still tell of one of them.
+    this.isScrollUnclear = false;
     // How far the reader has scrolled since taking over from a list that had not
     // reached this place, as a part of getReadingDistance(). Null once it did, or
     // the reader chose another one.
@@ -1265,20 +1269,39 @@ class NovelPage extends PureComponent {
       }
       this.openCommands = null;
       if (!this.isAnchorReached && this.hasLastTry) {
-        // Android keeps a command that came before the content until the list is
-        // laid out again, which can be much later. The content is there now, so
-        // another one gets to the place, and replaces the one that was kept.
+        // The content is there now, so another one gets to the place, and
+        // replaces one that Android may have kept.
         this.hasLastTry = false;
         this.restoreTriesLeft = 1;
         this.queueAnchorUpdate();
       }
-      if (this.areCommandsLate && (this.isDragging || this.hasMomentum)) {
+      if (
+        Platform.OS === 'android' &&
+        this.areCommandsLate &&
+        (this.isDragging || this.hasMomentum)
+      ) {
         // Android does not tell whether one of them moved the text during this
-        // gesture. The rest of the gesture counts.
+        // gesture. It can also leave out that event, and then the next one has
+        // the new offset. The rest of the gesture counts.
         this.partRead = 0;
+        this.isScrollUnclear = true;
       }
       this.areCommandsLate = false;
+      this.dropKeptCommand();
     });
+  }
+
+  // Android keeps a command that came before the content until the list is laid
+  // out again, which can be much later. Any newer command replaces it, also one
+  // that moves nothing.
+  dropKeptCommand() {
+    if (this.isCommandKept && !this.openCommands && !this.isMoving()) {
+      this.isCommandKept = false;
+      this.listRef.current?.scrollToOffset({
+        offset: this.scrollY,
+        animated: false,
+      });
+    }
   }
 
   isScreenRendered() {
@@ -1347,6 +1370,7 @@ class NovelPage extends PureComponent {
     }
     if (this.openCommands) {
       this.areCommandsLate = true;
+      this.isCommandKept = Platform.OS === 'android';
       if (!this.isMoving()) {
         // It was one of them, not the reader.
         this.partRead = 0;
@@ -1432,7 +1456,11 @@ class NovelPage extends PureComponent {
   }
 
   reportPosition() {
-    if (this.isSavedPlaceKept()) {
+    if (
+      this.isSavedPlaceKept() ||
+      // Only the end of the drag tells whether a command moved the text.
+      (this.areCommandsLate && this.isDragging)
+    ) {
       return;
     }
     const { onPositionChange, sceneIndex } = this.props;
@@ -1464,6 +1492,7 @@ class NovelPage extends PureComponent {
     clearTimeout(this.settleTimer);
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
+    this.dropKeptCommand();
     this.queueAnchorUpdate();
   };
 
@@ -1488,6 +1517,8 @@ class NovelPage extends PureComponent {
         Math.abs(this.scrollY - this.requestedScrollY) <= ANCHOR_TOLERANCE
       ) {
         this.requestedScrollY = null;
+      } else if (this.isScrollUnclear) {
+        this.partRead = 0;
       } else if (
         distance !== 0 &&
         this.isAnchorReached &&
@@ -1502,6 +1533,7 @@ class NovelPage extends PureComponent {
       } else {
         this.trackReading(distance);
       }
+      this.isScrollUnclear = false;
     }
   }
 
@@ -1556,6 +1588,7 @@ class NovelPage extends PureComponent {
       // Android leaves out a scroll event that follows another one closely. So
       // the list can have moved since, but not by this finger.
       this.scrollY = contentOffset.y;
+      this.isScrollUnclear = false;
     }
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;

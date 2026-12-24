@@ -1062,14 +1062,15 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       expect(commands.length).toBeGreaterThan(40);
       expect(reader.isLoading()).toBe(false);
       expect(reader.getPlace()).toMatchObject({ block: 0, offset: 0 });
+      const lastCommandY = commands[commands.length - 1];
       return {
         store,
         reader,
         obeyFromNowOn: () => {
           device.scrollNative = scrollNative;
         },
-        lastCommandY: commands[commands.length - 1],
-        runLateCommand: (y = commands[commands.length - 1]) =>
+        lastCommandY,
+        runLateCommand: (y = lastCommandY) =>
           act(async () => {
             const page = reader.getPage();
             scrollNative(page, device.getList(page), y, true);
@@ -1560,9 +1561,14 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
 
       // On iOS every command also sends the end of a momentum. Android sends
       // nothing else, but its answer comes while the finger is still down.
-      test.each([64, 200])(
-        'a command that moves the text to %i under the finger does not count',
-        async (y) => {
+      test.each([
+        [64, 'at once'],
+        [200, 'at once'],
+        // Android leaves out the event of a command right after another one.
+        ...(os === 'android' ? [[100, 'with the next scroll']] : []),
+      ])(
+        'a command that moves the text to %i under the finger, reported %s, does not count',
+        async (y, report) => {
           const { store, reader, device, replyToAll, runLateCommand } =
             await openAndChoose();
           const { length } = store.saves;
@@ -1570,11 +1576,14 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
           const list = device.getList(reader.getPage());
           await reader.beginDrag();
           await reader.move(-8);
+          list.lastEventAt = report === 'at once' ? -Infinity : device.now;
           await runLateCommand(y);
-          await reader.move(8);
           if (os === 'android') {
             await replyToAll();
           }
+          await reader.move(8);
+          // Not even if the app goes away during the drag.
+          await emitAppState('background');
           await reader.move(8);
           await reader.endDrag();
           await reader.run(300);
@@ -1591,6 +1600,26 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
           await reader.close();
         },
       );
+
+      if (os === 'android') {
+        test('a command that still waits for a layout is dropped', async () => {
+          const { store, reader, device, obeyFromNowOn, replyToAll } =
+            await openAndChoose();
+          const list = device.getList(reader.getPage());
+          list.stuckY = 64;
+          obeyFromNowOn();
+          await replyToAll();
+          await reader.run(300);
+          const { scrollY } = list;
+          const saved = getSaved(store);
+          await setWindow({ height: WINDOW.height - 50 });
+          await reader.run(300);
+          await emitAppState('background');
+          expect(list.scrollY).toBeCloseTo(scrollY, 1);
+          expect(getSaved(store)).toEqual(saved);
+          await reader.close();
+        });
+      }
 
       test('a scroll without a finger counts again after a lost reply', async () => {
         const { reader, device, replyToAll, expectKept, expectScrollSaved } =
