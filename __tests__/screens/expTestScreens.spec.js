@@ -105,7 +105,15 @@ const openTestScreen = async (testScreen) => {
   let tree;
   RNFetchBlob.fs.writeFile.mockClear();
   await act(async () => {
-    tree = renderer.create(<Root test_screen={testScreen} />);
+    tree = renderer.create(<Root test_screen={testScreen} />, {
+      // A native View has an instance when NovelDetail mounts. The test
+      // renderer otherwise passes a null host ref, leaving its mount loader
+      // visible forever no matter how long a test waits.
+      createNodeMock: ({ type }) =>
+        testScreen === 'novel_detail' && (type === 'View' || type === 'RCTView')
+          ? {}
+          : null,
+    });
   });
   for (let i = 0; i < 5; i += 1) {
     await act(async () => {
