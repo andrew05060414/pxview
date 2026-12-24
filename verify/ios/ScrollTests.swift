@@ -13,7 +13,9 @@ final class ScrollTests: XCTestCase {
   }
 
   func press(_ name: String, wait: Double = 1) {
-    app.descendants(matching: .any)[name].firstMatch.tap()
+    // Not tap() on the element: that asks the scroll views to show it first.
+    app.descendants(matching: .any)[name].firstMatch
+      .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     Thread.sleep(forTimeInterval: wait)
   }
 

@@ -57,6 +57,12 @@ const watch = (name, props = {}, onEvent = () => {}) =>
         const max = Math.round(contentSize.height - layoutMeasurement.height);
         log(`  ${name}.${event} y=${at(e)} max=${max}`);
         if (props[event]) props[event](e);
+        if (event === 'onScrollEndDrag' && isHeld && Platform.OS === 'android') {
+          setTimeout(() => {
+            log('# release64');
+            release(64);
+          }, 900);
+        }
         onEvent(event, e);
       },
     ]),
@@ -306,10 +312,20 @@ const Probe = () => {
     const steps = ['short', ...COMMANDS.slice(0, 6), 'long', 'command', 'late'];
     const next = () => {
       const step = steps.shift();
-      log(`# ${step || 'done'}`);
-      if (SCENES[step]) setScene(step);
-      else if (step) api.current[step]();
-      if (step) setTimeout(next, 2000);
+      if (step) {
+        log(`# ${step}`);
+        if (SCENES[step]) setScene(step);
+        else api.current[step]();
+        setTimeout(next, 2000);
+        return;
+      }
+      log('# swipe 1');
+      setTimeout(() => {
+        log('# readerShort');
+        isHeld = true;
+        setScene('readerShort');
+        setTimeout(() => log('# swipe 2'), 6500);
+      }, 12000);
     };
     setTimeout(next, 1000);
   }, []);
