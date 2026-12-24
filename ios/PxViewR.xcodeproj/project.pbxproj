@@ -13,6 +13,7 @@
 		A10000312CA45674006654EE /* PXPhotoSaver.m in Sources */ = {isa = PBXBuildFile; fileRef = A10000302CA45674006654EE /* PXPhotoSaver.m */; };
 		A10000332CA45674006654EE /* PXFilePicker.m in Sources */ = {isa = PBXBuildFile; fileRef = A10000322CA45674006654EE /* PXFilePicker.m */; };
 		A10000352CA45674006654EE /* PXEventTransport.m in Sources */ = {isa = PBXBuildFile; fileRef = A10000342CA45674006654EE /* PXEventTransport.m */; };
+		A10000372CA45674006654EE /* PXWebAuth.m in Sources */ = {isa = PBXBuildFile; fileRef = A10000362CA45674006654EE /* PXWebAuth.m */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		A10000012CA45674006654EE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		A10000022CA45674006654EE /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A10000102CA45674006654EE /* InfoPlist.strings */; };
@@ -30,6 +31,7 @@
 		A10000302CA45674006654EE /* PXPhotoSaver.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PXPhotoSaver.m; path = PxViewR/PXPhotoSaver.m; sourceTree = "<group>"; };
 		A10000322CA45674006654EE /* PXFilePicker.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PXFilePicker.m; path = PxViewR/PXFilePicker.m; sourceTree = "<group>"; };
 		A10000342CA45674006654EE /* PXEventTransport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PXEventTransport.m; path = PxViewR/PXEventTransport.m; sourceTree = "<group>"; };
+		A10000362CA45674006654EE /* PXWebAuth.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PXWebAuth.m; path = PxViewR/PXWebAuth.m; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = PxViewR/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		A10000112CA45674006654EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = Base; path = Base.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -59,6 +61,7 @@
 				A10000302CA45674006654EE /* PXPhotoSaver.m */,
 				A10000322CA45674006654EE /* PXFilePicker.m */,
 				A10000342CA45674006654EE /* PXEventTransport.m */,
+				A10000362CA45674006654EE /* PXWebAuth.m */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
@@ -290,6 +293,7 @@
 				A10000312CA45674006654EE /* PXPhotoSaver.m in Sources */,
 				A10000332CA45674006654EE /* PXFilePicker.m in Sources */,
 				A10000352CA45674006654EE /* PXEventTransport.m in Sources */,
+				A10000372CA45674006654EE /* PXWebAuth.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

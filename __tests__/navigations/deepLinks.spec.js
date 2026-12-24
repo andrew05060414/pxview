@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking, Modal } from 'react-native';
+import { Linking, Modal, Platform } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import { Provider } from 'react-redux';
 import { applyMiddleware, combineReducers, createStore } from 'redux';
@@ -59,7 +59,10 @@ jest.mock('../../src/navigations/AppNavigator', () => {
     ReactLib.createElement(
       Stack.Navigator,
       { initialRouteName: names.Main },
-      ReactLib.createElement(Stack.Screen, { name: names.Main, component: Main }),
+      ReactLib.createElement(Stack.Screen, {
+        name: names.Main,
+        component: Main,
+      }),
       [
         names.Detail,
         names.NovelDetail,
@@ -254,7 +257,11 @@ describe('links opened with the app', () => {
 
     it.each([
       ['https://www.pixiv.net/artworks/1', SCREENS.Detail, { illustId: '1' }],
-      ['https://www.pixiv.net/en/artworks/1', SCREENS.Detail, { illustId: '1' }],
+      [
+        'https://www.pixiv.net/en/artworks/1',
+        SCREENS.Detail,
+        { illustId: '1' },
+      ],
       ['http://www.pixiv.net/artworks/1', SCREENS.Detail, { illustId: '1' }],
       ['http://www.pixiv.net/en/artworks/1', SCREENS.Detail, { illustId: '1' }],
       ['http://www.pixiv.net/en/users/2', SCREENS.UserDetail, { uid: '2' }],
@@ -281,6 +288,8 @@ describe('links opened with the app', () => {
     let endExchange;
 
     beforeEach(() => {
+      // the login page is in the app on Android; iOS uses the system window
+      jest.replaceProperty(Platform, 'OS', 'android');
       pixiv.tokenRequest.mockImplementation(
         () =>
           new Promise((resolve, reject) => {

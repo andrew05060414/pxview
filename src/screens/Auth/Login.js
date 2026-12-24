@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import Loader from '../../components/Loader';
 import PXWebView from '../../components/PXWebView';
 import PKCE from '../../common/helpers/pkce';
 import { tokenRequest } from '../../common/actions/auth';
+import i18n from '../../common/helpers/i18n';
 import { SCREENS } from '../../common/constants';
 
 // Pixiv ends its login page with pixiv://account/login?code=...
@@ -47,10 +49,53 @@ const Login = ({ navigation, route }) => {
     };
   }, [dispatch, route]);
 
-  // Opened by a callback from an external browser, there is no page to try
-  // again on, so return to the login button.
+  // On iOS the page opens in the system window, which shares the Google, Apple
+  // and Pixiv logins of Safari. The web view inside the app cannot see them.
+  const isSystemWindow = Platform.OS === 'ios';
+  useEffect(() => {
+    if (!isSystemWindow || !url) {
+      return undefined;
+    }
+    let isMounted = true;
+
+    const logInWithSystemWindow = async () => {
+      let callbackUrl;
+      try {
+        callbackUrl = await NativeModules.PXWebAuth.start(url, 'pixiv');
+      } catch (e) {
+        callbackUrl = '';
+      }
+      if (!isMounted) {
+        return;
+      }
+
+      const code = callbackUrl && getLoginCode(callbackUrl);
+      if (code) {
+        navigation.setParams({ code });
+        return;
+      }
+      // null: the user closed the window
+      if (callbackUrl !== null) {
+        DeviceEventEmitter.emit('showToast', i18n.loginError);
+      }
+      navigation.popTo(SCREENS.Auth);
+    };
+
+    logInWithSystemWindow();
+
+    return () => {
+      isMounted = false;
+    };
+    // one window for each login page; the rest is read when it closes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSystemWindow, url]);
+
+  // Nothing left to show: the system window is closed, or a callback from an
+  // external browser left no page to try again on. Return to the login button.
   const isExchangeFailed = isRequested && !auth.loading && !auth.user;
-  const isDeadEnd = !url && (!route.params?.code || isExchangeFailed);
+  const isDeadEnd = url
+    ? isSystemWindow && isExchangeFailed
+    : !route.params?.code || isExchangeFailed;
   useEffect(() => {
     if (isDeadEnd) {
       navigation.popTo(SCREENS.Auth);
@@ -67,7 +112,7 @@ const Login = ({ navigation, route }) => {
     return !code;
   };
 
-  if (!url) {
+  if (!url || isSystemWindow) {
     return <Loader />;
   }
 
