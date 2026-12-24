@@ -947,6 +947,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           fallbackHistoryKeys.forEach((key) => resolved.add(key));
         } catch (_err) {
           cleanupBlocked = true;
+          baselineUnavailable = true;
           // If this record cannot be verified, keep the exact decisions in
           // the already-verified pending receipt before Redux can write.
           quarantinedV4History.forEach((token) =>
@@ -976,6 +977,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           markerKeys = nextMarker;
         } catch (_err) {
           cleanupBlocked = true;
+          baselineUnavailable = true;
         }
       }
       // Capture scalar/auth baseline strictly from the pre-edit migrated or
@@ -1034,7 +1036,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
               initialHistoryVerified = true;
             }
           } catch (_err) {
-            // Scalar-only missing-baseline fallback is still allowed.
+            cleanupBlocked = true;
+            baselineUnavailable = true;
           }
         }
       }
