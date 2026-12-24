@@ -1,6 +1,6 @@
 import React, { Children, cloneElement, Fragment } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { Divider, useTheme } from 'react-native-paper';
+import { Divider, Switch, useTheme } from 'react-native-paper';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import BottomInset from './BottomInset';
 import GlassView from './GlassView';
@@ -28,6 +28,10 @@ const styles = StyleSheet.create({
     marginLeft: 16,
   },
   icon: {
+    alignSelf: 'center',
+    marginLeft: 8,
+  },
+  switch: {
     alignSelf: 'center',
   },
   chevron: {
@@ -59,19 +63,14 @@ export const rowChevron = ({ color, style }) => (
   />
 );
 
-// Rows that belong together, on one rounded card. It takes PXListItem rows and
-// puts the lines between them itself.
-export const ListGroup = ({ children }) => {
+// For the "right" of a PXListItem that turns something on and off.
+export const rowSwitch = (value, onValueChange) => () =>
+  <Switch style={styles.switch} value={value} onValueChange={onValueChange} />;
+
+export const Card = ({ children }) => {
   const theme = useTheme();
-  // toArray drops the rows that are switched off with "condition && <row />".
-  const rows = Children.toArray(children).map((row, index) => (
-    <Fragment key={row.key}>
-      {index > 0 && <Divider style={styles.divider} />}
-      {cloneElement(row, { withDivider: false })}
-    </Fragment>
-  ));
   if (HAS_LIQUID_GLASS) {
-    return <GlassView style={styles.card}>{rows}</GlassView>;
+    return <GlassView style={styles.card}>{children}</GlassView>;
   }
   return (
     <View
@@ -82,10 +81,24 @@ export const ListGroup = ({ children }) => {
         { backgroundColor: theme.dark ? '#1f1f1f' : '#ffffff' },
       ]}
     >
-      {rows}
+      {children}
     </View>
   );
 };
+
+// Rows that belong together, on one rounded card. It takes PXListItem rows and
+// puts the lines between them itself.
+export const ListGroup = ({ children }) => (
+  <Card>
+    {/* toArray drops the rows switched off with "condition && <row />" */}
+    {Children.toArray(children).map((row, index) => (
+      <Fragment key={row.key}>
+        {index > 0 && <Divider style={styles.divider} />}
+        {cloneElement(row, { withDivider: false })}
+      </Fragment>
+    ))}
+  </Card>
+);
 
 // A scrolling page of ListGroups.
 export const GroupedPage = ({ children, ...restProps }) => {
@@ -100,7 +113,7 @@ export const GroupedPage = ({ children, ...restProps }) => {
           style={[
             StyleSheet.absoluteFill,
             {
-              experimental_backgroundImage: `linear-gradient(to bottom, ${primary}33 0%, ${primary}1a 45%, ${primary}00 100%)`,
+              experimental_backgroundImage: `linear-gradient(to bottom, ${primary}00 8%, ${primary}2e 32%, ${primary}00 100%)`,
             },
           ]}
         />

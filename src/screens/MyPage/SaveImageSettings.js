@@ -1,10 +1,13 @@
 import React, { Component } from 'react';
 import { Platform } from 'react-native';
 import { connect } from 'react-redux';
-import { Switch } from 'react-native-paper';
 import { connectLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
-import { GroupedPage, ListGroup } from '../../components/GroupedList';
+import {
+  GroupedPage,
+  ListGroup,
+  rowSwitch,
+} from '../../components/GroupedList';
 import * as modalActionCreators from '../../common/actions/modal';
 import * as saveImageSettingsActionCreators from '../../common/actions/saveImageSettings';
 import {
@@ -95,11 +98,9 @@ class SaveImageSettings extends Component {
           {Platform.OS !== 'ios' && (
             <PXListItem
               title={i18n.saveImageCreateFolderForManga}
-              right={() => (
-                <Switch
-                  value={isCreateMangaFolder}
-                  onValueChange={this.handleOnSwitchIsCreateMangaFolder}
-                />
+              right={rowSwitch(
+                isCreateMangaFolder,
+                this.handleOnSwitchIsCreateMangaFolder,
               )}
             />
           )}

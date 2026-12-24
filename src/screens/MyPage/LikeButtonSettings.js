@@ -1,9 +1,12 @@
 import React, { Component } from 'react';
 import { connect } from 'react-redux';
-import { Switch } from 'react-native-paper';
 import { connectLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
-import { GroupedPage, ListGroup } from '../../components/GroupedList';
+import {
+  GroupedPage,
+  ListGroup,
+  rowSwitch,
+} from '../../components/GroupedList';
 import * as modalActionCreators from '../../common/actions/modal';
 import * as likeButtonSettingsActionCreators from '../../common/actions/likeButtonSettings';
 import { MODAL_TYPES, LIKE_BUTTON_ACTION_TYPES } from '../../common/constants';
@@ -49,11 +52,9 @@ class LikeButtonSettings extends Component {
           />
           <PXListItem
             title={i18n.likeButtonSettingsShowLikeCount}
-            right={() => (
-              <Switch
-                value={isShowLikeCount}
-                onValueChange={this.handleOnSwitchIsShowLikeCount}
-              />
+            right={rowSwitch(
+              isShowLikeCount,
+              this.handleOnSwitchIsShowLikeCount,
             )}
           />
         </ListGroup>

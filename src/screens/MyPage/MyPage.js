@@ -27,7 +27,7 @@ const styles = StyleSheet.create({
 });
 
 const menuList = [
-  { id: 'works', icon: 'image-outline', opensPage: true },
+  { id: 'works', title: 'myWorks', icon: 'image-outline', opensPage: true },
   { id: 'connection', icon: 'people-outline', opensPage: true },
   { id: 'collection', icon: 'heart-outline', opensPage: true },
   { id: 'browsingHistory', icon: 'time-outline', opensPage: true },
@@ -180,7 +180,7 @@ class MyPage extends Component {
         {list.map((item) => (
           <PXListItem
             key={item.id}
-            title={i18n[item.id]}
+            title={i18n[item.title || item.id]}
             left={rowIcon(item.icon)}
             right={item.opensPage ? rowChevron : undefined}
             onPress={() => this.handleOnPressListItem(item)}

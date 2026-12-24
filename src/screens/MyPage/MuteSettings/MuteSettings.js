@@ -1,12 +1,12 @@
 import React, { Component } from 'react';
 import { connect } from 'react-redux';
-import { Switch } from 'react-native-paper';
 import { connectLocalization } from '../../../components/Localization';
 import PXListItem from '../../../components/PXListItem';
 import {
   GroupedPage,
   ListGroup,
   rowChevron,
+  rowSwitch,
 } from '../../../components/GroupedList';
 import { SCREENS } from '../../../common/constants';
 import * as muteSettingsActionCreators from '../../../common/actions/muteSettings';
@@ -56,12 +56,7 @@ class MuteSettings extends Component {
         <ListGroup>
           <PXListItem
             title={i18n.muteSettingsHide}
-            right={() => (
-              <Switch
-                value={isHideMute}
-                onValueChange={this.handleOnSwitchIsHideMute}
-              />
-            )}
+            right={rowSwitch(isHideMute, this.handleOnSwitchIsHideMute)}
           />
         </ListGroup>
       </GroupedPage>

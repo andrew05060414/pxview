@@ -12,7 +12,7 @@ import moment from 'moment';
 import { useLocalization } from '../../components/Localization';
 import EventSettings from './EventSettings';
 import PXListItem from '../../components/PXListItem';
-import { GroupedPage, ListGroup } from '../../components/GroupedList';
+import { Card, GroupedPage, ListGroup } from '../../components/GroupedList';
 import { globalStyles } from '../../styles';
 import { parseAndValidateBackup } from '../../common/helpers/backupParser';
 import {
@@ -226,7 +226,9 @@ const Backup = () => {
           onPress={handleOnPressRestoreFromFile}
         />
       </ListGroup>
-      <EventSettings />
+      <Card>
+        <EventSettings />
+      </Card>
     </GroupedPage>
   );
 };

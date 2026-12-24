@@ -1,9 +1,12 @@
 import React from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Switch } from 'react-native-paper';
 import { useLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
-import { GroupedPage, ListGroup } from '../../components/GroupedList';
+import {
+  GroupedPage,
+  ListGroup,
+  rowSwitch,
+} from '../../components/GroupedList';
 import { setSettings } from '../../common/actions/trendingSearchSettings';
 
 const TrendingSearchSettings = () => {
@@ -72,60 +75,42 @@ const TrendingSearchSettings = () => {
         <PXListItem
           title={i18n.trendingSearchSettingsShowTrendingIllustTag}
           description={i18n.trendingSearchSettingsShowTrendingTagDescription}
-          right={() => (
-            <Switch
-              value={isShowTrendingIllustTag}
-              onValueChange={handleOnSwitchIsShowIllustTag}
-            />
+          right={rowSwitch(
+            isShowTrendingIllustTag,
+            handleOnSwitchIsShowIllustTag,
           )}
         />
         <PXListItem
           title={i18n.trendingSearchSettingsShowTrendingNovelTag}
           description={i18n.trendingSearchSettingsShowTrendingTagDescription}
-          right={() => (
-            <Switch
-              value={isShowTrendingNovelTag}
-              onValueChange={handleOnSwitchIsShowNoveltag}
-            />
+          right={rowSwitch(
+            isShowTrendingNovelTag,
+            handleOnSwitchIsShowNoveltag,
           )}
         />
         <PXListItem
           title={i18n.trendingSearchSettingsShowRecommendedUser}
           description={i18n.trendingSearchSettingsShowTrendingTagDescription}
-          right={() => (
-            <Switch
-              value={isShowRecommendedUser}
-              onValueChange={handleOnSwitchIsShowRecommendedUser}
-            />
+          right={rowSwitch(
+            isShowRecommendedUser,
+            handleOnSwitchIsShowRecommendedUser,
           )}
         />
       </ListGroup>
       <ListGroup>
         <PXListItem
           title={i18n.trendingSearchSettingsShowIllustImage}
-          right={() => (
-            <Switch
-              value={isShowIllustImage}
-              onValueChange={handleOnSwitchIsShowIllustImage}
-            />
-          )}
+          right={rowSwitch(isShowIllustImage, handleOnSwitchIsShowIllustImage)}
         />
         <PXListItem
           title={i18n.trendingSearchSettingsShowNovelImage}
-          right={() => (
-            <Switch
-              value={isShowNovelImage}
-              onValueChange={handleOnSwitchIsShowNovelImage}
-            />
-          )}
+          right={rowSwitch(isShowNovelImage, handleOnSwitchIsShowNovelImage)}
         />
         <PXListItem
           title={i18n.trendingSearchSettingsShowRecommendedUserWork}
-          right={() => (
-            <Switch
-              value={isShowRecommendedUserWork}
-              onValueChange={handleOnSwitchIsShowRecommendedUserWork}
-            />
+          right={rowSwitch(
+            isShowRecommendedUserWork,
+            handleOnSwitchIsShowRecommendedUserWork,
           )}
         />
       </ListGroup>
