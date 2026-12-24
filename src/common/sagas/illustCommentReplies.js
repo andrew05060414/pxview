@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchIllustCommentRepliesSuccess,
   fetchIllustCommentRepliesFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { ILLUST_COMMENT_REPLIES } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchIllustCommentReplies(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { commentId, options, nextUrl } = action.payload;
   try {
     let response;
@@ -26,7 +29,8 @@ export function* handleFetchIllustCommentReplies(action) {
       response.comments,
       Schemas.ILLUST_COMMENT_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchIllustCommentRepliesSuccess(
         normalized.entities,
         normalized.result,
@@ -35,8 +39,8 @@ export function* handleFetchIllustCommentReplies(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchIllustCommentRepliesFailure(commentId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchIllustCommentRepliesFailure(commentId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

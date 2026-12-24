@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchUserFollowersSuccess,
   fetchUserFollowersFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { USER_FOLLOWERS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserFollowers(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { userId, nextUrl } = action.payload;
   try {
     let response;
@@ -30,7 +33,8 @@ export function* handleFetchUserFollowers(action) {
       transformedResult.user_previews,
       Schemas.USER_PREVIEW_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchUserFollowersSuccess(
         normalized.entities,
         normalized.result,
@@ -39,8 +43,8 @@ export function* handleFetchUserFollowers(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchUserFollowersFailure(userId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchUserFollowersFailure(userId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

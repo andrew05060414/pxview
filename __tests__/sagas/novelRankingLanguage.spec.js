@@ -23,7 +23,7 @@ const { SIMPLIFIED_CHINESE, ALL } = NOVEL_RANKING_LANGUAGES;
 const load = async (rankingMode, options, nextUrl) => {
   const dispatch = jest.fn();
   await runSaga(
-    { dispatch },
+    { dispatch, getState: () => ({}) },
     handleFetchRanking,
     fetchRanking(rankingMode, options, nextUrl),
   ).toPromise();
@@ -235,7 +235,7 @@ describe('novel ranking language filtering', () => {
         .mockReturnValueOnce(unfilteredResponse)
         .mockResolvedValueOnce({ novels: [novel(2)] });
       answerWith([1, 2]);
-      const task = runSaga({ channel, dispatch }, watchFetchRanking);
+      const task = runSaga({ channel, dispatch, getState: () => ({}) }, watchFetchRanking);
 
       try {
         channel.put(fetchRanking(mode, { language: ALL }));
@@ -266,7 +266,7 @@ describe('novel ranking language filtering', () => {
     appRanking
       .mockReturnValueOnce(maleResponse)
       .mockResolvedValueOnce({ novels: [novel(2)] });
-    const task = runSaga({ channel, dispatch }, watchFetchRanking);
+    const task = runSaga({ channel, dispatch, getState: () => ({}) }, watchFetchRanking);
     const options = { language: ALL };
 
     try {

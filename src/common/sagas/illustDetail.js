@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { takeEvery, apply, select } from 'redux-saga/effects';
 import {
   fetchIllustDetailSuccess,
   fetchIllustDetailFailure,
@@ -8,13 +8,17 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { ILLUST_DETAIL } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 
 export function* handleFetchIllustDetail(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { illustId } = action.payload;
   try {
     const response = yield apply(pixiv, pixiv.illustDetail, [illustId]);
     const normalized = normalize(response.illust, Schemas.ILLUST);
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchIllustDetailSuccess(
         normalized.entities,
         normalized.result,
@@ -22,8 +26,8 @@ export function* handleFetchIllustDetail(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchIllustDetailFailure(illustId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchIllustDetailFailure(illustId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

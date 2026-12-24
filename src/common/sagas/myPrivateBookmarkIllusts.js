@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchMyPrivateBookmarkIllustsSuccess,
   fetchMyPrivateBookmarkIllustsFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { MY_PRIVATE_BOOKMARK_ILLUSTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchMyPrivateBookmarkIllusts(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { userId, tag, nextUrl } = action.payload;
   try {
     let response;
@@ -30,7 +33,8 @@ export function* handleFetchMyPrivateBookmarkIllusts(action) {
       response.illusts.filter((illust) => illust.visible && illust.id),
       Schemas.ILLUST_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchMyPrivateBookmarkIllustsSuccess(
         normalized.entities,
         normalized.result,
@@ -39,8 +43,8 @@ export function* handleFetchMyPrivateBookmarkIllusts(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchMyPrivateBookmarkIllustsFailure(userId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchMyPrivateBookmarkIllustsFailure(userId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

@@ -62,6 +62,10 @@ const mergeUsers = (state, { users = {}, userProfiles = {} }) => {
   return merged;
 };
 
+const readFlag = (state, type, id) =>
+  (type === 'users' ? state.userProfiles?.[id]?.user?.is_followed : undefined) ??
+  state[type]?.[id]?.[FLAGS[type]];
+
 const getPendingKey = (type, id) => `${type}:${id}`;
 
 export const isFlagPending = ({ pendingFlags }, type, id) =>
@@ -85,7 +89,7 @@ const requestFlag = (state, type, id, value, request) => {
   const pending = state.pendingFlags[key] || {
     type,
     id,
-    saved: item[FLAGS[type]],
+    saved: readFlag(state, type, id),
     requests: [],
   };
   return {
@@ -113,7 +117,12 @@ const answerFlag = (state, type, id, { meta }, isAccepted) => {
   const saved = isAccepted
     ? pending.requests[index].value
     : meta.saved ?? pending.saved;
-  // What was tapped before an accepted request no longer matters.
+  // A successful removal check (meta.saved === false) confirms the server
+  // flag just as a normal success does. An ordinary failure does not.
+  const confirmed = isAccepted || typeof meta?.saved === 'boolean';
+  // A successful mutation supersedes earlier taps. A verified removal
+  // failure only confirms a snapshot: older in-flight mutations can still
+  // reach Pixiv after the check, so keep their requests until they settle.
   const requests = pending.requests.filter((_, i) =>
     isAccepted ? i > index : i !== index,
   );
@@ -121,11 +130,28 @@ const answerFlag = (state, type, id, { meta }, isAccepted) => {
     pendingFlags[key] = { ...pending, saved, requests };
   }
   const shown = requests.length ? requests[requests.length - 1].value : saved;
-  return setFlag({ ...state, pendingFlags }, type, id, shown);
+  const revision = (state.flagSync?.revision ?? 0) + 1;
+  const flagSync = confirmed
+    ? {
+        ...state.flagSync,
+        revision,
+        confirmed: { ...state.flagSync?.confirmed, [key]: revision },
+      }
+    : state.flagSync;
+  return setFlag({ ...state, pendingFlags, flagSync }, type, id, shown);
 };
 
+export const resetFlagSync = (state) => ({
+  ...state,
+  flagSync: {
+    epoch: (state.flagSync?.epoch ?? 0) + 1,
+    revision: 0,
+    confirmed: {},
+  },
+});
+
 export function clearFlags(state) {
-  return {
+  return resetFlagSync({
     ...state,
     illusts: Object.keys(state.illusts).reduce((prev, key) => {
       prev[key] = {
@@ -159,7 +185,7 @@ export function clearFlags(state) {
       return prev;
     }, {}),
     pendingFlags: {},
-  };
+  });
 }
 
 export default function entities(
@@ -172,9 +198,14 @@ export default function entities(
     userPreviews: {},
     userProfiles: {},
     pendingFlags: {},
+    flagSync: { epoch: 0, revision: 0, confirmed: {} },
   },
   action,
 ) {
+  const entityRequest = action?.meta?.entityRequest;
+  if (entityRequest && entityRequest.epoch !== (state.flagSync?.epoch ?? 0)) {
+    return state;
+  }
   if (action && action.payload && action.payload.entities) {
     // const t0 = performance.now();
     // const newState = merge({}, state, action.payload.entities);
@@ -188,7 +219,7 @@ export default function entities(
     // what the last user, who may log in again, likes and follows.
     const isWithoutAccount = action.type === WALKTHROUGH_ILLUSTS.SUCCESS;
     Object.keys(action.payload.entities).forEach((type) => {
-      if (type === 'pendingFlags') {
+      if (type === 'pendingFlags' || type === 'flagSync') {
         // From REHYDRATE: no request survives a restart.
         return;
       }
@@ -201,21 +232,37 @@ export default function entities(
     });
     if (!isWithoutAccount) {
       newState.users = mergeUsers(state, action.payload.entities);
-    }
-    Object.keys(state.pendingFlags).forEach((key) => {
-      const pending = state.pendingFlags[key];
-      const { type, id } = pending;
-      const saved = getItem(action.payload.entities, type, id)?.[FLAGS[type]];
-      if (typeof saved === 'boolean' && !isWithoutAccount) {
-        newState.pendingFlags = {
-          ...newState.pendingFlags,
-          [key]: { ...pending, saved },
-        };
-        // The answer may not know yet of the last tap.
-        const { value } = pending.requests[pending.requests.length - 1];
-        newState = setFlag(newState, type, id, value);
+      // Preserve only the account-relative flag from an outdated response;
+      // newer server metadata (title, count, profile fields) still merges.
+      for (const type of Object.keys(FLAGS)) {
+        const ids = Object.keys({
+          ...action.payload.entities[type],
+          ...(type === 'users' && action.payload.entities.userProfiles),
+        });
+        for (const id of ids) {
+          const key = getPendingKey(type, id);
+          const pending = state.pendingFlags[key];
+          const confirmed = state.flagSync?.confirmed?.[key] ?? 0;
+          const isFresh =
+            (entityRequest?.revision ?? -1) >= confirmed || confirmed === 0;
+          const incoming = readFlag(action.payload.entities, type, id);
+          const saved =
+            isFresh && typeof incoming === 'boolean'
+              ? incoming
+              : pending?.saved ?? readFlag(state, type, id);
+          if (pending) {
+            newState.pendingFlags = {
+              ...newState.pendingFlags,
+              [key]: { ...pending, saved },
+            };
+            const { value } = pending.requests[pending.requests.length - 1];
+            newState = setFlag(newState, type, id, value);
+          } else if (typeof saved === 'boolean') {
+            newState = setFlag(newState, type, id, saved);
+          }
+        }
       }
-    });
+    }
     // const t1 = performance.now();
     // console.log(`took ${t1 - t0} milliseconds.`);
     return newState;
@@ -254,7 +301,7 @@ export default function entities(
       return answerFlag(state, 'users', userId, action, false);
     case AUTH_LOGOUT.SUCCESS:
       // The open requests are cut off, so their answers never arrive.
-      return withSavedFlags(state);
+      return resetFlagSync(withSavedFlags(state));
     default:
       return state;
   }

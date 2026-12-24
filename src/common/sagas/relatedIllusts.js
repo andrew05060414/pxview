@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchRelatedIllustsSuccess,
   fetchRelatedIllustsFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { RELATED_ILLUSTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchRelatedIllusts(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { illustId, options, nextUrl } = action.payload;
   try {
     let response;
@@ -23,7 +26,8 @@ export function* handleFetchRelatedIllusts(action) {
       response.illusts.filter((illust) => illust.visible && illust.id),
       Schemas.ILLUST_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchRelatedIllustsSuccess(
         normalized.entities,
         normalized.result,
@@ -32,8 +36,8 @@ export function* handleFetchRelatedIllusts(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchRelatedIllustsFailure(illustId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchRelatedIllustsFailure(illustId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

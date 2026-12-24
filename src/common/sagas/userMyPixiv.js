@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchUserMyPixivSuccess,
   fetchUserMyPixivFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { USER_MY_PIXIV } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserMyPixiv(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { userId, nextUrl } = action.payload;
   try {
     let response;
@@ -30,7 +33,8 @@ export function* handleFetchUserMyPixiv(action) {
       transformedResult.user_previews,
       Schemas.USER_PREVIEW_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchUserMyPixivSuccess(
         normalized.entities,
         normalized.result,
@@ -39,8 +43,8 @@ export function* handleFetchUserMyPixiv(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchUserMyPixivFailure(userId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchUserMyPixivFailure(userId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

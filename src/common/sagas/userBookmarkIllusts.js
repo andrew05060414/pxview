@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put, select } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchUserBookmarkIllustsSuccess,
   fetchUserBookmarkIllustsFailure,
@@ -8,10 +8,13 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { USER_BOOKMARK_ILLUSTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import { getAuthUser } from '../selectors';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserBookmarkIllusts(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { userId, tag, nextUrl } = action.payload;
   if (!(yield select(getAuthUser))) {
     // A filtered list asks for the whole one when it closes, also on a logout.
@@ -37,7 +40,8 @@ export function* handleFetchUserBookmarkIllusts(action) {
       Schemas.ILLUST_ARRAY,
     );
     // eslint-disable-next-line max-len
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchUserBookmarkIllustsSuccess(
         normalized.entities,
         normalized.result,
@@ -46,8 +50,8 @@ export function* handleFetchUserBookmarkIllusts(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchUserBookmarkIllustsFailure(userId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchUserBookmarkIllustsFailure(userId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 
