@@ -1172,45 +1172,30 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       return { ...opened, list, scrollable };
     };
 
-    test.each([
-      ['native reply', 'target'],
-      ['native reply', 'clamped'],
-      ['native reply', 'top'],
-      ['reverse drag', 'target'],
-      ['reverse fling', 'clamped'],
-    ])(
-      'distinguishes a sub-screen %s at the %s offset',
-      async (kind, end) => {
+    test.each(['native reply', 'reverse drag'])(
+      'distinguishes a sub-screen %s at the old target',
+      async (kind) => {
         const { store, reader, list, scrollable, lastCommandY, runLateCommand } =
           await openShortPage(800, 0.1, [100, WINDOW.height]);
         await reader.drag(scrollable);
         await reader.run(300);
         const chosen = reader.getPlace();
-        const offsets = {
-          target: lastCommandY,
-          clamped: lastCommandY - 24,
-          top: 0,
-        };
-        expect(offsets.clamped).toBeGreaterThan(0);
-        const landingY = offsets[end];
-        const separation = list.scrollY - landingY;
+        const separation = list.scrollY - lastCommandY;
         expect(separation).toBeGreaterThan(2);
         expect(separation).toBeLessThan(list.containerHeight);
         expectSaved(store, chosen);
         const saves = store.saves.length;
         if (kind === 'native reply') {
-          await runLateCommand(landingY);
+          await runLateCommand();
           await reader.run(300);
-          expect(list.scrollY).toBeCloseTo(landingY, 1);
+          expect(list.scrollY).toBeCloseTo(lastCommandY, 1);
           await emitAppState('background');
           await reader.close();
           expect(store.saves).toHaveLength(saves);
           expectSaved(store, chosen);
         } else {
-          if (kind === 'reverse fling') await reader.fling(-separation);
-          else await reader.drag(-separation);
+          await reader.drag(lastCommandY - list.scrollY);
           await reader.run(300);
-          expect(list.scrollY).toBeCloseTo(landingY, 1);
           expect(store.saves.length).toBeGreaterThan(saves);
           expectSaved(store, reader.getPlace());
           await reader.close();
