@@ -363,6 +363,9 @@ export const navigateToTestScreen = (navigation, target) => {
     case 'settings':
       navigation.navigate(SCREENS.Settings);
       break;
+    case 'search_settings':
+      navigation.navigate(SCREENS.TrendingSearchSettings);
+      break;
     case 'images_viewer':
     case 'imagesviewer':
       navigation.navigate(SCREENS.ImagesViewer, {

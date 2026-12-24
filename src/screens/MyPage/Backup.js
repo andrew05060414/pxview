@@ -11,9 +11,8 @@ import DeviceInfo from 'react-native-device-info';
 import moment from 'moment';
 import { useLocalization } from '../../components/Localization';
 import EventSettings from './EventSettings';
-import BottomInset from '../../components/BottomInset';
-import { TopInsetList } from '../../components/FloatingTop';
 import PXListItem from '../../components/PXListItem';
+import { Card, GroupedPage, ListGroup } from '../../components/GroupedList';
 import { globalStyles } from '../../styles';
 import { parseAndValidateBackup } from '../../common/helpers/backupParser';
 import {
@@ -39,7 +38,13 @@ export const utf8ByteLength = (value) => {
   for (const character of value) {
     const codePoint = character.codePointAt(0);
     bytes +=
-      codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+      codePoint <= 0x7f
+        ? 1
+        : codePoint <= 0x7ff
+        ? 2
+        : codePoint <= 0xffff
+        ? 3
+        : 4;
   }
   return bytes;
 };
@@ -116,7 +121,9 @@ const Backup = () => {
       if (!picked) {
         return null;
       }
-      applyBackupContent(typeof picked.content === 'string' ? picked.content : '');
+      applyBackupContent(
+        typeof picked.content === 'string' ? picked.content : '',
+      );
       return null;
     } catch (_err) {
       showToast(i18n.backupInvalidFile);
@@ -202,14 +209,8 @@ const Backup = () => {
   };
 
   return (
-    <TopInsetList>
-      <ScrollView
-        automaticallyAdjustKeyboardInsets
-        style={[
-          globalStyles.container,
-          { backgroundColor: theme.colors.background },
-        ]}
-      >
+    <GroupedPage automaticallyAdjustKeyboardInsets>
+      <ListGroup>
         <PXListItem
           title={i18n.backupData}
           description={i18n.backupDataDescription}
@@ -224,10 +225,11 @@ const Backup = () => {
           description={i18n.backupRestoreFromFileDescription}
           onPress={handleOnPressRestoreFromFile}
         />
+      </ListGroup>
+      <Card>
         <EventSettings />
-        <BottomInset />
-      </ScrollView>
-    </TopInsetList>
+      </Card>
+    </GroupedPage>
   );
 };
 

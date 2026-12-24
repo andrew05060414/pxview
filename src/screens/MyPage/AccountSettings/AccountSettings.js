@@ -7,6 +7,11 @@ import AccountChangePixivIdModal from '../../../containers/AccountChangePixivIdM
 import AccountChangePasswordModal from '../../../containers/AccountChangePasswordModal';
 import { connectLocalization } from '../../../components/Localization';
 import PXListItem from '../../../components/PXListItem';
+import {
+  GroupedPage,
+  ListGroup,
+  rowChevron,
+} from '../../../components/GroupedList';
 import Loader from '../../../components/Loader';
 import * as authActionCreators from '../../../common/actions/auth';
 import * as myAccountStateActionCreators from '../../../common/actions/myAccountState';
@@ -113,29 +118,34 @@ class AccountSettings extends Component {
   renderList = () => {
     const { i18n, user, hideAdvanceSettings } = this.props;
     return (
-      <View>
-        <PXListItem
-          title={i18n.accountSettingsEmail}
-          description={user.mail_address || null}
-          // onPress={this.handleOnPressChangeEmail}
-        />
-        <PXListItem
-          title={i18n.accountSettingsPixivId}
-          description={user.account}
-          // onPress={this.handleOnPressChangePixivId}
-        />
-        <PXListItem
-          title={i18n.password}
-          description="******"
-          // onPress={this.handleOnPressChangePassword}
-        />
-        {!hideAdvanceSettings && (
+      <GroupedPage>
+        <ListGroup>
           <PXListItem
-            title={i18n.accountSettingsAdvancedSettings}
-            onPress={this.handleOnPressAdvancedSettings}
+            title={i18n.accountSettingsEmail}
+            description={user.mail_address || null}
+            // onPress={this.handleOnPressChangeEmail}
           />
+          <PXListItem
+            title={i18n.accountSettingsPixivId}
+            description={user.account}
+            // onPress={this.handleOnPressChangePixivId}
+          />
+          <PXListItem
+            title={i18n.password}
+            description="******"
+            // onPress={this.handleOnPressChangePassword}
+          />
+        </ListGroup>
+        {!hideAdvanceSettings && (
+          <ListGroup>
+            <PXListItem
+              title={i18n.accountSettingsAdvancedSettings}
+              right={rowChevron}
+              onPress={this.handleOnPressAdvancedSettings}
+            />
+          </ListGroup>
         )}
-      </View>
+      </GroupedPage>
     );
   };
 

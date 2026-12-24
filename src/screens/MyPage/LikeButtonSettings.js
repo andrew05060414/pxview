@@ -1,13 +1,15 @@
 import React, { Component } from 'react';
-import { View } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme, Switch } from 'react-native-paper';
 import { connectLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
+import {
+  GroupedPage,
+  ListGroup,
+  rowSwitch,
+} from '../../components/GroupedList';
 import * as modalActionCreators from '../../common/actions/modal';
 import * as likeButtonSettingsActionCreators from '../../common/actions/likeButtonSettings';
 import { MODAL_TYPES, LIKE_BUTTON_ACTION_TYPES } from '../../common/constants';
-import { globalStyles } from '../../styles';
 
 class LikeButtonSettings extends Component {
   handleOnPressOpenLikeSettingsModal = () => {
@@ -39,44 +41,37 @@ class LikeButtonSettings extends Component {
   };
 
   render() {
-    const { i18n, theme, isShowLikeCount } = this.props;
+    const { i18n, isShowLikeCount } = this.props;
     return (
-      <View
-        style={[
-          globalStyles.container,
-          { backgroundColor: theme.colors.background },
-        ]}
-      >
-        <PXListItem
-          title={i18n.likeButtonSettingsOnSingleTapLikeButtonAction}
-          description={this.mapActionName()}
-          onPress={this.handleOnPressOpenLikeSettingsModal}
-        />
-        <PXListItem
-          title={i18n.likeButtonSettingsShowLikeCount}
-          right={() => (
-            <Switch
-              value={isShowLikeCount}
-              onValueChange={this.handleOnSwitchIsShowLikeCount}
-            />
-          )}
-        />
-      </View>
+      <GroupedPage>
+        <ListGroup>
+          <PXListItem
+            title={i18n.likeButtonSettingsOnSingleTapLikeButtonAction}
+            description={this.mapActionName()}
+            onPress={this.handleOnPressOpenLikeSettingsModal}
+          />
+          <PXListItem
+            title={i18n.likeButtonSettingsShowLikeCount}
+            right={rowSwitch(
+              isShowLikeCount,
+              this.handleOnSwitchIsShowLikeCount,
+            )}
+          />
+        </ListGroup>
+      </GroupedPage>
     );
   }
 }
 
-export default withTheme(
-  connectLocalization(
-    connect(
-      (state) => {
-        const { actionType, isShowLikeCount } = state.likeButtonSettings;
-        return {
-          actionType,
-          isShowLikeCount,
-        };
-      },
-      { ...modalActionCreators, ...likeButtonSettingsActionCreators },
-    )(LikeButtonSettings),
-  ),
+export default connectLocalization(
+  connect(
+    (state) => {
+      const { actionType, isShowLikeCount } = state.likeButtonSettings;
+      return {
+        actionType,
+        isShowLikeCount,
+      };
+    },
+    { ...modalActionCreators, ...likeButtonSettingsActionCreators },
+  )(LikeButtonSettings),
 );

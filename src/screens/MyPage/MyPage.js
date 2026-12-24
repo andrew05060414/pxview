@@ -1,14 +1,14 @@
 import React, { Component, useRef } from 'react';
-import { StyleSheet, View, ScrollView, Alert } from 'react-native';
+import { StyleSheet, ScrollView, Alert } from 'react-native';
 import { connect } from 'react-redux';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import { withTheme } from 'react-native-paper';
 // import CookieManager from 'react-native-cookies';
 import { connectLocalization } from '../../components/Localization';
 import UserCover from '../../components/UserCover';
 import BottomInset from '../../components/BottomInset';
 import PXListItem from '../../components/PXListItem';
+import { ListGroup, rowChevron, rowIcon } from '../../components/GroupedList';
 import * as authActionCreators from '../../common/actions/auth';
 import * as browsingHistoryIllustsActionCreators from '../../common/actions/browsingHistoryIllusts';
 import * as browsingHistoryNovelsActionCreators from '../../common/actions/browsingHistoryNovels';
@@ -21,57 +21,22 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  listContainer: {
-    marginHorizontal: 10,
+  content: {
+    paddingBottom: 16,
   },
 });
 
 const menuList = [
-  {
-    id: 'works',
-    title: 'myWorks',
-    icon: 'picture-o',
-    type: 'font-awesome',
-  },
-  {
-    id: 'connection',
-    title: 'connection',
-    icon: 'users',
-    type: 'font-awesome',
-  },
-  {
-    id: 'collection',
-    title: 'collection',
-    icon: 'heart',
-    type: 'font-awesome',
-  },
-  {
-    id: 'browsingHistory',
-    title: 'browsingHistory',
-    icon: 'clock-o',
-    type: 'font-awesome',
-  },
+  { id: 'works', title: 'myWorks', icon: 'image-outline', opensPage: true },
+  { id: 'connection', icon: 'people-outline', opensPage: true },
+  { id: 'collection', icon: 'heart-outline', opensPage: true },
+  { id: 'browsingHistory', icon: 'time-outline', opensPage: true },
 ];
 
 const menuList2 = [
-  {
-    id: 'settings',
-    title: 'settings',
-    icon: 'cog',
-    type: 'font-awesome',
-  },
-  {
-    id: 'feedback',
-    title: 'feedback',
-    icon: 'comment-o',
-    type: 'font-awesome',
-  },
-  {
-    id: 'logout',
-    title: 'logout',
-    icon: 'sign-out',
-    type: 'font-awesome',
-  },
+  { id: 'settings', icon: 'settings-outline', opensPage: true },
+  { id: 'feedback', icon: 'chatbubble-outline', opensPage: true },
+  { id: 'logout', icon: 'log-out-outline' },
 ];
 
 class MyPage extends Component {
@@ -211,22 +176,17 @@ class MyPage extends Component {
       list = list.filter((l) => l.id !== 'logout');
     }
     return (
-      <View style={styles.listContainer}>
+      <ListGroup>
         {list.map((item) => (
           <PXListItem
             key={item.id}
-            title={i18n[item.title]}
-            left={({ color }) => (
-              <FontAwesome
-                name={item.icon}
-                color={color}
-                size={item.size || 24}
-              />
-            )}
+            title={i18n[item.title || item.id]}
+            left={rowIcon(item.icon)}
+            right={item.opensPage ? rowChevron : undefined}
             onPress={() => this.handleOnPressListItem(item)}
           />
         ))}
-      </View>
+      </ListGroup>
     );
   };
 
@@ -242,7 +202,11 @@ class MyPage extends Component {
           },
         ]}
       >
-        <ScrollView ref={scrollRef} style={styles.container}>
+        <ScrollView
+          ref={scrollRef}
+          style={styles.container}
+          contentContainerStyle={styles.content}
+        >
           {this.renderCover()}
           {this.renderList(menuList)}
           {this.renderList(menuList2)}

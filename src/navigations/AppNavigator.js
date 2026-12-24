@@ -221,7 +221,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.AccountSettings}
           options={{
             title: i18n.accountSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -418,7 +418,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.AccountSettings}
           options={{
             title: i18n.accountSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -434,7 +434,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.ReadingSettings}
           options={{
             title: i18n.readingSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -442,7 +442,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.SaveImageSettings}
           options={{
             title: i18n.saveImageSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -450,7 +450,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.LikeButtonSettings}
           options={{
             title: i18n.likeButtonSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -458,7 +458,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.TrendingSearchSettings}
           options={{
             title: i18n.trendingSearchSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -474,7 +474,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.MuteSettings}
           options={{
             title: i18n.muteSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -522,7 +522,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.About}
           options={{
             title: i18n.about,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen

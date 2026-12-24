@@ -16,6 +16,7 @@ jest.mock('react-native-paper', () => ({
     <Component {...props} theme={{ colors: { background: '#fff' } }} />,
   useTheme: () => ({ colors: {} }),
   Button: 'PaperButton',
+  Divider: 'Divider',
   Text: 'Text',
 }));
 jest.mock('@react-navigation/native', () => ({

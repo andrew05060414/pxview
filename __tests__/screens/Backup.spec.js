@@ -40,6 +40,7 @@ jest.mock('react-redux', () => ({
 
 jest.mock('react-native-paper', () => ({
   useTheme: () => ({ colors: { background: '#000' } }),
+  Divider: 'Divider',
 }));
 
 jest.mock('react-native-device-info', () => ({
