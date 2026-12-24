@@ -111,7 +111,7 @@ const PXTabView = ({
             ? [styles.lineOnGlass, { backgroundColor: theme.colors.primary }]
             : styles.indicatorOnGlass
         }
-        activeColor={theme.colors.primary}
+        activeColor={theme.colors.text}
         inactiveColor={theme.colors.text}
         scrollEnabled={scrollEnabled}
         // eslint-disable-next-line react/jsx-props-no-spreading

@@ -104,6 +104,54 @@ describe('expTestHarness', () => {
     });
   });
 
+  it('seeds the normalized novel detail and reader item before any request resolves', () => {
+    jest.isolateModules(() => {
+      require('react-native-device-info').default.getBundleId = () =>
+        'com.utopia.pxviewr.exp';
+      const harness = require('../../src/common/helpers/expTestHarness');
+      const auth = require('../../src/common/reducers/auth').default;
+      const entities = require('../../src/common/reducers/entities').default;
+      const novelDetail = require('../../src/common/reducers/novelDetail').default;
+      const { fetchNovelDetail } = require('../../src/common/actions/novelDetail');
+      const { makeGetDetailNovelItem } = require('../../src/common/selectors');
+      const { SCREENS } = require('../../src/common/constants');
+      const store = createStore(combineReducers({ auth, entities, novelDetail }));
+
+      harness.setupExpMockEnvironment(store, 'novel_detail');
+      const navigate = jest.fn();
+      harness.navigateToTestScreen({ navigate }, 'novel_detail');
+      const [screen, params] = navigate.mock.calls[0];
+      expect(screen).toBe(SCREENS.NovelDetail);
+      expect(params.novelId).toBe(20001);
+      const select = makeGetDetailNovelItem();
+      const getItem = () => select(store.getState(), { route: { params } });
+
+      expect(getItem()).toMatchObject({
+        id: params.novelId,
+        title: 'Exp Test Novel',
+        user: { id: 99999, name: 'Exp Artist' },
+      });
+      expect(store.getState().novelDetail[params.novelId]).toMatchObject({
+        item: params.novelId,
+        loaded: true,
+        loading: false,
+      });
+      // The screen still follows its real request path; a pending response
+      // must not hide the fixture.
+      store.dispatch(fetchNovelDetail(params.novelId));
+      expect(store.getState().novelDetail[params.novelId].loading).toBe(true);
+      expect(getItem().title).toBe('Exp Test Novel');
+
+      harness.navigateToTestScreen({ navigate }, 'novel_reader');
+      expect(navigate).toHaveBeenLastCalledWith(SCREENS.NovelReader, {
+        novelId: params.novelId,
+      });
+      expect(select(store.getState(), {
+        route: { params: { novelId: params.novelId } },
+      }).title).toBe('Exp Test Novel');
+    });
+  });
+
   it('uses a test picture that can be decoded', () => {
     const png = Buffer.from(MOCK_PNG.split(',')[1], 'base64');
     const at = png.indexOf('IDAT');

@@ -81,7 +81,7 @@ const Pills = (props) => {
   const selectedColor = HAS_LIQUID_GLASS
     ? 'rgba(127, 127, 127, .2)'
     : theme.colors.headerBackground;
-  const selectedTextColor = HAS_LIQUID_GLASS ? theme.colors.primary : '#fff';
+  const selectedTextColor = HAS_LIQUID_GLASS ? theme.colors.text : '#fff';
   const unselectedTextColor = HAS_LIQUID_GLASS ? theme.colors.text : 'gray';
   const buttons = items.map((item, index) => {
     const isSelected = index === selectedIndex;
@@ -89,6 +89,8 @@ const Pills = (props) => {
       <TouchableOpacity
         key={item.title}
         onPress={() => onPressItem(index)}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: isSelected }}
         style={[
           HAS_LIQUID_GLASS ? styles.glassButton : styles.pillButton,
           isSelected && !HAS_LIQUID_GLASS && styles.pillButtonSelected,
@@ -98,6 +100,7 @@ const Pills = (props) => {
         <Text
           style={[
             styles.pillText,
+            HAS_LIQUID_GLASS && isSelected && { fontWeight: '600' },
             { color: isSelected ? selectedTextColor : unselectedTextColor },
           ]}
         >

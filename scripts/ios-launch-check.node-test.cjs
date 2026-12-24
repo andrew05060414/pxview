@@ -158,7 +158,9 @@ case "$2" in
       home | home_end) route=Main/Recommended ;;
       trending) route=Main/Trending ;;
       my_page) route=Main/MyPageTab ;;
-      search) route=SearchResult/Illusts ;;
+      search) route=SearchResult ;;
+      novel_detail) route=NovelDetail ;;
+      novel_reader) route=NovelReader ;;
       images_viewer) route=ImagesViewer ;;
       detail | detail_end) route=Detail ;;
       ranking_end | ranking_dark) route=Ranking ;;
@@ -182,6 +184,8 @@ const ARTIFACTS = [
   'images_viewer.png',
   'login.png',
   'my_page.png',
+  'novel_detail.png',
+  'novel_reader.png',
   'ranking_dark.png',
   'ranking_end.png',
   'search.png',
@@ -368,6 +372,16 @@ describe('ios-launch-check.sh', { skip: !hasSh, concurrency: 4 }, () => {
       summary,
       /FAIL {2}detail: .* Detail, but .* 'Main\/Recommended'/,
     );
+  });
+
+  test('rejects a different tab under the same Main route', async (t) => {
+    const { status, summary } = await runCheck(t, {
+      FAKE_SCREENSHOTS: 'trending:app-leaves my_page:app-leaves',
+    });
+
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}trending: .* Main\/Trending, but .* 'Main\/Recommended'/);
+    assert.match(summary, /FAIL {2}my_page: .* Main\/MyPageTab, but .* 'Main\/Recommended'/);
   });
 
   test('ignores the screen of a failed launch', async (t) => {

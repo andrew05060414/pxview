@@ -2,6 +2,7 @@ import React, { Component } from 'react';
 import { StyleSheet, View, Keyboard } from 'react-native';
 import { connect } from 'react-redux';
 import { TabView } from 'react-native-tab-view';
+import { useIsFocused } from '@react-navigation/native';
 import { AndroidBackHandler } from 'react-navigation-backhandler';
 import TrendingIllustTags from './TrendingIllustTags';
 import TrendingNovelTags from './TrendingNovelTags';
@@ -127,22 +128,28 @@ class Trending extends Component {
   };
 
   renderScene = ({ route }) => {
+    const { isFocused } = this.props;
+    const { index, isFocusSearchBar } = this.state;
+    const isVisible = isFocused && !isFocusSearchBar;
     switch (route.key) {
       case 'illust':
         return (
           <TrendingIllustTags
+            active={isVisible && index === 0}
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
           />
         );
       case 'novel':
         return (
           <TrendingNovelTags
+            active={isVisible && index === 1}
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
           />
         );
       case 'user':
         return (
           <TrendingRecommendUsers
+            active={isVisible && index === 2}
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
           />
         );
@@ -213,8 +220,14 @@ class Trending extends Component {
   }
 }
 
+const FocusedTrending = (props) => {
+  const isFocused = useIsFocused();
+  // eslint-disable-next-line react/jsx-props-no-spreading
+  return <Trending {...props} isFocused={isFocused} />;
+};
+
 export default connectLocalization(
   connect((state) => ({
     trendingSearchSettings: state.trendingSearchSettings,
-  }))(Trending),
+  }))(FocusedTrending),
 );

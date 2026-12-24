@@ -1,4 +1,5 @@
 import { FlatList } from 'react-native';
+import { normalize } from 'normalizr';
 import DeviceInfo from 'react-native-device-info';
 import BootSplash from 'react-native-bootsplash';
 import RNFetchBlob from 'react-native-blob-util';
@@ -9,6 +10,8 @@ import {
   THEME_TYPES,
 } from '../constants';
 import { setTheme } from '../actions/theme';
+import { fetchNovelDetailSuccess } from '../actions/novelDetail';
+import Schemas from '../constants/schemas';
 import pixiv from './apiClient';
 import {
   AUTH_LOGIN,
@@ -246,6 +249,17 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
         timestamp: Date.now(),
       },
     });
+    // Seed the same normalized entities and detail ID as the real saga.
+    // Both the detail and reader routes need the item on their first render,
+    // even if a request is still pending.
+    const normalizedNovel = normalize(mockNovel, Schemas.NOVEL);
+    store.dispatch(
+      fetchNovelDetailSuccess(
+        normalizedNovel.entities,
+        normalizedNovel.result,
+        mockNovel.id,
+      ),
+    );
     store.dispatch({
       type: BOOKMARK_LIBRARY.SYNC_BATCH,
       meta: { userId: mockUser.id },
@@ -324,7 +338,7 @@ export const navigateToTestScreen = (navigation, target) => {
 
   switch (screen) {
     case 'home':
-      navigation.navigate(SCREENS.Main);
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.Recommended });
       break;
     case 'trending':
       navigation.navigate(SCREENS.Main, { screen: SCREENS.Trending });

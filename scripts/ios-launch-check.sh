@@ -149,7 +149,7 @@ check() {
     waited=0
     while is_alive && [ "$waited" -lt "$SCREEN_TIMEOUT" ]; do
       shown="$(cat "$shown_screen_file" 2>/dev/null)"
-      [ "${shown%%/*}" = "$expected" ] && break
+      [ "$shown" = "$expected" ] && break
       sleep 1
       waited=$((waited + 1))
     done
@@ -175,9 +175,9 @@ check() {
     return
   fi
   # the same goes for the screen: the app may have left it again
-  [ "${shown%%/*}" = "$expected" ] && shown="$(cat "$shown_screen_file" 2>/dev/null)"
+  [ "$shown" = "$expected" ] && shown="$(cat "$shown_screen_file" 2>/dev/null)"
 
-  if [ "${shown%%/*}" != "$expected" ]; then
+  if [ "$shown" != "$expected" ]; then
     fail "$name: expected the screen $expected, but the app shows '${shown:-nothing, it is stuck on the splash or loading screen}'"
     print_log_errors
   elif [ -z "$captured" ]; then
@@ -273,13 +273,15 @@ shown_screen_file="$container/Library/Caches/exp-shown-screen.txt"
 check app "" "$APP_BUNDLE_ID"
 # Before the test screens: they log a mock user in, and the app remembers it.
 check login Auth "$TEST_BUNDLE_ID"
-check home Main "$TEST_BUNDLE_ID" -test_screen home
-check home_end Main "$TEST_BUNDLE_ID" -test_screen home_end
-check trending Main "$TEST_BUNDLE_ID" -test_screen trending
-check my_page Main "$TEST_BUNDLE_ID" -test_screen my_page
+check home Main/Recommended "$TEST_BUNDLE_ID" -test_screen home
+check home_end Main/Recommended "$TEST_BUNDLE_ID" -test_screen home_end
+check trending Main/Trending "$TEST_BUNDLE_ID" -test_screen trending
+check my_page Main/MyPageTab "$TEST_BUNDLE_ID" -test_screen my_page
 check search SearchResult "$TEST_BUNDLE_ID" -test_screen search
 check detail Detail "$TEST_BUNDLE_ID" -test_screen detail
 check detail_end Detail "$TEST_BUNDLE_ID" -test_screen detail_end
+check novel_detail NovelDetail "$TEST_BUNDLE_ID" -test_screen novel_detail
+check novel_reader NovelReader "$TEST_BUNDLE_ID" -test_screen novel_reader
 check images_viewer ImagesViewer "$TEST_BUNDLE_ID" -test_screen images_viewer
 check ranking_end Ranking "$TEST_BUNDLE_ID" -test_screen ranking_end
 check ranking_dark Ranking "$TEST_BUNDLE_ID" -test_screen ranking_dark
