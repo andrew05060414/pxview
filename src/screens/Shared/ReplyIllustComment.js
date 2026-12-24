@@ -1,23 +1,20 @@
 import React, { Component } from 'react';
 import { View, StyleSheet, Keyboard } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme, Text, TextInput } from 'react-native-paper';
+import { Text, TextInput } from 'react-native-paper';
 import { CommonActions } from '@react-navigation/native';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import { connectLocalization } from '../../components/Localization';
 import PXThumbnail from '../../components/PXThumbnail';
 import HeaderSubmitButton from '../../components/HeaderSubmitButton';
 import * as addIllustCommentActionCreators from '../../common/actions/addIllustComment';
-import { globalStyles, globalStyleVariables } from '../../styles';
+import { Card, GroupedPage } from '../../components/GroupedList';
+import { globalStyleVariables } from '../../styles';
 
 const styles = StyleSheet.create({
   replyToContainer: {
     flexDirection: 'row',
-    margin: 10,
-    padding: 10,
-    borderLeftWidth: 8,
-    borderLeftColor: globalStyleVariables.PRIMARY_COLOR,
-    borderRadius: 5,
+    padding: 16,
   },
   nameCommentContainer: {
     flex: 1,
@@ -46,8 +43,8 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   textInput: {
-    flex: 1,
-    margin: 10,
+    minHeight: 160,
+    backgroundColor: 'transparent',
     textAlignVertical: 'top',
   },
 });
@@ -120,15 +117,10 @@ class ReplyIllustComment extends Component {
   };
 
   renderReplyToComment = () => {
-    const { i18n, route, theme } = this.props;
+    const { i18n, route } = this.props;
     const { commentItem, authorId } = route.params;
     return (
-      <View
-        style={[
-          styles.replyToContainer,
-          { backgroundColor: theme.colors.modalTitleBackground },
-        ]}
-      >
+      <View style={styles.replyToContainer}>
         <PXThumbnail uri={commentItem.user.profile_image_urls.medium} />
         <View style={styles.nameCommentContainer}>
           <View style={styles.nameContainer}>
@@ -153,40 +145,38 @@ class ReplyIllustComment extends Component {
     const {
       i18n,
       result: { loading },
-      theme,
     } = this.props;
     const { comment } = this.state;
     return (
-      <View
-        style={[
-          globalStyles.container,
-          { backgroundColor: theme.colors.surface },
-        ]}
-      >
-        {this.renderReplyToComment()}
-        <TextInput
-          multiline
-          autoFocus
-          maxLength={140}
-          placeholder={i18n.commentInput}
-          underlineColorAndroid="transparent"
-          style={styles.textInput}
-          onChangeText={this.handleOnChangeComment}
-          value={comment}
-        />
+      <>
+        <GroupedPage keyboardShouldPersistTaps="handled">
+          <Card>{this.renderReplyToComment()}</Card>
+          <Card>
+            <TextInput
+              multiline
+              autoFocus
+              maxLength={140}
+              placeholder={i18n.commentInput}
+              underlineColor="transparent"
+              activeUnderlineColor="transparent"
+              underlineColorAndroid="transparent"
+              style={styles.textInput}
+              onChangeText={this.handleOnChangeComment}
+              value={comment}
+            />
+          </Card>
+        </GroupedPage>
         <OverlaySpinner visible={loading} />
-      </View>
+      </>
     );
   }
 }
 
-export default withTheme(
-  connectLocalization(
-    connect(
-      (state) => ({
-        result: state.addIllustComment,
-      }),
-      addIllustCommentActionCreators,
-    )(ReplyIllustComment),
-  ),
+export default connectLocalization(
+  connect(
+    (state) => ({
+      result: state.addIllustComment,
+    }),
+    addIllustCommentActionCreators,
+  )(ReplyIllustComment),
 );

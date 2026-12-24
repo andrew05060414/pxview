@@ -2,7 +2,6 @@ import React from 'react';
 import { StyleSheet, View, FlatList } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import {
-  useTheme,
   List,
   Divider,
   Button,
@@ -10,6 +9,7 @@ import {
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
 import BottomInset from '../../../components/BottomInset';
+import { Card } from '../../../components/GroupedList';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import { filterByRule } from '../../../common/helpers/bookmarkRuleFilter';
@@ -26,12 +26,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
   },
 });
 
 const CollectionRulesSection = ({ navigation }) => {
-  const theme = useTheme();
   const { i18n } = useLocalization();
   const dispatch = useDispatch();
 
@@ -90,22 +90,22 @@ const CollectionRulesSection = ({ navigation }) => {
   };
 
   return (
-    <View
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-    >
-      <View style={styles.headerRow}>
-        <Subheading>
-          {i18n.collectionRulesTitle} ({rules.length})
-        </Subheading>
-        <Button
-          compact
-          mode="text"
-          textColor={globalStyleVariables.PRIMARY_COLOR}
-          onPress={handleOnPressResetRules}
-        >
-          {i18n.restoreDefault}
-        </Button>
-      </View>
+    <View style={styles.container}>
+      <Card>
+        <View style={styles.headerRow}>
+          <Subheading>
+            {i18n.collectionRulesTitle} ({rules.length})
+          </Subheading>
+          <Button
+            compact
+            mode="text"
+            textColor={globalStyleVariables.PRIMARY_COLOR}
+            onPress={handleOnPressResetRules}
+          >
+            {i18n.restoreDefault}
+          </Button>
+        </View>
+      </Card>
 
       {rules.length === 0 ? (
         <EmptyStateView

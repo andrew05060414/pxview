@@ -41,6 +41,7 @@ jest.mock('react-redux', () => ({
 jest.mock('react-native-paper', () => ({
   useTheme: () => ({ colors: { background: '#000' } }),
   Divider: 'Divider',
+  Button: 'Button',
 }));
 
 jest.mock('react-native-device-info', () => ({
@@ -367,7 +368,7 @@ it('checks the 20 MiB UTF-8 boundary with multibyte content', () => {
 
 it('enables PXRead from Backup and retries a pending event manually', async () => {
   const { reporter } = require('../../src/common/helpers/pxviewEvents');
-  const { Switch, TextInput, Button, NativeModules } = require('react-native');
+  const { Switch, TextInput, NativeModules } = require('react-native');
   const events = { addEventListener: () => {} };
   reporter.start(
     { getItem: async () => null, setItem: async () => {} },
@@ -390,7 +391,7 @@ it('enables PXRead from Backup and retries a pending event manually', async () =
     await act(async () => {
       reporter.enqueue({ type: 'follow_author', author_id: 7, item_id: 7, source: 'pxview', ts: new Date().toISOString() });
     });
-    const retry = tree.root.findAllByType(Button).find(button => button.props.title === '立即重试');
+    const retry = tree.root.findAllByType('Button').find(button => button.props.children === '立即重试');
     expect(retry.props.disabled).toBe(false);
     await act(async () => { retry.props.onPress(); });
     expect(retry.props.disabled).toBe(true);

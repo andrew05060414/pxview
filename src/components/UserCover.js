@@ -1,47 +1,42 @@
 import React from 'react';
-import {
-  View,
-  StyleSheet,
-  Text,
-  Platform,
-  useWindowDimensions,
-} from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
+import { useTheme } from 'react-native-paper';
 import Icon from 'react-native-vector-icons/Ionicons';
 import PXThumbnailTouchable from './PXThumbnailTouchable';
 import PXTouchable from './PXTouchable';
 import PremiumBadge from './PremiumBadge';
+import { Card } from './GroupedList';
 import { THEME_TYPES } from '../common/constants';
-import { globalStyleVariables } from '../styles';
 
 const styles = StyleSheet.create({
-  avatarContainer: {
-    backgroundColor: globalStyleVariables.PRIMARY_COLOR,
-    justifyContent: 'center',
+  row: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 0,
+    padding: 16,
   },
   usernameContainer: {
-    flexDirection: 'row',
-    marginTop: 10,
-  },
-  authActionContainer: {
-    flexDirection: 'row',
-  },
-  username: {
-    color: '#fff',
-    fontSize: 16,
-  },
-  premiumBadge: {
-    marginLeft: 5,
-  },
-  themeContainer: {
-    bottom: 0,
-    right: 0,
-    position: 'absolute',
-    justifyContent: 'center',
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 10,
+    marginHorizontal: 12,
+  },
+  nameTouchable: {
+    flexShrink: 1,
+  },
+  username: {
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  premiumBadge: {
+    marginLeft: 8,
+  },
+  themeButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(127, 127, 127, .14)',
   },
 });
 
@@ -52,45 +47,40 @@ const UserCover = ({
   onPressChangeTheme,
   themeName,
 }) => {
-  const { width: windowWidth } = useWindowDimensions();
-  const drawerWidth =
-    Math.floor(windowWidth) - (Platform.OS === 'android' ? 56 : 64);
+  const theme = useTheme();
+  const { text } = theme.colors;
   return (
-    <View
-      style={[
-        styles.avatarContainer,
-        { height: (drawerWidth * 9) / 16 },
-      ]}
-    >
-    <PXThumbnailTouchable
-      key={user.profile_image_urls.px_170x170}
-      uri={user.profile_image_urls.px_170x170}
-      size={avatarSize || 70}
-      style={styles.avatar}
-      onPress={onPressAvatar}
-    />
-    <View style={styles.usernameContainer}>
-      <PXTouchable
-        onPress={onPressAvatar}
-        hitSlop={{ top: 20, left: 20, bottom: 20, right: 20 }}
-      >
-        <Text style={styles.username}>{user.name}</Text>
-      </PXTouchable>
-      {user.is_premium && <PremiumBadge containerStyle={styles.premiumBadge} />}
-    </View>
-    <View style={styles.themeContainer}>
-      <PXTouchable
-        onPress={onPressChangeTheme}
-        hitSlop={{ top: 20, left: 20, bottom: 20, right: 20 }}
-      >
-        <Icon
-          name={themeName === THEME_TYPES.DARK ? 'sunny' : 'moon'}
-          size={24}
-          color="#fff"
+    <Card>
+      <View style={styles.row}>
+        <PXThumbnailTouchable
+          key={user.profile_image_urls.px_170x170}
+          uri={user.profile_image_urls.px_170x170}
+          size={avatarSize || 64}
+          onPress={onPressAvatar}
         />
-      </PXTouchable>
-    </View>
-  </View>
+        <View style={styles.usernameContainer}>
+          <PXTouchable
+            style={styles.nameTouchable}
+            onPress={onPressAvatar}
+            hitSlop={{ top: 20, left: 20, bottom: 20, right: 20 }}
+          >
+            <Text numberOfLines={1} style={[styles.username, { color: text }]}>
+              {user.name}
+            </Text>
+          </PXTouchable>
+          {user.is_premium && (
+            <PremiumBadge containerStyle={styles.premiumBadge} />
+          )}
+        </View>
+        <PXTouchable style={styles.themeButton} onPress={onPressChangeTheme}>
+          <Icon
+            name={themeName === THEME_TYPES.DARK ? 'sunny' : 'moon'}
+            size={22}
+            color={text}
+          />
+        </PXTouchable>
+      </View>
+    </Card>
   );
 };
 

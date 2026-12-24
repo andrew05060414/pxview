@@ -2,17 +2,16 @@ import React, { useState, useMemo } from 'react';
 import { StyleSheet, View, FlatList, ScrollView, Alert } from 'react-native';
 import { useSelector } from 'react-redux';
 import {
-  useTheme,
   TextInput,
   Button,
   Chip,
   Caption,
   Divider,
-  Card,
   Subheading,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
 import BottomInset from '../../../components/BottomInset';
+import { Card } from '../../../components/GroupedList';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import {
@@ -35,19 +34,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   searchBox: {
-    padding: 10,
+    padding: 12,
   },
   input: {
     marginBottom: 8,
+    backgroundColor: 'transparent',
   },
   buttonRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 8,
   },
   filtersContainer: {
-    paddingHorizontal: 10,
-    paddingBottom: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   chipRow: {
     flexDirection: 'row',
@@ -69,13 +68,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   resultHeader: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
   },
 });
 
 const CollectionSearchSection = ({ navigation }) => {
-  const theme = useTheme();
   const { i18n } = useLocalization();
 
   const items = useSelector((state) => state.bookmarkLibrary.items);
@@ -218,181 +216,183 @@ const CollectionSearchSection = ({ navigation }) => {
   };
 
   return (
-    <View
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-    >
-      <View style={styles.searchBox}>
-        <TextInput
-          mode="outlined"
-          placeholder={i18n.collectionSearchPlaceholder}
-          value={query}
-          onChangeText={setQuery}
-          style={styles.input}
-        />
-        <View style={styles.buttonRow}>
-          <Button
-            mode="text"
-            compact
-            textColor={globalStyleVariables.PRIMARY_COLOR}
-            onPress={() => setShowFilters(!showFilters)}
-          >
-            {showFilters
-              ? i18n.collectionSearchHideFilters
-              : i18n.collectionSearchShowFilters}
-          </Button>
-          {hasAiConfig && (
+    <View style={styles.container}>
+      <Card>
+        <View style={styles.searchBox}>
+          <TextInput
+            mode="outlined"
+            placeholder={i18n.collectionSearchPlaceholder}
+            value={query}
+            onChangeText={setQuery}
+            style={styles.input}
+          />
+          <View style={styles.buttonRow}>
             <Button
-              mode="contained"
+              mode="text"
               compact
-              buttonColor={globalStyleVariables.PRIMARY_COLOR}
-              loading={isAiSearching}
-              disabled={isAiSearching}
-              onPress={handleOnPressAiSearch}
+              textColor={globalStyleVariables.PRIMARY_COLOR}
+              onPress={() => setShowFilters(!showFilters)}
             >
-              {i18n.collectionSearchAiParse}
+              {showFilters
+                ? i18n.collectionSearchHideFilters
+                : i18n.collectionSearchShowFilters}
             </Button>
-          )}
+            {hasAiConfig && (
+              <Button
+                mode="contained"
+                compact
+                buttonColor={globalStyleVariables.PRIMARY_COLOR}
+                loading={isAiSearching}
+                disabled={isAiSearching}
+                onPress={handleOnPressAiSearch}
+              >
+                {i18n.collectionSearchAiParse}
+              </Button>
+            )}
+          </View>
         </View>
-      </View>
+      </Card>
 
       {showFilters && (
-        <Card style={styles.filtersContainer}>
-          <View style={styles.chipRow}>
-            <Caption style={styles.chipLabel}>{i18n.searchTarget}:</Caption>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipScroll}
-            >
-              <Chip
-                selected={type === 'all'}
-                style={styles.chip}
-                onPress={() => setType('all')}
+        <Card>
+          <View style={styles.filtersContainer}>
+            <View style={styles.chipRow}>
+              <Caption style={styles.chipLabel}>{i18n.searchTarget}:</Caption>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScroll}
               >
-                {i18n.searchPeriodAll}
-              </Chip>
-              <Chip
-                selected={type === 'illust'}
-                style={styles.chip}
-                onPress={() => setType('illust')}
-              >
-                {i18n.userIllusts}
-              </Chip>
-              <Chip
-                selected={type === 'novel'}
-                style={styles.chip}
-                onPress={() => setType('novel')}
-              >
-                {i18n.userNovels}
-              </Chip>
-            </ScrollView>
-          </View>
+                <Chip
+                  selected={type === 'all'}
+                  style={styles.chip}
+                  onPress={() => setType('all')}
+                >
+                  {i18n.searchPeriodAll}
+                </Chip>
+                <Chip
+                  selected={type === 'illust'}
+                  style={styles.chip}
+                  onPress={() => setType('illust')}
+                >
+                  {i18n.userIllusts}
+                </Chip>
+                <Chip
+                  selected={type === 'novel'}
+                  style={styles.chip}
+                  onPress={() => setType('novel')}
+                >
+                  {i18n.userNovels}
+                </Chip>
+              </ScrollView>
+            </View>
 
-          <View style={styles.chipRow}>
-            <Caption style={styles.chipLabel}>{i18n.visibility}:</Caption>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipScroll}
-            >
-              <Chip
-                selected={restrict === 'all'}
-                style={styles.chip}
-                onPress={() => setRestrict('all')}
+            <View style={styles.chipRow}>
+              <Caption style={styles.chipLabel}>{i18n.visibility}:</Caption>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScroll}
               >
-                {i18n.searchPeriodAll}
-              </Chip>
-              <Chip
-                selected={restrict === 'public'}
-                style={styles.chip}
-                onPress={() => setRestrict('public')}
-              >
-                {i18n.illustrationPublic}
-              </Chip>
-              <Chip
-                selected={restrict === 'private'}
-                style={styles.chip}
-                onPress={() => setRestrict('private')}
-              >
-                {i18n.illustrationPrivate}
-              </Chip>
-            </ScrollView>
-          </View>
+                <Chip
+                  selected={restrict === 'all'}
+                  style={styles.chip}
+                  onPress={() => setRestrict('all')}
+                >
+                  {i18n.searchPeriodAll}
+                </Chip>
+                <Chip
+                  selected={restrict === 'public'}
+                  style={styles.chip}
+                  onPress={() => setRestrict('public')}
+                >
+                  {i18n.illustrationPublic}
+                </Chip>
+                <Chip
+                  selected={restrict === 'private'}
+                  style={styles.chip}
+                  onPress={() => setRestrict('private')}
+                >
+                  {i18n.illustrationPrivate}
+                </Chip>
+              </ScrollView>
+            </View>
 
-          <View style={styles.chipRow}>
-            <Caption style={styles.chipLabel}>{i18n.collection}:</Caption>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipScroll}
-            >
-              <Chip
-                selected={minBookmarks === null}
-                style={styles.chip}
-                onPress={() => setMinBookmarks(null)}
+            <View style={styles.chipRow}>
+              <Caption style={styles.chipLabel}>{i18n.collection}:</Caption>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScroll}
               >
-                {i18n.searchPeriodAll}
-              </Chip>
-              <Chip
-                selected={minBookmarks === 500}
-                style={styles.chip}
-                onPress={() => setMinBookmarks(500)}
-              >
-                500+
-              </Chip>
-              <Chip
-                selected={minBookmarks === 1000}
-                style={styles.chip}
-                onPress={() => setMinBookmarks(1000)}
-              >
-                1000+
-              </Chip>
-              <Chip
-                selected={minBookmarks === 5000}
-                style={styles.chip}
-                onPress={() => setMinBookmarks(5000)}
-              >
-                5000+
-              </Chip>
-            </ScrollView>
-          </View>
+                <Chip
+                  selected={minBookmarks === null}
+                  style={styles.chip}
+                  onPress={() => setMinBookmarks(null)}
+                >
+                  {i18n.searchPeriodAll}
+                </Chip>
+                <Chip
+                  selected={minBookmarks === 500}
+                  style={styles.chip}
+                  onPress={() => setMinBookmarks(500)}
+                >
+                  500+
+                </Chip>
+                <Chip
+                  selected={minBookmarks === 1000}
+                  style={styles.chip}
+                  onPress={() => setMinBookmarks(1000)}
+                >
+                  1000+
+                </Chip>
+                <Chip
+                  selected={minBookmarks === 5000}
+                  style={styles.chip}
+                  onPress={() => setMinBookmarks(5000)}
+                >
+                  5000+
+                </Chip>
+              </ScrollView>
+            </View>
 
-          <View style={styles.chipRow}>
-            <Caption style={styles.chipLabel}>{i18n.searchOrder}:</Caption>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipScroll}
-            >
-              <Chip
-                selected={sort === 'newest'}
-                style={styles.chip}
-                onPress={() => setSort('newest')}
+            <View style={styles.chipRow}>
+              <Caption style={styles.chipLabel}>{i18n.searchOrder}:</Caption>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScroll}
               >
-                {i18n.collectionSortNewest}
-              </Chip>
-              <Chip
-                selected={sort === 'oldest'}
-                style={styles.chip}
-                onPress={() => setSort('oldest')}
-              >
-                {i18n.collectionSortOldest}
-              </Chip>
-              <Chip
-                selected={sort === 'popularity'}
-                style={styles.chip}
-                onPress={() => setSort('popularity')}
-              >
-                {i18n.collectionSortPopularity}
-              </Chip>
-              <Chip
-                selected={sort === 'length'}
-                style={styles.chip}
-                onPress={() => setSort('length')}
-              >
-                {i18n.collectionSortLength}
-              </Chip>
-            </ScrollView>
+                <Chip
+                  selected={sort === 'newest'}
+                  style={styles.chip}
+                  onPress={() => setSort('newest')}
+                >
+                  {i18n.collectionSortNewest}
+                </Chip>
+                <Chip
+                  selected={sort === 'oldest'}
+                  style={styles.chip}
+                  onPress={() => setSort('oldest')}
+                >
+                  {i18n.collectionSortOldest}
+                </Chip>
+                <Chip
+                  selected={sort === 'popularity'}
+                  style={styles.chip}
+                  onPress={() => setSort('popularity')}
+                >
+                  {i18n.collectionSortPopularity}
+                </Chip>
+                <Chip
+                  selected={sort === 'length'}
+                  style={styles.chip}
+                  onPress={() => setSort('length')}
+                >
+                  {i18n.collectionSortLength}
+                </Chip>
+              </ScrollView>
+            </View>
           </View>
         </Card>
       )}

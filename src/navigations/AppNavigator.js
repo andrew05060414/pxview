@@ -189,7 +189,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.AddIllustComment}
           options={{
             title: i18n.commentAdd,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -197,7 +197,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.AddNovelComment}
           options={{
             title: i18n.commentAdd,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -205,7 +205,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.ReplyIllustComment}
           options={{
             title: i18n.commentAdd,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -213,7 +213,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.ReplyNovelComment}
           options={{
             title: i18n.commentAdd,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -506,7 +506,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.Feedback}
           options={{
             title: i18n.feedback,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -538,7 +538,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.FollowingInsights}
           options={{
             title: i18n.followingInsightsTitle,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -546,7 +546,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.CollectionStats}
           options={{
             title: i18n.collectionStatsTitle,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen

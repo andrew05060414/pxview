@@ -1,20 +1,18 @@
 import React, { Component } from 'react';
-import { View, StyleSheet, Keyboard } from 'react-native';
+import { StyleSheet, Keyboard } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme, TextInput } from 'react-native-paper';
+import { TextInput } from 'react-native-paper';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import { CommonActions } from '@react-navigation/native';
 import { connectLocalization } from '../../components/Localization';
+import { Card, GroupedPage } from '../../components/GroupedList';
 import HeaderSubmitButton from '../../components/HeaderSubmitButton';
 import * as addIllustCommentActionCreators from '../../common/actions/addIllustComment';
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   textInput: {
-    flex: 1,
-    margin: 10,
+    minHeight: 160,
+    backgroundColor: 'transparent',
     textAlignVertical: 'top',
   },
 });
@@ -90,36 +88,37 @@ class AddIllustComment extends Component {
     const {
       i18n,
       result: { loading },
-      theme,
     } = this.props;
     const { comment } = this.state;
     return (
-      <View
-        style={[styles.container, { backgroundColor: theme.colors.surface }]}
-      >
-        <TextInput
-          multiline
-          autoFocus
-          maxLength={140}
-          placeholder={i18n.commentInput}
-          underlineColorAndroid="transparent"
-          style={styles.textInput}
-          onChangeText={this.handleOnChangeComment}
-          value={comment}
-        />
+      <>
+        <GroupedPage keyboardShouldPersistTaps="handled">
+          <Card>
+            <TextInput
+              multiline
+              autoFocus
+              maxLength={140}
+              placeholder={i18n.commentInput}
+              underlineColor="transparent"
+              activeUnderlineColor="transparent"
+              underlineColorAndroid="transparent"
+              style={styles.textInput}
+              onChangeText={this.handleOnChangeComment}
+              value={comment}
+            />
+          </Card>
+        </GroupedPage>
         <OverlaySpinner visible={loading} />
-      </View>
+      </>
     );
   }
 }
 
-export default withTheme(
-  connectLocalization(
-    connect(
-      (state) => ({
-        result: state.addIllustComment,
-      }),
-      addIllustCommentActionCreators,
-    )(AddIllustComment),
-  ),
+export default connectLocalization(
+  connect(
+    (state) => ({
+      result: state.addIllustComment,
+    }),
+    addIllustCommentActionCreators,
+  )(AddIllustComment),
 );

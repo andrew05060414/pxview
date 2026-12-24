@@ -20,22 +20,27 @@ import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import { connectLocalization } from '../../components/Localization';
 import HeaderSubmitButton from '../../components/HeaderSubmitButton';
 import * as errorActionCreators from '../../common/actions/error';
+import { Card, GlassBackground } from '../../components/GroupedList';
+import Surface from '../../components/Surface';
+import { TopInsetView } from '../../components/FloatingTop';
+import HAS_LIQUID_GLASS from '../../common/helpers/liquidGlass';
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  emailLabel: {
-    marginLeft: 10,
-    marginRight: 10,
+  input: {
+    backgroundColor: 'transparent',
   },
-  emailInput: {
-    marginLeft: 10,
-    marginRight: 10,
+  feedbackCard: {
+    flex: 1,
+    margin: 16,
+    borderRadius: 22,
+    overflow: 'hidden',
   },
   feedbackInput: {
     flex: 1,
-    margin: 10,
+    backgroundColor: 'transparent',
     textAlignVertical: 'top',
   },
 });
@@ -139,26 +144,36 @@ class Feedback extends Component {
         // Android makes the whole app smaller while the keyboard is open
         enabled={Platform.OS === 'ios'}
         behavior="padding"
-        keyboardVerticalOffset={this.context}
-        style={[styles.container, { backgroundColor: theme.colors.surface }]}
+        // the glass header floats over the page and takes no space of its own
+        keyboardVerticalOffset={HAS_LIQUID_GLASS ? 0 : this.context}
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
-        <TextInput
-          label={i18n.feedbackEmailOptional}
-          placeholder={i18n.accountSettingsEmail}
-          value={email}
-          keyboardType="email-address"
-          style={styles.emailInput}
-          onChangeText={this.handleOnChangeEmail}
-        />
-        <TextInput
-          label={i18n.feedback}
-          placeholder={i18n.feedbackPlaceholder}
-          multiline
-          autoFocus
-          style={[styles.feedbackInput, { color: theme.colors.text }]}
-          onChangeText={this.handleOnChangeFeedback}
-          value={feedback}
-        />
+        <GlassBackground />
+        <TopInsetView style={styles.container}>
+          <Card>
+            <TextInput
+              label={i18n.feedbackEmailOptional}
+              placeholder={i18n.accountSettingsEmail}
+              value={email}
+              keyboardType="email-address"
+              underlineColor="transparent"
+              style={styles.input}
+              onChangeText={this.handleOnChangeEmail}
+            />
+          </Card>
+          <Surface style={styles.feedbackCard}>
+            <TextInput
+              label={i18n.feedback}
+              placeholder={i18n.feedbackPlaceholder}
+              multiline
+              autoFocus
+              underlineColor="transparent"
+              style={[styles.feedbackInput, { color: theme.colors.text }]}
+              onChangeText={this.handleOnChangeFeedback}
+              value={feedback}
+            />
+          </Surface>
+        </TopInsetView>
         <OverlaySpinner visible={loading} />
       </KeyboardAvoidingView>
     );
