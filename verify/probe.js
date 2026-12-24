@@ -15,6 +15,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider as PaperProvider } from 'react-native-paper';
 import Commands from 'react-native/Libraries/Components/ScrollView/ScrollViewCommands';
 import NovelViewer from './src/components/NovelViewer';
+import BootSplash from 'react-native-bootsplash';
 
 const start = Date.now();
 const lines = [];
@@ -307,6 +308,9 @@ const Button = ({ name, onPress }) => (
 
 const Probe = () => {
   const [scene, setScene] = useState(null);
+  useEffect(() => {
+    BootSplash.hide().catch(() => {});
+  }, []);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     // Without taps; adb only adds swipes afterwards.
