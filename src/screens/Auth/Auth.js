@@ -1,6 +1,7 @@
 import React, { Component } from 'react';
 import {
   View,
+  DeviceEventEmitter,
   Image,
   StyleSheet,
   KeyboardAvoidingView,
@@ -57,14 +58,33 @@ const styles = StyleSheet.create({
 });
 
 class Auth extends Component {
+  componentWillUnmount() {
+    this.unmounted = true;
+  }
+
   handleOnPressLogin = async () => {
+    if (this.preparingLogin || this.props.auth.loading) return;
+    this.preparingLogin = true;
     const {
       navigation: { navigate },
     } = this.props;
-    const { codeChallenge } = await PKCE.generatePKCE();
-    navigate(SCREENS.Login, {
-      url: `https://app-api.pixiv.net/web/v1/login?code_challenge=${codeChallenge}&code_challenge_method=S256&client=pixiv-android`,
-    });
+    try {
+      const { codeChallenge } = await PKCE.generatePKCE();
+      if (
+        this.unmounted ||
+        this.props.auth.loading ||
+        this.props.navigation.isFocused?.() === false
+      ) return;
+      navigate(SCREENS.Login, {
+        url: `https://app-api.pixiv.net/web/v1/login?code_challenge=${codeChallenge}&code_challenge_method=S256&client=pixiv-android`,
+      });
+    } catch {
+      if (!this.unmounted && this.props.navigation.isFocused?.() !== false) {
+        DeviceEventEmitter.emit('showToast', this.props.i18n.loginError);
+      }
+    } finally {
+      this.preparingLogin = false;
+    }
   };
 
   handleOnPressSignUp = () => {
