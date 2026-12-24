@@ -1,9 +1,10 @@
 import React, { Component } from 'react';
-import { View, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme, Switch } from 'react-native-paper';
+import { Switch } from 'react-native-paper';
 import { connectLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
+import { GroupedPage, ListGroup } from '../../components/GroupedList';
 import * as modalActionCreators from '../../common/actions/modal';
 import * as saveImageSettingsActionCreators from '../../common/actions/saveImageSettings';
 import {
@@ -11,7 +12,6 @@ import {
   SAVE_FILE_NAME_USER_FOLDER_FORMAT,
   SAVE_FILE_NAME_FORMAT,
 } from '../../common/constants';
-import { globalStyles } from '../../styles';
 
 class SaveImageSettings extends Component {
   constructor(props) {
@@ -81,53 +81,45 @@ class SaveImageSettings extends Component {
   };
 
   render() {
-    const { i18n, theme } = this.props;
+    const { i18n } = this.props;
     const { isCreateMangaFolder } = this.state;
     return (
-      <View
-        style={[
-          globalStyles.container,
-          { backgroundColor: theme.colors.background },
-        ]}
-      >
-        <PXListItem
-          title={i18n.saveImageFileName}
-          description={this.getFileNameFormat()}
-          onPress={this.handleOnPressSaveImageFileName}
-        />
-        {/* iOS lets the app only add photos, not sort them into albums */}
-        {Platform.OS !== 'ios' && (
+      <GroupedPage>
+        <ListGroup>
           <PXListItem
-            title={i18n.saveImageCreateFolderForManga}
-            right={() => (
-              <Switch
-                value={isCreateMangaFolder}
-                onValueChange={this.handleOnSwitchIsCreateMangaFolder}
-              />
-            )}
+            title={i18n.saveImageFileName}
+            description={this.getFileNameFormat()}
+            onPress={this.handleOnPressSaveImageFileName}
           />
-        )}
-      </View>
+          {/* iOS lets the app only add photos, not sort them into albums */}
+          {Platform.OS !== 'ios' && (
+            <PXListItem
+              title={i18n.saveImageCreateFolderForManga}
+              right={() => (
+                <Switch
+                  value={isCreateMangaFolder}
+                  onValueChange={this.handleOnSwitchIsCreateMangaFolder}
+                />
+              )}
+            />
+          )}
+        </ListGroup>
+      </GroupedPage>
     );
   }
 }
 
-export default withTheme(
-  connectLocalization(
-    connect(
-      (state) => {
-        const {
-          userFolderName,
-          fileName,
-          isCreateMangaFolder,
-        } = state.saveImageSettings;
-        return {
-          userFolderName,
-          fileName,
-          isCreateMangaFolder,
-        };
-      },
-      { ...modalActionCreators, ...saveImageSettingsActionCreators },
-    )(SaveImageSettings),
-  ),
+export default connectLocalization(
+  connect(
+    (state) => {
+      const { userFolderName, fileName, isCreateMangaFolder } =
+        state.saveImageSettings;
+      return {
+        userFolderName,
+        fileName,
+        isCreateMangaFolder,
+      };
+    },
+    { ...modalActionCreators, ...saveImageSettingsActionCreators },
+  )(SaveImageSettings),
 );

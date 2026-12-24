@@ -1,9 +1,8 @@
 import React from 'react';
-import { View } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
-import { useTheme } from 'react-native-paper';
 import { useLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
+import { GroupedPage, ListGroup } from '../../components/GroupedList';
 import { openModal } from '../../common/actions/modal';
 import { setSettings } from '../../common/actions/readingSettings';
 import {
@@ -11,7 +10,6 @@ import {
   READING_DIRECTION_TYPES,
   WORK_TYPES,
 } from '../../common/constants';
-import { globalStyles } from '../../styles';
 
 const ReadingSettings = () => {
   const dispatch = useDispatch();
@@ -21,7 +19,6 @@ const ReadingSettings = () => {
     sliderSide,
     sliderPercentageSide,
   } = useSelector((state) => state.readingSettings);
-  const theme = useTheme();
   const { i18n } = useLocalization();
 
   const handleOnPressOpenImageReadingDirectionSettingsModal = () => {
@@ -59,46 +56,45 @@ const ReadingSettings = () => {
       : i18n.readingSettingsSliderSideRight;
 
   return (
-    <View
-      style={[
-        globalStyles.container,
-        { backgroundColor: theme.colors.background },
-      ]}
-    >
-      <PXListItem
-        title={i18n.readingSettingsDirectionImage}
-        description={mapReadingDirectionName(imageReadingDirection)}
-        onPress={handleOnPressOpenImageReadingDirectionSettingsModal}
-      />
-      <PXListItem
-        title={i18n.readingSettingsDirectionNovel}
-        description={mapReadingDirectionName(novelReadingDirection)}
-        onPress={handleOnPressOpenNovelReadingDirectionSettingsModal}
-      />
-      <PXListItem
-        title={i18n.readingSettingsSliderSide}
-        description={mapSliderSideName(sliderSide)}
-        onPress={() =>
-          dispatch(
-            setSettings({
-              sliderSide: sliderSide === 'left' ? 'right' : 'left',
-            }),
-          )
-        }
-      />
-      <PXListItem
-        title={i18n.readingSettingsSliderPercentageSide}
-        description={mapSliderSideName(sliderPercentageSide)}
-        onPress={() =>
-          dispatch(
-            setSettings({
-              sliderPercentageSide:
-                sliderPercentageSide === 'left' ? 'right' : 'left',
-            }),
-          )
-        }
-      />
-    </View>
+    <GroupedPage>
+      <ListGroup>
+        <PXListItem
+          title={i18n.readingSettingsDirectionImage}
+          description={mapReadingDirectionName(imageReadingDirection)}
+          onPress={handleOnPressOpenImageReadingDirectionSettingsModal}
+        />
+        <PXListItem
+          title={i18n.readingSettingsDirectionNovel}
+          description={mapReadingDirectionName(novelReadingDirection)}
+          onPress={handleOnPressOpenNovelReadingDirectionSettingsModal}
+        />
+      </ListGroup>
+      <ListGroup>
+        <PXListItem
+          title={i18n.readingSettingsSliderSide}
+          description={mapSliderSideName(sliderSide)}
+          onPress={() =>
+            dispatch(
+              setSettings({
+                sliderSide: sliderSide === 'left' ? 'right' : 'left',
+              }),
+            )
+          }
+        />
+        <PXListItem
+          title={i18n.readingSettingsSliderPercentageSide}
+          description={mapSliderSideName(sliderPercentageSide)}
+          onPress={() =>
+            dispatch(
+              setSettings({
+                sliderPercentageSide:
+                  sliderPercentageSide === 'left' ? 'right' : 'left',
+              }),
+            )
+          }
+        />
+      </ListGroup>
+    </GroupedPage>
   );
 };
 

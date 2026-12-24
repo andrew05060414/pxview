@@ -1,9 +1,8 @@
-import React from 'react';
-import renderer, { act } from 'react-test-renderer';
-
 jest.mock('react-native-paper', () => ({
   withTheme: (Component) => (props) =>
     <Component {...props} theme={{ colors: {} }} />,
+  useTheme: () => ({ colors: {} }),
+  Divider: 'Divider',
   Text: 'Text',
 }));
 jest.mock('react-native-vector-icons/FontAwesome', () => 'FontAwesome');
@@ -29,6 +28,10 @@ const renderAbout = (os) => {
   let items;
   let openLink;
   jest.isolateModules(() => {
+    // the page and the renderer have to share one copy of React
+    const React = require('react');
+    const renderer = require('react-test-renderer');
+    const { act } = renderer;
     require('react-native').Platform.OS = os;
     openLink = require('../../src/common/helpers/openLink');
     const About = require('../../src/screens/MyPage/About').default;

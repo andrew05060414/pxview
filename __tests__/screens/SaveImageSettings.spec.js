@@ -32,6 +32,8 @@ jest.mock('react-native-paper', () => ({
     Actions: 'Actions',
   }),
   Switch: 'Switch',
+  useTheme: () => ({ colors: {} }),
+  Divider: 'Divider',
   Button: 'Button',
   Text: 'Text',
 }));

@@ -1,12 +1,16 @@
 ﻿import React, { Component } from 'react';
 import { View, StyleSheet, Image, Platform } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
-import { withTheme, Text } from 'react-native-paper';
-import FontAwesome from 'react-native-vector-icons/FontAwesome';
+import { Text } from 'react-native-paper';
 import { connectLocalization } from '../../components/Localization';
 import PXListItem from '../../components/PXListItem';
+import {
+  GroupedPage,
+  ListGroup,
+  rowChevron,
+  rowIcon,
+} from '../../components/GroupedList';
 import openLink from '../../common/helpers/openLink';
-import { globalStyles } from '../../styles';
 
 const appStoreUrl = '';
 const googlePlayUrl =
@@ -28,36 +32,26 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 20,
   },
-  listContainer: {
-    marginHorizontal: 10,
-  },
 });
 
 const list = [
   {
     id: 'contactUs',
     title: 'contactUs',
-    icon: 'envelope',
-    type: 'font-awesome',
-    size: 21,
+    icon: 'mail-outline',
   },
   {
     id: 'rateApp',
     title: 'rateApp',
-    icon: 'star',
-    type: 'font-awesome',
-    size: 22,
+    icon: 'star-outline',
   },
   {
     id: 'sourceCode',
     title: 'sourceCode',
     subtitle: sourceUrl,
-    icon: 'github',
-    type: 'font-awesome',
+    icon: 'logo-github',
   },
-].filter(
-  ({ id }) => id !== 'rateApp' || Platform.OS !== 'ios' || appStoreUrl,
-);
+].filter(({ id }) => id !== 'rateApp' || Platform.OS !== 'ios' || appStoreUrl);
 
 class About extends Component {
   handleOnPressListItem = (item) => {
@@ -84,14 +78,9 @@ class About extends Component {
   };
 
   render() {
-    const { i18n, theme } = this.props;
+    const { i18n } = this.props;
     return (
-      <View
-        style={[
-          globalStyles.container,
-          { backgroundColor: theme.colors.background },
-        ]}
-      >
+      <GroupedPage>
         <View style={styles.logoContainer}>
           <Image
             source={require('../../images/logo.png')} // eslint-disable-line global-require
@@ -101,7 +90,7 @@ class About extends Component {
             <Text style={styles.name}>PxView R v{DeviceInfo.getVersion()}</Text>
           </View>
         </View>
-        <View style={styles.listContainer}>
+        <ListGroup>
           {list.map((item) => (
             <PXListItem
               key={item.id}
@@ -109,21 +98,16 @@ class About extends Component {
                 i18n[item.title],
                 Platform.OS === 'ios' ? 'App Store' : 'Google Play',
               )}
-              left={({ color }) => (
-                <FontAwesome
-                  name={item.icon}
-                  color={color}
-                  size={item.size || 24}
-                />
-              )}
+              left={rowIcon(item.icon)}
+              right={rowChevron}
               onPress={() => this.handleOnPressListItem(item)}
               description={item.subtitle}
             />
           ))}
-        </View>
-      </View>
+        </ListGroup>
+      </GroupedPage>
     );
   }
 }
 
-export default withTheme(connectLocalization(About));
+export default connectLocalization(About);
