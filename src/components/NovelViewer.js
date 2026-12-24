@@ -1024,9 +1024,9 @@ class NovelPage extends PureComponent {
     this.restoreTarget = null;
     // Whether the try after all others have run is still to come.
     this.hasLastTry = true;
-    // Set while commands to go to the anchor can still arrive. `isSingle` if it
-    // is only one, `hasArrived` once the list confirmed one of them, `isAsked`
-    // once the answer that all have run is on its way.
+    // Set while commands to go to the anchor can still arrive. `isAsked` once the
+    // answer that all have run is on its way, `isAtPlace` from when the text got
+    // there until the reader chooses another place.
     this.openCommands = null;
     // Whether the reader took over while they could.
     this.areCommandsLate = false;
@@ -1235,7 +1235,7 @@ class NovelPage extends PureComponent {
     if (restoring) {
       this.restoreTriesLeft -= 1;
     }
-    this.openCommands = { isAsked: false, isSingle: !this.openCommands };
+    this.openCommands = { isAsked: false };
     list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
     this.anchorTimer = setTimeout(
       this.keepAnchor,
@@ -1280,9 +1280,9 @@ class NovelPage extends PureComponent {
       if (
         Platform.OS === 'android' &&
         this.areCommandsLate &&
-        // They run in order. So once one got to the place, the ones after it only
-        // lead there again, and the reader sees that place anyway.
-        !openCommands.hasArrived &&
+        // Commands run in order. So once the text is at the place, the others
+        // only lead there again, and that is still the saved place.
+        !openCommands.isAtPlace &&
         (this.isDragging || this.hasMomentum)
       ) {
         // Android does not tell whether one of them moved the text during this
@@ -1474,6 +1474,9 @@ class NovelPage extends PureComponent {
     if (position && position !== this.reportedPosition) {
       this.reportedPosition = position;
       this.isPlaceSeen = true;
+      if (this.openCommands) {
+        this.openCommands.isAtPlace = false;
+      }
       if (onPositionChange) {
         onPositionChange(sceneIndex, position);
       }
@@ -1523,11 +1526,7 @@ class NovelPage extends PureComponent {
       ) {
         this.requestedScrollY = null;
         if (this.openCommands) {
-          this.openCommands.hasArrived = true;
-          if (this.openCommands.isSingle) {
-            // There was no other one, so none is left that could be late.
-            this.openCommands = null;
-          }
+          this.openCommands.isAtPlace = true;
         }
       } else if (this.isScrollUnclear) {
         this.partRead = 0;

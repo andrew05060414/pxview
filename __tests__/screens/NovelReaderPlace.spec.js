@@ -1073,6 +1073,77 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     },
   );
 
+  test('is not replaced by a late command to the old one during the next drag', async () => {
+    const store = makeStore({
+      text: LONG_PAGE,
+      progress: { [NOVEL_ID]: { page: 0, block: 8, offset: 0.4 } },
+    });
+    const reader = openReader(store);
+    const { device } = reader;
+    device.repliesFrom = Infinity;
+    device.busyFrames = 20;
+    await reader.run(1000);
+    const list = device.getList(reader.getPage());
+    const { scrollY } = list;
+    await reader.drag(300);
+    await reader.run(300);
+    expect(store.saves).toHaveLength(1);
+    const saved = getSaved(store);
+
+    await reader.beginDrag();
+    await reader.move(-8);
+    await act(async () =>
+      device.scrollNative(reader.getPage(), list, scrollY, true),
+    );
+    device.repliesFrom = 0;
+    await reader.move(-8);
+    await reader.endDrag();
+    await reader.run(300);
+    await emitAppState('background');
+    expect(device.replies).toHaveLength(0);
+    expect(list.scrollY).toBeCloseTo(scrollY - 8, 1);
+    expect(getSaved(store)).toEqual(saved);
+    await reader.close();
+  });
+
+  test('is not replaced by a command that a mouse wheel got ahead of', async () => {
+    const store = makeStore({
+      text: `[uploadedimage:1]${LONG_PAGE}`,
+      progress: { [NOVEL_ID]: { page: 0, block: 4, offset: 0.4 } },
+    });
+    const reader = openReader(store);
+    const { device } = reader;
+    device.imageHeights = { 1: 20 };
+    await reader.run(1000);
+    const page = reader.getPage();
+    const list = device.getList(page);
+    const scrollNative = device.scrollNative.bind(device);
+    const commands = [];
+    device.repliesFrom = Infinity;
+    device.scrollNative = (...args) =>
+      args[3] ? commands.push(args[2]) : scrollNative(...args);
+    device.imageHeights = { 1: 200 };
+    for (let i = 0; i < 4 && !commands.length; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await reader.run(FRAME);
+    }
+    expect(commands).toHaveLength(1);
+    const [y] = commands;
+    await act(async () => scrollNative(page, list, y));
+    device.scrollNative = scrollNative;
+    await reader.run(300);
+    await reader.drag(300);
+    await reader.run(300);
+    expect(store.saves).toHaveLength(1);
+    const saved = getSaved(store);
+    await act(async () => scrollNative(page, list, y, true));
+    await reader.run(300);
+    await emitAppState('background');
+    expect(list.scrollY).toBeCloseTo(y, 1);
+    expect(getSaved(store)).toEqual(saved);
+    await reader.close();
+  });
+
   describe('that the list was told to scroll to in vain', () => {
     const progress = { [NOVEL_ID]: { page: 0, block: 25, offset: 0.4 } };
     const SHOWN = RESTORE_TIME_LIMIT + 100;
