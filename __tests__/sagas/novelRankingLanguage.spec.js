@@ -1,4 +1,3 @@
-import { all, apply, call, delay, put } from 'redux-saga/effects';
 import { runSaga, stdChannel } from 'redux-saga';
 import pixiv from '../../src/common/helpers/apiClient';
 import { fetchRanking } from '../../src/common/actions/ranking';
@@ -7,8 +6,6 @@ import {
   NOVEL_RANKING_LANGUAGES,
 } from '../../src/common/constants';
 import {
-  filterSimplifiedChineseNovels,
-  getNovelRankingLanguage,
   handleFetchRanking,
   watchFetchRanking,
 } from '../../src/common/sagas/ranking';
@@ -21,127 +18,148 @@ const novel = (id, extra = {}) => ({
   ...extra,
 });
 
-describe('novel ranking language filtering', () => {
-  test.each([
-    [RANKING_FOR_UI.DAILY_MALE_NOVEL, 'day_male'],
-    [RANKING_FOR_UI.DAILY_FEMALE_NOVEL, 'day_female'],
-  ])(
-    'filters %s without sending language state upstream',
-    (rankingMode, apiMode) => {
-      const action = {
-        payload: {
-          rankingMode,
-          options: { language: NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE },
-        },
-      };
-      const generator = handleFetchRanking(action);
-      const novels = [novel(1), novel(2)];
+const { SIMPLIFIED_CHINESE, ALL } = NOVEL_RANKING_LANGUAGES;
 
-      expect(generator.next().value).toEqual(
-        apply(pixiv, pixiv.novelRanking, [{ mode: apiMode }]),
+const load = async (rankingMode, options, nextUrl) => {
+  const dispatch = jest.fn();
+  await runSaga(
+    { dispatch },
+    handleFetchRanking,
+    fetchRanking(rankingMode, options, nextUrl),
+  ).toPromise();
+  return dispatch.mock.calls[0][0];
+};
+
+describe('novel ranking language filtering', () => {
+  let webRanking;
+  let appRanking;
+  let novelDetail;
+
+  // `ranks` are the [rank, id] pairs that the website answers with.
+  const answerWith = (...ranks) =>
+    webRanking.mockResolvedValue({
+      rankingDate: '2026-12-23',
+      ranking: ranks.map(([rank, id]) => ({ novelId: String(id), rank })),
+    });
+
+  beforeEach(() => {
+    webRanking = jest.spyOn(pixiv, 'novelRankingByLanguage');
+    appRanking = jest
+      .spyOn(pixiv, 'novelRanking')
+      .mockResolvedValue({ novels: [] });
+    novelDetail = jest
+      .spyOn(pixiv, 'novelDetail')
+      .mockImplementation(async (id) => ({ novel: novel(Number(id)) }));
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each([
+    [RANKING_FOR_UI.DAILY_MALE_NOVEL, 'male', 'day_male'],
+    [RANKING_FOR_UI.DAILY_FEMALE_NOVEL, 'female', 'day_female'],
+  ])(
+    'shows the novels of the website for %s in its order',
+    async (rankingMode, webMode, appMode) => {
+      // The male ranking in Simplified Chinese of 2026-12-23.
+      answerWith(
+        [13, 29960174],
+        [36, 29956840],
+        [46, 29962698],
+        [52, 29950096],
+        [79, 29955578],
+        [98, 29959614],
+        [99, 29960866],
       );
-      expect(generator.next({ novels }).value).toEqual(
-        call(filterSimplifiedChineseNovels, novels),
+      appRanking.mockImplementation(async ({ offset }) => ({
+        novels: {
+          0: [novel(1), novel(29960174, { is_bookmarked: true })],
+          30: [novel(29962698), novel(29956840), novel(29950096)],
+          60: [novel(29955578)],
+          90: [novel(29960866)],
+        }[offset],
+      }));
+
+      const { type, payload } = await load(rankingMode, {
+        language: SIMPLIFIED_CHINESE,
+      });
+
+      expect(type).toBe('PIXIV/RANKING_SUCCESS');
+      expect(payload.items).toEqual([
+        29960174, 29956840, 29962698, 29950096, 29955578, 29959614, 29960866,
+      ]);
+      expect(payload.entities.novels[29960174].is_bookmarked).toBe(true);
+      expect(webRanking).toHaveBeenCalledWith({
+        mode: webMode,
+        workLang: 'zh-cn',
+        page: 1,
+        date: undefined,
+      });
+      expect(appRanking.mock.calls.map(([options]) => options)).toEqual(
+        [0, 30, 60, 90].map((offset) => ({ mode: appMode, offset })),
       );
-      expect(generator.next([novels[0]]).value).toEqual(
-        put(
-          expect.objectContaining({
-            type: 'PIXIV/RANKING_SUCCESS',
-            payload: expect.objectContaining({
-              items: [1],
-              rankingMode,
-              nextUrl: undefined,
-            }),
-          }),
-        ),
-      );
+      // Only for the novel that the ranking of the app does not have.
+      expect(novelDetail.mock.calls).toEqual([['29959614']]);
     },
   );
 
-  test('keeps all languages without requesting novel bodies', () => {
-    const action = {
-      payload: {
-        rankingMode: RANKING_FOR_UI.DAILY_MALE_NOVEL,
-        options: { language: NOVEL_RANKING_LANGUAGES.ALL },
-      },
-    };
-    const generator = handleFetchRanking(action);
-    const novels = [novel(1)];
+  test('continues the ranking of the same day until a page is empty', async () => {
+    const options = { language: 'ja' };
+    const mode = RANKING_FOR_UI.DAILY_MALE_NOVEL;
+    answerWith([1, 101]);
+    const first = await load(mode, options);
+    answerWith([19, 119]);
+    const second = await load(mode, options, first.payload.nextUrl);
+    answerWith();
+    const third = await load(mode, options, second.payload.nextUrl);
 
-    generator.next();
-    expect(generator.next({ novels }).value).toEqual(
-      put(
-        expect.objectContaining({
-          type: 'PIXIV/RANKING_SUCCESS',
-          payload: expect.objectContaining({
-            items: [1],
-            rankingMode: RANKING_FOR_UI.DAILY_MALE_NOVEL,
-            nextUrl: undefined,
-          }),
-        }),
-      ),
-    );
+    expect(webRanking.mock.calls.map(([query]) => query)).toEqual([
+      { mode: 'male', workLang: 'ja', page: 1, date: undefined },
+      { mode: 'male', workLang: 'ja', page: 2, date: '2026-12-23' },
+      { mode: 'male', workLang: 'ja', page: 3, date: '2026-12-23' },
+    ]);
+    expect(third.payload.items).toEqual([]);
+    expect(third.payload.nextUrl).toBeNull();
   });
 
-  test('excludes unknown bodies from Simplified Chinese results', () => {
-    const novels = [novel(1), novel(2)];
-    const generator = filterSimplifiedChineseNovels(novels);
-    expect(generator.next().value).toEqual(
-      all([
-        call(getNovelRankingLanguage, novels[0]),
-        call(getNovelRankingLanguage, novels[1]),
-      ]),
+  test('does not ask for a page after the 100th novel', async () => {
+    answerWith([100, 200]);
+    const { payload } = await load(
+      RANKING_FOR_UI.DAILY_FEMALE_NOVEL,
+      { language: 'ja' },
+      'page=6&date=2026-12-23',
     );
-    expect(
-      generator.next([NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE, 'unknown'])
-        .value,
-    ).toEqual([novels[0]]);
+    expect(payload.items).toEqual([200]);
+    expect(payload.nextUrl).toBeNull();
   });
 
-  test('looks up pages in batches of four with a pause between batches', () => {
-    const novels = [1, 2, 3, 4, 5].map((id) => novel(id));
-    const generator = filterSimplifiedChineseNovels(novels);
+  test('leaves out a deleted novel but fails when Pixiv refuses to answer', async () => {
+    const options = { language: SIMPLIFIED_CHINESE };
+    const mode = RANKING_FOR_UI.DAILY_MALE_NOVEL;
+    answerWith([1, 101], [2, 102]);
+    const refuseFirstWith = (error) =>
+      novelDetail.mockImplementation(async (id) => {
+        if (id === '101') {
+          throw { error };
+        }
+        return { novel: novel(102) };
+      });
 
-    expect(generator.next().value).toEqual(
-      all(
-        novels.slice(0, 4).map((item) => call(getNovelRankingLanguage, item)),
-      ),
-    );
-    expect(
-      generator.next(Array(4).fill(NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE))
-        .value,
-    ).toEqual(delay(700));
-    expect(generator.next().value).toEqual(
-      all([call(getNovelRankingLanguage, novels[4])]),
-    );
-    expect(
-      generator.next([NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE]).value,
-    ).toEqual(novels);
-  });
-  test('falls back to the existing novel webview body when metadata is absent', () => {
-    const generator = getNovelRankingLanguage(novel(7));
-    expect(generator.next().value).toEqual(
-      apply(pixiv, pixiv.novelWebview, [7, true]),
-    );
-    const result = generator.next(
-      'window.__state = { novel: {"7":{"id":"7","text":"这是一个简体中文故事内容。"}}, };',
-    );
-    expect(result.value).toBe(NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE);
-    expect(result.done).toBe(true);
+    refuseFirstWith({ user_message: 'The novel was deleted.', message: '' });
+    expect((await load(mode, options)).payload.items).toEqual([102]);
+
+    refuseFirstWith({ user_message: '', message: 'Rate Limit' });
+    expect((await load(mode, options)).type).toBe('PIXIV/RANKING_FAILURE');
   });
 
-  test('uses webview language metadata before body detection', () => {
-    const generator = getNovelRankingLanguage(novel(8));
-    expect(generator.next().value).toEqual(
-      apply(pixiv, pixiv.novelWebview, [8, true]),
-    );
-    const result = generator.next({
-      language: 'zh-CN',
-      text: 'ambiguous body',
+  test('keeps the ranking of the app for all languages', async () => {
+    appRanking.mockResolvedValue({ novels: [novel(1)], next_url: 'page-2' });
+    const { payload } = await load(RANKING_FOR_UI.DAILY_MALE_NOVEL, {
+      language: ALL,
     });
-
-    expect(result.value).toBe(NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE);
-    expect(result.done).toBe(true);
+    expect(payload.items).toEqual([1]);
+    expect(payload.nextUrl).toBe('page-2');
+    expect(appRanking.mock.calls).toEqual([[{ mode: 'day_male' }]]);
+    expect(webRanking).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -156,25 +174,18 @@ describe('novel ranking language filtering', () => {
       const unfilteredResponse = new Promise((resolve) => {
         finishUnfilteredRequest = resolve;
       });
-      const ranking = jest
-        .spyOn(pixiv, 'novelRanking')
+      appRanking
         .mockReturnValueOnce(unfilteredResponse)
-        .mockReturnValueOnce({ novels: [novel(2, { language: 'zh-CN' })] });
+        .mockResolvedValueOnce({ novels: [novel(2)] });
+      answerWith([1, 2]);
       const task = runSaga({ channel, dispatch }, watchFetchRanking);
 
       try {
-        channel.put(
-          fetchRanking(mode, { language: NOVEL_RANKING_LANGUAGES.ALL }),
-        );
-        channel.put(
-          fetchRanking(mode, {
-            language: NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE,
-          }),
-        );
-        finishUnfilteredRequest({ novels: [novel(1, { language: 'ja' })] });
-        await unfilteredResponse;
+        channel.put(fetchRanking(mode, { language: ALL }));
+        channel.put(fetchRanking(mode, { language: SIMPLIFIED_CHINESE }));
+        finishUnfilteredRequest({ novels: [novel(1)] });
+        await new Promise((resolve) => setImmediate(resolve));
 
-        expect(ranking).toHaveBeenCalledTimes(2);
         expect(dispatch).toHaveBeenCalledTimes(1);
         expect(dispatch).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -184,7 +195,6 @@ describe('novel ranking language filtering', () => {
         );
       } finally {
         task.cancel();
-        ranking.mockRestore();
       }
     },
   );
@@ -196,18 +206,17 @@ describe('novel ranking language filtering', () => {
     const maleResponse = new Promise((resolve) => {
       finishMaleRequest = resolve;
     });
-    const ranking = jest
-      .spyOn(pixiv, 'novelRanking')
+    appRanking
       .mockReturnValueOnce(maleResponse)
-      .mockReturnValueOnce({ novels: [novel(2)] });
+      .mockResolvedValueOnce({ novels: [novel(2)] });
     const task = runSaga({ channel, dispatch }, watchFetchRanking);
-    const options = { language: NOVEL_RANKING_LANGUAGES.ALL };
+    const options = { language: ALL };
 
     try {
       channel.put(fetchRanking(RANKING_FOR_UI.DAILY_MALE_NOVEL, options));
       channel.put(fetchRanking(RANKING_FOR_UI.DAILY_FEMALE_NOVEL, options));
       finishMaleRequest({ novels: [novel(1)] });
-      await maleResponse;
+      await new Promise((resolve) => setImmediate(resolve));
 
       const loaded = dispatch.mock.calls.map(([action]) => [
         action.payload.rankingMode,
@@ -222,7 +231,6 @@ describe('novel ranking language filtering', () => {
       expect(loaded).toHaveLength(2);
     } finally {
       task.cancel();
-      ranking.mockRestore();
     }
   });
 });
