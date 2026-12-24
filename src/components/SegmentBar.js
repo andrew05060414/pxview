@@ -27,7 +27,9 @@ const styles = StyleSheet.create({
   },
   segment: {
     minHeight: 44,
+    minWidth: 44,
     justifyContent: 'center',
+    alignItems: 'center',
     paddingHorizontal: 14,
     borderRadius: 22,
   },

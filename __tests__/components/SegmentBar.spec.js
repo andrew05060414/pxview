@@ -52,9 +52,13 @@ describe.each([
       undefined,
       '600',
     ]);
-    expect(
-      tabs().map((tab) => StyleSheet.flatten(tab.props.style).minHeight),
-    ).toEqual([44, 44]);
+    tabs().forEach((tab) => {
+      expect(tab.props.accessibilityRole).toBe('tab');
+      expect(StyleSheet.flatten(tab.props.style)).toMatchObject({
+        minHeight: 44,
+        minWidth: 44,
+      });
+    });
     act(() => tree.unmount());
   });
 });
