@@ -799,12 +799,23 @@ export default function getStoredStateMigrateToFileSystemStorage(
         if (!slice || typeof slice !== 'object' || !Array.isArray(slice.items)) {
           return;
         }
+        const writtenList =
+          previouslyWritten && Array.isArray(previouslyWritten[sliceKey])
+            ? previouslyWritten[sliceKey].map(String)
+            : [];
+        const writtenSet = new Set(writtenList);
+        // A previously retained raw list needs the same entity check even
+        // when the old entities key has become readable. Never receipt an ID
+        // that the persistence transform would discard as an orphan.
+        const retainedHistory =
+          entitiesPending || writtenSet.size > 0 ||
+          slice.items.some((id) => quarantinedV4History.has(`${sliceKey}:${String(id)}`));
         const resolvedItems = slice.items.filter((id) => {
           if (!historyQuarantineReadable || !markerReadable) return false;
           const token = `${sliceKey}:${String(id)}`;
           if (quarantinedV4History.has(token)) return false;
           if (
-            entitiesPending &&
+            retainedHistory &&
             !hasBrowsingHistoryEntity(availableEntities, sliceKey, id)
           ) {
             if (!v5StillPending) {
@@ -819,11 +830,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
         if (droppedAny) {
           succeeded.delete(`${v4Prefix}${sliceKey}`);
         }
-        const writtenList =
-          previouslyWritten && Array.isArray(previouslyWritten[sliceKey])
-            ? previouslyWritten[sliceKey].map(String)
-            : [];
-        const writtenSet = new Set(writtenList);
         const freshItems = resolvedItems.filter(
           (id) => !writtenSet.has(String(id)),
         );
@@ -867,6 +873,15 @@ export default function getStoredStateMigrateToFileSystemStorage(
     const finish = async (source, state) => {
       let cleanupBlocked = !markerReadable || !historyQuarantineReadable;
       let baselineUnavailable = false;
+      const initialHistory = source === 'filesystem' ? null : initialV4HistoryWritten;
+      const hasInitialHistory = initialHistory && Object.keys(initialHistory).length > 0;
+      const previousHistory = baseline && baseline[BASELINE_V4_HISTORY_WRITTEN];
+      let initialHistoryVerified = !hasInitialHistory ||
+        Boolean(previousHistory && Object.keys(initialHistory).every((key) =>
+          initialHistory[key].every((id) =>
+            (previousHistory[key] || []).map(String).includes(String(id)),
+          ),
+        ));
       if (historyQuarantineChanged) {
         try {
           await writeVerifiedJson(
@@ -918,7 +933,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
         markerStorage &&
         typeof markerStorage.setItem === 'function'
       ) {
-        let shouldPersistBaseline = pendingKeys.length > 0;
+        let shouldPersistBaseline = pendingKeys.length > 0 || hasInitialHistory;
         if (!shouldPersistBaseline && v4Config && v4Config.storage) {
           try {
             const allV4Keys =
@@ -950,17 +965,24 @@ export default function getStoredStateMigrateToFileSystemStorage(
                   initialV4HistoryWritten;
               }
               await writeMigrationBaseline(markerStorage, initialBaseline);
+              initialHistoryVerified = true;
+            } else if (!initialHistoryVerified) {
+              await applyMigrationBaselinePatch(markerStorage, {
+                slices: {}, v5Keys: [], v5Written: [],
+                v4HistoryWritten: initialHistory,
+              });
+              initialHistoryVerified = true;
             }
           } catch (_err) {
-            // The existing scalar-only missing-baseline fallback preserves
-            // edits by comparing with defaults. Retained history has no such
-            // fallback: a subsequent clear would replay imported IDs.
-            if (initialV4HistoryWritten && Object.keys(initialV4HistoryWritten).length) {
-              cleanupBlocked = true;
-              baselineUnavailable = true;
-            }
+            // Scalar-only missing-baseline fallback is still allowed.
           }
         }
+      }
+      // A skipped write (for example a failed pending or quarantine record)
+      // is as unsafe as a failed write for newly imported retained IDs.
+      if (!initialHistoryVerified) {
+        cleanupBlocked = true;
+        baselineUnavailable = true;
       }
       if (onResult) {
         onResult({
@@ -1141,6 +1163,26 @@ export default function getStoredStateMigrateToFileSystemStorage(
       );
       v4Slices = filteredV4.state || {};
       const newlyWrittenV4History = filteredV4.newlyWritten || {};
+      // A v5 mute list can contain old numeric IDs that require the still
+      // pending v4 entities. Defer the whole slice (not just the missing IDs):
+      // a whole-slice replay receipt must not discard unresolved entries, and
+      // importing a partial list would let its saved entries replay on clear.
+      const muteItems = v5Slices.muteUsers && v5Slices.muteUsers.items;
+      if (
+        isEntitiesPending() &&
+        v5Written.indexOf('muteUsers') === -1 &&
+        Array.isArray(muteItems)
+      ) {
+        const users = mergeEntities(availableEntities, fileState.entities).users || {};
+        const hasUnresolvedId = muteItems.some((item) =>
+          item != null && typeof item !== 'object' && !users[item],
+        );
+        if (hasUnresolvedId) {
+          delete v5Slices.muteUsers;
+          v5Migrated = false;
+          failed.add(v5Key);
+        }
+      }
       const combinedKeys = uniqueSorted([
         ...Object.keys(v4Slices),
         ...Object.keys(v5Slices),
