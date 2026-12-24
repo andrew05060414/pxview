@@ -1095,6 +1095,145 @@ describe('PX-3458 legacy history receipt safety', () => {
     },
   );
 
+  test.each([
+    ['cached missing id, pending', { name: 'invalid' }, { id: 999 }, true, false],
+    ['cached mismatched id, pending', { id: 888 }, { id: 999 }, true, false],
+    ['cached missing id, readable', { name: 'invalid' }, { id: 999 }, false, false],
+    ['cached mismatched id, readable', { id: 888 }, { id: 999 }, false, false],
+    ['legacy missing id', null, { name: 'invalid' }, false, false],
+    ['legacy mismatched id', null, { id: 888 }, false, false],
+    ['matching numeric cache id', { id: 999 }, { id: 999 }, true, true],
+    ['matching string cache id', { id: '999' }, { id: 999 }, false, true],
+  ])(
+    'F2B: primitive v5 mute ID must match its resolved user (%s)',
+    async (_name, cachedUser, legacyUser, initiallyPending, valid) => {
+      const oldRoot = JSON.stringify({
+        muteUsers: JSON.stringify({ items: [999] }),
+        searchHistory: oldSearch('from-v5'),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+      const entityKey = 'reduxPersist:entities';
+      const oldEntities = JSON.stringify({
+        users: { 999: legacyUser }, illusts: {}, novels: {},
+      });
+      const raw = new Map([['persist:root', oldRoot], [entityKey, oldEntities]]);
+      let failEntities = initiallyPending;
+      const legacyStorage = {
+        getItem: async (key) => {
+          if (key === entityKey && failEntities) throw new Error('EIO');
+          return raw.get(key) ?? null;
+        },
+        getAllKeys: async () => Array.from(raw.keys()),
+        removeMany: async (keys) => keys.forEach((key) => raw.delete(key)),
+      };
+      files.set(ROOT, JSON.stringify({
+        entities: JSON.stringify({
+          users: cachedUser ? { 999: cachedUser } : {}, illusts: {}, novels: {},
+        }),
+        muteUsers: JSON.stringify({ items: [] }),
+        searchHistory: JSON.stringify({ items: [] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }));
+      files.set(receiptPath, '{}');
+      files.set(pendingPath, JSON.stringify(['persist:root', entityKey]));
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+
+      const first = await launch({ legacyStorage });
+      const expected = valid ? ['999'] : [];
+      expect(first.store.getState().muteUsers.items.map((item) => String(item.id))).toEqual(expected);
+      expect(savedSlice('muteUsers').items.map((item) => String(item.id))).toEqual(expected);
+      expect(alert).not.toHaveBeenCalled();
+      expect(history(first)).toEqual(['from-v5']);
+      if (!valid) {
+        expect(raw.get('persist:root')).toBe(oldRoot);
+        expect(raw.get(entityKey)).toBe(oldEntities);
+        expect(JSON.parse(files.get(receiptPath))._v5Written).not.toContain('muteUsers');
+      }
+      first.store.dispatch(clearSearchHistory());
+      first.store.dispatch(addSearchHistory('new-search'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['new-search']);
+
+      kill();
+      failEntities = false;
+      if (!valid) {
+        // Models the old entity source becoming healthy; no wrong mute ID
+        // may have been saved or receipted before this point.
+        raw.set(entityKey, JSON.stringify({
+          users: { 999: { id: 999, name: 'U999' } }, illusts: {}, novels: {},
+        }));
+      }
+      const next = await launch({ legacyStorage });
+      expect(next.store.getState().muteUsers.items.map((item) => String(item.id))).toEqual(['999']);
+      expect(savedSlice('muteUsers').items.map((item) => String(item.id))).toEqual(['999']);
+      expect(history(next)).toEqual(['new-search']);
+      expect(alert).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([false, true])(
+    'F2B: a previously confirmed raw entity is retried, not deleted, when needed (prefix=%s)',
+    async (prefixConfirmed) => {
+      const entityKey = 'reduxPersist:entities';
+      const unrelatedKey = 'reduxPersist:searchHistory';
+      const oldRoot = JSON.stringify({
+        muteUsers: JSON.stringify({ items: [999] }),
+        searchHistory: oldSearch('from-v5'),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+      const oldEntities = JSON.stringify({
+        users: { 999: { id: 999, name: 'U999' } }, illusts: {}, novels: {},
+      });
+      const raw = new Map([
+        ['persist:root', oldRoot],
+        [entityKey, oldEntities],
+        [unrelatedKey, oldSearch('already-confirmed-do-not-replay')],
+      ]);
+      const legacyStorage = {
+        getItem: jest.fn(async (key) => raw.get(key) ?? null),
+        getAllKeys: async () => Array.from(raw.keys()),
+        removeMany: async (keys) => keys.forEach((key) => raw.delete(key)),
+      };
+      files.set(ROOT, JSON.stringify({
+        entities: JSON.stringify({
+          users: { 999: { id: 888, name: 'stale cache' } }, illusts: {}, novels: {},
+        }),
+        muteUsers: JSON.stringify({ items: [] }),
+        searchHistory: JSON.stringify({ items: [] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      }));
+      files.set(receiptPath, '{}');
+      files.set(pendingPath, JSON.stringify(['persist:root']));
+      files.set('/persistStore/pxviewLegacyMigrationConfirmed', JSON.stringify(
+        prefixConfirmed ? ['reduxPersist:'] : [entityKey, unrelatedKey],
+      ));
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+
+      const first = await launch({ legacyStorage });
+      expect(first.store.getState().muteUsers.items).toEqual([]);
+      expect(history(first)).toEqual(['from-v5']);
+      expect(raw.get(entityKey)).toBe(oldEntities);
+      expect(raw.get('persist:root')).toBe(oldRoot);
+      expect(JSON.parse(files.get(pendingPath))).toContain(entityKey);
+      expect(legacyStorage.getItem).not.toHaveBeenCalledWith(entityKey);
+      expect(legacyStorage.getItem).not.toHaveBeenCalledWith(unrelatedKey);
+      first.store.dispatch(clearSearchHistory());
+      first.store.dispatch(addSearchHistory('new-search'));
+      await tick(5000);
+      expect(savedSlice('searchHistory').items).toEqual(['new-search']);
+      expect(alert).not.toHaveBeenCalled();
+
+      kill();
+      const next = await launch({ legacyStorage });
+      expect(legacyStorage.getItem).toHaveBeenCalledWith(entityKey);
+      expect(legacyStorage.getItem).not.toHaveBeenCalledWith(unrelatedKey);
+      expect(next.store.getState().muteUsers.items.map((item) => String(item.id))).toEqual(['999']);
+      expect(savedSlice('muteUsers').items.map((item) => String(item.id))).toEqual(['999']);
+      expect(history(next)).toEqual(['new-search']);
+      expect(alert).not.toHaveBeenCalled();
+    },
+  );
+
   test('the scalar-only missing-baseline fallback still preserves a local setting edit', async () => {
     const raw = new Map([
       ['reduxPersist:highlightTags', JSON.stringify({ items: ['seed'] })],
