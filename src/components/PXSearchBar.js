@@ -4,6 +4,8 @@ import { useDispatch } from 'react-redux';
 import { Searchbar } from 'react-native-paper';
 import { useLocalization } from './Localization';
 import PXHeader from './PXHeader';
+import GlassView from './GlassView';
+import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
 import { addSearchHistory } from '../common/actions/searchHistory';
 import { SEARCH_TYPES } from '../common/constants';
 import { globalStyles } from '../styles';
@@ -16,6 +18,17 @@ const styles = StyleSheet.create({
         height: 36,
       },
     }),
+  },
+  glass: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+  },
+  searchBarOnGlass: {
+    height: 44,
+    marginHorizontal: 0,
+    backgroundColor: 'transparent',
+    elevation: 0,
   },
 });
 
@@ -46,14 +59,18 @@ const PXSearchBar = ({
   };
 
   const renderSearchBar = () => {
+    const Container = HAS_LIQUID_GLASS ? GlassView : View;
     return (
-      <View style={globalStyles.container}>
+      <Container
+        style={HAS_LIQUID_GLASS ? styles.glass : globalStyles.container}
+      >
         <Searchbar
           style={[
             styles.searchBar,
             showBackButton && {
               marginLeft: 0,
             },
+            HAS_LIQUID_GLASS && styles.searchBarOnGlass,
           ]}
           selectionColor="#90CAF9"
           placeholder={
@@ -68,7 +85,7 @@ const PXSearchBar = ({
           value={word}
           autoCorrect={false}
         />
-      </View>
+      </Container>
     );
   };
 

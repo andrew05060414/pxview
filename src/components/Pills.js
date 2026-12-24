@@ -1,6 +1,8 @@
 import React from 'react';
 import { View, StyleSheet, Platform, TouchableOpacity, Text } from 'react-native';
 import { withTheme } from 'react-native-paper';
+import GlassView from './GlassView';
+import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
 
 const styles = StyleSheet.create({
   container: {
@@ -38,6 +40,14 @@ const styles = StyleSheet.create({
   pillText: {
     fontSize: 14,
   },
+  glass: {
+    marginHorizontal: 12,
+    marginBottom: 8,
+    padding: 4,
+    borderRadius: 24,
+    borderBottomWidth: 0,
+    backgroundColor: 'transparent',
+  },
 });
 
 const Pills = (props) => {
@@ -49,14 +59,20 @@ const Pills = (props) => {
     renderRightButton,
     theme,
   } = props;
+  const Container = HAS_LIQUID_GLASS ? GlassView : View;
+  const selectedColor = HAS_LIQUID_GLASS
+    ? theme.colors.primary
+    : theme.colors.headerBackground;
+  const unselectedTextColor = HAS_LIQUID_GLASS ? theme.colors.text : 'gray';
   return (
-    <View
+    <Container
       style={[
         styles.container,
         {
           backgroundColor: theme.colors.background,
         },
         style,
+        HAS_LIQUID_GLASS && styles.glass,
       ]}
     >
       <View style={styles.subContainer}>
@@ -70,9 +86,7 @@ const Pills = (props) => {
                 styles.pillButton,
                 isSelected && styles.pillButtonSelected,
                 {
-                  backgroundColor: isSelected
-                    ? theme.colors.headerBackground
-                    : 'transparent',
+                  backgroundColor: isSelected ? selectedColor : 'transparent',
                 },
               ]}
             >
@@ -80,7 +94,7 @@ const Pills = (props) => {
                 style={[
                   styles.pillText,
                   {
-                    color: isSelected ? '#fff' : 'gray',
+                    color: isSelected ? '#fff' : unselectedTextColor,
                   },
                 ]}
               >
@@ -91,7 +105,7 @@ const Pills = (props) => {
         })}
       </View>
       {renderRightButton && renderRightButton()}
-    </View>
+    </Container>
   );
 };
 

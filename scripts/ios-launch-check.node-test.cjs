@@ -2,12 +2,13 @@
 
 // Runs ios-launch-check.sh against a fake simctl, so that it can be checked
 // without a Mac.
-const test = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { text } = require('node:stream/consumers');
 const { pickSimulator, summarizeCrash } = require('./ios-launch-check');
 
 const runtime = (version, names, isAvailable = true) => ({
@@ -159,6 +160,8 @@ case "$2" in
       my_page) route=Main/MyPageTab ;;
       search) route=SearchResult/Illusts ;;
       images_viewer) route=ImagesViewer ;;
+      detail | detail_end) route=Detail ;;
+      ranking_end | ranking_dark) route=Ranking ;;
       *) route="$(printf %s "$screen" | cut -c 1 | tr a-z A-Z)$(printf %s "$screen" | cut -c 2-)" ;;
     esac
     [ "$screen" = app ] || printf %s "$route" >"$shown_screen"
@@ -171,11 +174,14 @@ const ARTIFACTS = [
   'app.png',
   'backup.png',
   'detail.png',
+  'detail_end.png',
   'home.png',
   'home_end.png',
   'images_viewer.png',
   'login.png',
   'my_page.png',
+  'ranking_dark.png',
+  'ranking_end.png',
   'search.png',
   'settings.png',
   'summary.txt',
@@ -184,7 +190,7 @@ const ARTIFACTS = [
 
 const hasSh = spawnSync('sh', ['-c', ':']).status === 0;
 
-const runCheck = (
+const runCheck = async (
   t,
   env = {},
   {
@@ -235,11 +241,11 @@ command -p rm "$@"
   }
   oldFiles.forEach((name) => fs.writeFileSync(at('out', name), 'old'));
 
-  const result = spawnSync(
+  const check = spawn(
     'sh',
     [path.join(__dirname, 'ios-launch-check.sh'), at('PxViewR.app'), at('out')],
     {
-      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
         PATH: `${at('bin')}${path.delimiter}${process.env.PATH}`,
@@ -258,6 +264,14 @@ command -p rm "$@"
       },
     },
   );
+  const [stdout, stderr, status] = await Promise.all([
+    text(check.stdout),
+    text(check.stderr),
+    new Promise((resolve, reject) => {
+      check.on('error', reject);
+      check.on('exit', resolve);
+    }),
+  ]);
   const [, run] = fs
     .readFileSync(at('outputs.txt'), 'utf8')
     .match(/^evidence_dir=(run-\w+)\n$/);
@@ -267,8 +281,8 @@ command -p rm "$@"
     assert.equal(fs.readFileSync(at('out', name), 'utf8'), 'old'),
   );
   return {
-    status: result.status,
-    output: result.stdout + result.stderr,
+    status,
+    output: stdout + stderr,
     artifacts: fs.readdirSync(at('out', run)).sort(),
     summary: fs.readFileSync(at('out', run, 'summary.txt'), 'utf8'),
     calls: fs.existsSync(at('calls.txt'))
@@ -277,169 +291,177 @@ command -p rm "$@"
   };
 };
 
-test('passes when every screen shows up', { skip: !hasSh }, (t) => {
-  const { status, output, artifacts, summary, calls } = runCheck(t);
+// Each one has a folder of its own and mostly waits.
+describe('ios-launch-check.sh', { skip: !hasSh, concurrency: 4 }, () => {
+  test('passes when every screen shows up', async (t) => {
+    const { status, output, artifacts, summary, calls } = await runCheck(t);
 
-  assert.equal(status, 0, output);
-  assert.deepEqual(artifacts, ARTIFACTS);
-  // says what was checked, and no more
-  assert.match(summary, /ok {4}app: the process stayed alive .*not checked/);
-  assert.match(summary, /ok {4}login: opened Auth\n/);
-  assert.match(summary, /ok {4}home: opened Main\/Recommended\n/);
-  assert.match(summary, /Real app: the process stayed alive, .*not checked/);
-  assert.match(
-    calls,
-    /-replace CFBundleIdentifier -string com\.utopia\.pxviewr\.exp/,
-  );
-  // the signature of the app covers those of its frameworks
-  const signed = calls.split('\n').filter((line) => /^codesign/.test(line));
-  assert.match(signed[0], /React\.framework$/);
-  assert.match(signed[1], /PxViewR\.app$/);
-  assert.match(calls, /simctl delete FAKE-UDID/);
-});
-
-test('fails with the reason when the app crashes', { skip: !hasSh }, (t) => {
-  const { status, output, artifacts, summary, calls } = runCheck(t, {
-    FAKE_CRASH: 'detail',
+    assert.equal(status, 0, output);
+    assert.deepEqual(artifacts, ARTIFACTS);
+    // says what was checked, and no more
+    assert.match(summary, /ok {4}app: the process stayed alive .*not checked/);
+    assert.match(summary, /ok {4}login: opened Auth\n/);
+    assert.match(summary, /ok {4}home: opened Main\/Recommended\n/);
+    assert.match(summary, /Real app: the process stayed alive, .*not checked/);
+    assert.match(
+      calls,
+      /-replace CFBundleIdentifier -string com\.utopia\.pxviewr\.exp/,
+    );
+    // the signature of the app covers those of its frameworks
+    const signed = calls.split('\n').filter((line) => /^codesign/.test(line));
+    assert.match(signed[0], /React\.framework$/);
+    assert.match(signed[1], /PxViewR\.app$/);
+    assert.match(calls, /simctl delete FAKE-UDID/);
   });
 
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}detail: the app crashed/);
-  assert.match(summary, /ok {4}backup/); // the other screens are still checked
-  assert.match(output, /Unhandled JS Exception: boom/);
-  assert.ok(artifacts.includes('PxViewR-1.ips'));
-  assert.match(calls, /simctl delete FAKE-UDID/);
-});
+  test('fails with the reason when the app crashes', async (t) => {
+    const { status, output, artifacts, summary, calls } = await runCheck(t, {
+      FAKE_CRASH: 'detail',
+    });
 
-test('fails when the real app crashes at once', { skip: !hasSh }, (t) => {
-  const { status, summary } = runCheck(t, { FAKE_CRASH: 'app' });
-
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}app: the app crashed/);
-});
-
-test('fails when the app dies before its screenshot', { skip: !hasSh }, (t) => {
-  const { status, summary } = runCheck(t, {
-    FAKE_SCREENSHOTS: 'app:app-dies backup:app-dies',
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}detail: the app crashed/);
+    assert.match(summary, /ok {4}backup/); // the other screens are still checked
+    assert.match(output, /Unhandled JS Exception: boom/);
+    assert.ok(artifacts.includes('PxViewR-1.ips'));
+    assert.match(calls, /simctl delete FAKE-UDID/);
   });
 
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}app: the app crashed/);
-  assert.match(summary, /FAIL {2}backup: the app crashed/);
-});
+  test('fails when the real app crashes at once', async (t) => {
+    const { status, summary } = await runCheck(t, { FAKE_CRASH: 'app' });
 
-test('fails when a screen never shows up', { skip: !hasSh }, (t) => {
-  const { status, summary, artifacts } = runCheck(t, { FAKE_STUCK: 'login' });
-
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
-  assert.ok(artifacts.includes('login.png'));
-});
-
-test('fails when the app leaves the screen again', { skip: !hasSh }, (t) => {
-  const { status, summary } = runCheck(t, {
-    FAKE_SCREENSHOTS: 'detail:app-leaves',
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}app: the app crashed/);
   });
 
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}detail: .* Detail, but .* 'Main\/Recommended'/);
-});
+  test('fails when the app dies before its screenshot', async (t) => {
+    const { status, summary } = await runCheck(t, {
+      FAKE_SCREENSHOTS: 'app:app-dies backup:app-dies',
+    });
 
-test('ignores the screen of a failed launch', { skip: !hasSh }, (t) => {
-  const { status, output, summary } = runCheck(t, {
-    FAKE_FAILED_LAUNCH: 'login',
-    FAKE_STUCK: 'login',
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}app: the app crashed/);
+    assert.match(summary, /FAIL {2}backup: the app crashed/);
   });
 
-  assert.match(output, /simctl launch failed \(attempt 1\)/);
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
-});
+  test('fails when a screen never shows up', async (t) => {
+    const { status, summary, artifacts } = await runCheck(t, {
+      FAKE_STUCK: 'login',
+    });
 
-test('fails when nothing is drawn', { skip: !hasSh }, (t) => {
-  const { status, summary } = runCheck(t, { FAKE_BLANK: 'yes' });
-
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}home: looks exactly like .*login\.png/);
-});
-
-test('refuses an app without its JavaScript', { skip: !hasSh }, (t) => {
-  const { status, summary } = runCheck(t, {}, { withBundle: false });
-
-  assert.equal(status, 1);
-  assert.match(summary, /no main\.jsbundle/);
-});
-
-test('fails without a screenshot', { skip: !hasSh }, (t) => {
-  const { status, output, summary, artifacts } = runCheck(
-    t,
-    { FAKE_SCREENSHOTS: 'app:missing login:error home:empty' },
-    { oldFiles: ARTIFACTS },
-  );
-
-  assert.equal(status, 1);
-  ['app', 'login', 'home'].forEach((name) => {
-    assert.match(summary, new RegExp(`FAIL {2}${name}: no screenshot`));
-    assert.ok(!artifacts.includes(`${name}.png`));
-  });
-  assert.match(output, /no display/); // the reason that simctl gave
-  assert.match(summary, /ok {4}search/);
-});
-
-test('takes a failed screenshot once more', { skip: !hasSh }, (t) => {
-  const { status, output, summary, artifacts } = runCheck(t, {
-    FAKE_SCREENSHOTS: 'login:error-once',
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
+    assert.ok(artifacts.includes('login.png'));
   });
 
-  assert.equal(status, 0, output);
-  assert.match(summary, /ok {4}login/);
-  assert.deepEqual(artifacts, ARTIFACTS);
-});
+  test('fails when the app leaves the screen again', async (t) => {
+    const { status, summary } = await runCheck(t, {
+      FAKE_SCREENSHOTS: 'detail:app-leaves',
+    });
 
-test('fails when screenshots cannot be compared', { skip: !hasSh }, (t) => {
-  const { status, summary } = runCheck(t, {}, { withCmp: false });
-
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}home: cannot compare/);
-});
-
-test('keeps the files of an earlier run apart', { skip: !hasSh }, (t) => {
-  const { status, artifacts } = runCheck(
-    t,
-    {},
-    {
-      withBundle: false, // stops before it writes any of them
-      oldFiles: [
-        ...ARTIFACTS,
-        'CoreSimulator.log',
-        'PxViewR-0.ips',
-        'something-else.png',
-      ],
-    },
-  );
-
-  assert.equal(status, 1);
-  assert.deepEqual(artifacts, ['summary.txt']);
-});
-
-test('stops when an old screen cannot be cleared', { skip: !hasSh }, (t) => {
-  const { status, output, summary } = runCheck(
-    t,
-    { FAKE_FAILED_LAUNCH: 'login', FAKE_STUCK: 'login' },
-    { withStuckMarker: true },
-  );
-
-  assert.equal(status, 1);
-  assert.match(output, /cannot clear the previous route marker/);
-  assert.match(summary, /FAIL {2}login: simctl could not start the app/);
-});
-
-test('takes no folder for a screenshot', { skip: !hasSh }, (t) => {
-  const { status, summary, artifacts } = runCheck(t, {
-    FAKE_SCREENSHOTS: 'app:directory',
+    assert.equal(status, 1);
+    assert.match(
+      summary,
+      /FAIL {2}detail: .* Detail, but .* 'Main\/Recommended'/,
+    );
   });
 
-  assert.equal(status, 1);
-  assert.match(summary, /FAIL {2}app: no screenshot/);
-  assert.ok(!artifacts.includes('app.png'));
+  test('ignores the screen of a failed launch', async (t) => {
+    const { status, output, summary } = await runCheck(t, {
+      FAKE_FAILED_LAUNCH: 'login',
+      FAKE_STUCK: 'login',
+    });
+
+    assert.match(output, /simctl launch failed \(attempt 1\)/);
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}login: expected the screen Auth.*stuck/);
+  });
+
+  test('fails when nothing is drawn', async (t) => {
+    const { status, summary } = await runCheck(t, { FAKE_BLANK: 'yes' });
+
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}home: looks exactly like .*login\.png/);
+  });
+
+  test('refuses an app without its JavaScript', async (t) => {
+    const { status, summary } = await runCheck(t, {}, { withBundle: false });
+
+    assert.equal(status, 1);
+    assert.match(summary, /no main\.jsbundle/);
+  });
+
+  test('fails without a screenshot', async (t) => {
+    const { status, output, summary, artifacts } = await runCheck(
+      t,
+      { FAKE_SCREENSHOTS: 'app:missing login:error home:empty' },
+      { oldFiles: ARTIFACTS },
+    );
+
+    assert.equal(status, 1);
+    ['app', 'login', 'home'].forEach((name) => {
+      assert.match(summary, new RegExp(`FAIL {2}${name}: no screenshot`));
+      assert.ok(!artifacts.includes(`${name}.png`));
+    });
+    assert.match(output, /no display/); // the reason that simctl gave
+    assert.match(summary, /ok {4}search/);
+  });
+
+  test('takes a failed screenshot once more', async (t) => {
+    const { status, output, summary, artifacts } = await runCheck(t, {
+      FAKE_SCREENSHOTS: 'login:error-once',
+    });
+
+    assert.equal(status, 0, output);
+    assert.match(summary, /ok {4}login/);
+    assert.deepEqual(artifacts, ARTIFACTS);
+  });
+
+  test('fails when screenshots cannot be compared', async (t) => {
+    const { status, summary } = await runCheck(t, {}, { withCmp: false });
+
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}home: cannot compare/);
+  });
+
+  test('keeps the files of an earlier run apart', async (t) => {
+    const { status, artifacts } = await runCheck(
+      t,
+      {},
+      {
+        withBundle: false, // stops before it writes any of them
+        oldFiles: [
+          ...ARTIFACTS,
+          'CoreSimulator.log',
+          'PxViewR-0.ips',
+          'something-else.png',
+        ],
+      },
+    );
+
+    assert.equal(status, 1);
+    assert.deepEqual(artifacts, ['summary.txt']);
+  });
+
+  test('stops when an old screen cannot be cleared', async (t) => {
+    const { status, output, summary } = await runCheck(
+      t,
+      { FAKE_FAILED_LAUNCH: 'login', FAKE_STUCK: 'login' },
+      { withStuckMarker: true },
+    );
+
+    assert.equal(status, 1);
+    assert.match(output, /cannot clear the previous route marker/);
+    assert.match(summary, /FAIL {2}login: simctl could not start the app/);
+  });
+
+  test('takes no folder for a screenshot', async (t) => {
+    const { status, summary, artifacts } = await runCheck(t, {
+      FAKE_SCREENSHOTS: 'app:directory',
+    });
+
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}app: no screenshot/);
+    assert.ok(!artifacts.includes('app.png'));
+  });
 });

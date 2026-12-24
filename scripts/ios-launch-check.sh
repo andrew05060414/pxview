@@ -279,7 +279,10 @@ check trending Main "$TEST_BUNDLE_ID" -test_screen trending
 check my_page Main "$TEST_BUNDLE_ID" -test_screen my_page
 check search SearchResult "$TEST_BUNDLE_ID" -test_screen search
 check detail Detail "$TEST_BUNDLE_ID" -test_screen detail
+check detail_end Detail "$TEST_BUNDLE_ID" -test_screen detail_end
 check images_viewer ImagesViewer "$TEST_BUNDLE_ID" -test_screen images_viewer
+check ranking_end Ranking "$TEST_BUNDLE_ID" -test_screen ranking_end
+check ranking_dark Ranking "$TEST_BUNDLE_ID" -test_screen ranking_dark
 check settings Settings "$TEST_BUNDLE_ID" -test_screen settings
 check backup Backup "$TEST_BUNDLE_ID" -test_screen backup
 

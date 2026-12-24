@@ -12,6 +12,7 @@ import { withTheme } from 'react-native-paper';
 import RNFetchBlob from 'react-native-blob-util';
 import { connectLocalization } from '../../components/Localization';
 import BottomInset from '../../components/BottomInset';
+import { TopInsetList } from '../../components/FloatingTop';
 import PXListItem from '../../components/PXListItem';
 import * as modalActionCreators from '../../common/actions/modal';
 import { SCREENS, MODAL_TYPES } from '../../common/constants';
@@ -272,13 +273,18 @@ class Settings extends Component {
   render() {
     const { theme } = this.props;
     return (
-      <ScrollView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-      >
-        {this.renderList(settingsList)}
-        {this.renderList(otherList)}
-        <BottomInset />
-      </ScrollView>
+      <TopInsetList>
+        <ScrollView
+          style={[
+            styles.container,
+            { backgroundColor: theme.colors.background },
+          ]}
+        >
+          {this.renderList(settingsList)}
+          {this.renderList(otherList)}
+          <BottomInset />
+        </ScrollView>
+      </TopInsetList>
     );
   }
 }

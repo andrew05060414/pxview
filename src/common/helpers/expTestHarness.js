@@ -2,7 +2,13 @@ import { FlatList } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import BootSplash from 'react-native-bootsplash';
 import RNFetchBlob from 'react-native-blob-util';
-import { SCREENS, SEARCH_TYPES } from '../constants';
+import {
+  RANKING_TYPES,
+  SCREENS,
+  SEARCH_TYPES,
+  THEME_TYPES,
+} from '../constants';
+import { setTheme } from '../actions/theme';
 import pixiv from './apiClient';
 import {
   AUTH_LOGIN,
@@ -124,8 +130,8 @@ const mockFeed = Array.from({ length: 30 }, (_, i) => ({
   title: `Exp Artwork ${i + 1}`,
 }));
 
-// There are no touches in ios-launch-check.sh, and what is behind the tab bar
-// shows only at the end of a list.
+// There are no touches in ios-launch-check.sh, and only a list that was
+// scrolled has content behind the bars at the top.
 const openListsAtEnd = () => {
   FlatList.prototype.componentDidMount = function componentDidMount() {
     if (!this.props.horizontal) {
@@ -134,13 +140,23 @@ const openListsAtEnd = () => {
   };
 };
 
+// "home_end" is the screen "home" at the end of its list, "home_dark" the same
+// screen in the dark theme.
+const parseTestScreen = (target) => {
+  const [, screen, variant] = /^(.*?)(?:_(end|dark))?$/.exec(
+    String(target).toLowerCase(),
+  );
+  return { screen, variant };
+};
+
 let isMockSetup = false;
 
 export const setupExpMockEnvironment = (store, screenTarget) => {
   if (!isExpBuild()) return;
   if (isMockSetup) return;
   isMockSetup = true;
-  if (screenTarget === 'home_end') {
+  const { variant } = parseTestScreen(screenTarget);
+  if (variant === 'end') {
     openListsAtEnd();
   }
 
@@ -150,12 +166,18 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
         type: AUTH_LOGIN.SUCCESS,
         payload: { user: mockUser, timestamp: Date.now() },
       });
+    const setMockTheme = () =>
+      store.dispatch(
+        setTheme(variant === 'dark' ? THEME_TYPES.DARK : THEME_TYPES.LIGHT),
+      );
     logMockUserIn();
-    // The saved state, which is read later, replaces the user.
+    setMockTheme();
+    // The saved state, which is read later, replaces the user and the theme.
     const unsubscribe = store.subscribe(() => {
       const { _persist: persist, auth } = store.getState();
       if (persist?.rehydrated) {
         unsubscribe();
+        setMockTheme();
         if (!auth.user) {
           logMockUserIn();
         }
@@ -211,7 +233,7 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
       })),
     });
     pixiv.illustRanking = async () => ({
-      illusts: [mockIllust],
+      illusts: mockFeed,
       next_url: null,
     });
     pixiv.userBookmarksIllust = async () => ({
@@ -251,11 +273,10 @@ export const parseTestTarget = (props, url) => {
 
 export const navigateToTestScreen = (navigation, target) => {
   if (!navigation || !target) return;
-  const screen = String(target).toLowerCase();
+  const { screen } = parseTestScreen(target);
 
   switch (screen) {
     case 'home':
-    case 'home_end':
       navigation.navigate(SCREENS.Main);
       break;
     case 'trending':
@@ -275,6 +296,11 @@ export const navigateToTestScreen = (navigation, target) => {
         illustId: mockIllust.id,
         items: [mockIllust],
         index: 0,
+      });
+      break;
+    case 'ranking':
+      navigation.navigate(SCREENS.Ranking, {
+        rankingType: RANKING_TYPES.ILLUST,
       });
       break;
     case 'settings':

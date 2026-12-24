@@ -7,6 +7,7 @@ import PXCacheImageTouchable from './PXCacheImageTouchable';
 import OverlayNovelPages from './OverlayNovelPages';
 import OverlayMutedIndicator from './OverlayMutedIndicator';
 import DetailFooter from './DetailFooter';
+import { TopInsetList } from './FloatingTop';
 import withWindowWidth from './withWindowWidth';
 import * as searchHistoryActionCreators from '../common/actions/searchHistory';
 import { makeGetTagsWithStatus } from '../common/selectors';
@@ -127,46 +128,48 @@ class NovelDetailContent extends Component {
     const isMute = tags.some((t) => t.isMute) || isMuteUser;
     return (
       <View style={[styles.container, { width: currentWidth }]}>
-        <ScrollView>
-          {isMute ? (
-            <View
-              style={[
-                styles.mutedImageContainer,
-                { backgroundColor: theme.colors.surface },
-              ]}
-            >
-              <OverlayMutedIndicator />
-            </View>
-          ) : (
-            <View>
-              <PXCacheImageTouchable
-                key={item.image_urls.medium}
-                uri={item.image_urls.medium}
-                initWidth={currentWidth}
-                initHeight={200}
-                imageStyle={styles.image}
-                // the cover is the only way to the reader
-                openWhenFailed
-                onPress={this.handleOnPressNovelImage}
-                onLongPress={onLongPressImage}
-              />
-              {item.page_count > 1 ? (
-                <OverlayNovelPages total={item.page_count} />
-              ) : null}
-            </View>
-          )}
-          <DetailFooter
-            item={item}
-            tags={tags}
-            navigation={navigation}
-            route={route}
-            authUser={authUser}
-            onPressAvatar={this.handleOnPressAvatar}
-            onPressTag={this.handleOnPressTag}
-            onLongPressTag={this.handleOnLongPressTag}
-            isDetailPageReady={isVisible}
-          />
-        </ScrollView>
+        <TopInsetList>
+          <ScrollView>
+            {isMute ? (
+              <View
+                style={[
+                  styles.mutedImageContainer,
+                  { backgroundColor: theme.colors.surface },
+                ]}
+              >
+                <OverlayMutedIndicator />
+              </View>
+            ) : (
+              <View>
+                <PXCacheImageTouchable
+                  key={item.image_urls.medium}
+                  uri={item.image_urls.medium}
+                  initWidth={currentWidth}
+                  initHeight={200}
+                  imageStyle={styles.image}
+                  // the cover is the only way to the reader
+                  openWhenFailed
+                  onPress={this.handleOnPressNovelImage}
+                  onLongPress={onLongPressImage}
+                />
+                {item.page_count > 1 ? (
+                  <OverlayNovelPages total={item.page_count} />
+                ) : null}
+              </View>
+            )}
+            <DetailFooter
+              item={item}
+              tags={tags}
+              navigation={navigation}
+              route={route}
+              authUser={authUser}
+              onPressAvatar={this.handleOnPressAvatar}
+              onPressTag={this.handleOnPressTag}
+              onLongPressTag={this.handleOnLongPressTag}
+              isDetailPageReady={isVisible}
+            />
+          </ScrollView>
+        </TopInsetList>
         <TagBottomSheet
           visible={isOpenTagBottomSheet}
           selectedTag={selectedTag}

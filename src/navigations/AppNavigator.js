@@ -1,10 +1,12 @@
 import React, { useEffect } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useTheme } from 'react-native-paper';
+import { useHeaderHeight } from '@react-navigation/elements';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 // import AppDrawerNavigator from './AppDrawerNavigator';
 import { useLocalization } from '../components/Localization';
-import { globalStyleVariables, getThemedHeaderStyle } from '../styles';
+import { TopFade, TopInsetProvider } from '../components/FloatingTop';
+import { getThemedHeaderStyle } from '../styles';
 import { SCREENS } from '../common/constants';
 import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
 
@@ -13,6 +15,21 @@ const AppTabNavigator = HAS_LIQUID_GLASS
   : require('./AppTabNavigator').default;
 
 const Stack = createNativeStackNavigator();
+
+const styles = StyleSheet.create({
+  glassHeader: {
+    backgroundColor: 'transparent',
+  },
+});
+
+const renderTopFade = () => <TopFade />;
+
+const HeaderInset = ({ children }) => (
+  <TopInsetProvider value={useHeaderHeight()}>{children}</TopInsetProvider>
+);
+
+const renderGlassLayout = ({ options, children }) =>
+  options.headerTransparent ? <HeaderInset>{children}</HeaderInset> : children;
 
 // A screen is evaluated when it is opened for the first time, so that the start
 // of the app does not wait for all of them.
@@ -95,6 +112,14 @@ const AppNavigator = ({ initialRouteName }) => {
   const theme = useTheme();
   const { i18n } = useLocalization();
   const headerStyle = getThemedHeaderStyle(theme);
+  // Content that scrolls behind the header has to use TopInsetList or
+  // TopInsetView. Tabs draw their own fade, which also covers the header.
+  const tabsHeader = HAS_LIQUID_GLASS
+    ? { headerTransparent: true, headerStyle: styles.glassHeader }
+    : { headerStyle };
+  const listHeader = HAS_LIQUID_GLASS
+    ? { ...tabsHeader, headerBackground: renderTopFade }
+    : { headerStyle };
 
   // Opening a work is the most likely next step and should not wait for the
   // evaluation of its page.
@@ -111,8 +136,10 @@ const AppNavigator = ({ initialRouteName }) => {
     <View style={{ flex: 1, backgroundColor: theme.colors.headerBackground }}>
       <Stack.Navigator
         initialRouteName={SCREENS.Main}
+        screenLayout={HAS_LIQUID_GLASS ? renderGlassLayout : undefined}
         screenOptions={{
-          headerTintColor: globalStyleVariables.HEADER_TINT_COLOR,
+          headerTintColor: theme.colors.headerTint,
+          headerShadowVisible: HAS_LIQUID_GLASS ? false : undefined,
           headerBackButtonDisplayMode: 'minimal',
           // On iOS it would end the back swipe at once, instead of letting the
           // page follow the finger.
@@ -239,7 +266,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.IllustComments}
           options={{
             title: i18n.comments,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -247,14 +274,14 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.NovelComments}
           options={{
             title: i18n.comments,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
           name={SCREENS.NovelSeries}
           getComponent={screens.NovelSeries}
           options={{
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -262,7 +289,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.RelatedIllusts}
           options={{
             title: i18n.relatedWorks,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -270,7 +297,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.UserIllusts}
           options={{
             title: i18n.userIllusts,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -278,7 +305,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.UserMangas}
           options={{
             title: i18n.userMangas,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -286,7 +313,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.UserNovels}
           options={{
             title: i18n.userNovels,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -294,7 +321,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.UserBookmarkIllusts}
           options={{
             title: i18n.collection,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -302,7 +329,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.UserBookmarkNovels}
           options={{
             title: i18n.collection,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -310,7 +337,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.UserFollowing}
           options={{
             title: i18n.following,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -318,7 +345,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.UserMyPixiv}
           options={{
             title: i18n.myPixiv,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -333,7 +360,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.RecommendedUsers}
           options={{
             title: i18n.recommendedUsers,
-            headerStyle,
+            ...listHeader,
           }}
         />
         {/* my page route */}
@@ -342,7 +369,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.MyConnection}
           options={{
             title: i18n.connection,
-            headerStyle,
+            ...tabsHeader,
             headerShadowVisible: false,
           }}
         />
@@ -351,7 +378,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.MyCollection}
           options={{
             title: i18n.collection,
-            headerStyle,
+            ...tabsHeader,
             headerShadowVisible: false,
           }}
         />
@@ -360,7 +387,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.MyWorks}
           options={{
             title: i18n.myWorks,
-            headerStyle,
+            ...tabsHeader,
             headerShadowVisible: false,
           }}
         />
@@ -369,7 +396,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.BrowsingHistory}
           options={{
             title: i18n.browsingHistory,
-            headerStyle,
+            ...tabsHeader,
             headerShadowVisible: false,
           }}
         />
@@ -378,7 +405,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.Settings}
           options={{
             title: i18n.settings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -458,7 +485,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.MuteUsersSettings}
           options={{
             title: i18n.userMuteSettings,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -466,7 +493,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.Backup}
           options={{
             title: i18n.backup,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -498,7 +525,7 @@ const AppNavigator = ({ initialRouteName }) => {
           getComponent={screens.AISettings}
           options={{
             title: i18n.aiSettingsTitle,
-            headerStyle,
+            ...listHeader,
           }}
         />
         <Stack.Screen
@@ -521,14 +548,14 @@ const AppNavigator = ({ initialRouteName }) => {
           name={SCREENS.NovelRanking}
           getComponent={screens.NovelRanking}
           options={{
-            headerStyle: getThemedHeaderStyle(theme),
+            ...tabsHeader,
           }}
         />
         <Stack.Screen
           name={SCREENS.Ranking}
           getComponent={screens.Ranking}
           options={{
-            headerStyle: getThemedHeaderStyle(theme),
+            ...tabsHeader,
           }}
         />
       </Stack.Navigator>

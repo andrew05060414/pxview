@@ -6,6 +6,8 @@ import { bindActionCreators } from 'redux';
 import { withTheme, Button } from 'react-native-paper';
 import NovelViewer from '../../components/NovelViewer';
 import PXHeader from '../../components/PXHeader';
+import { TopFade } from '../../components/FloatingTop';
+import HAS_LIQUID_GLASS from '../../common/helpers/liquidGlass';
 import HeaderTextTitle from '../../components/HeaderTextTitle';
 import HeaderSettingsButton from '../../components/HeaderSettingsButton';
 import BookmarkNovelButton from '../../components/BookmarkNovelButton';
@@ -379,6 +381,7 @@ class NovelReader extends Component {
         )}
         {isHeaderVisible && (
           <View style={styles.floatingHeader}>
+            {HAS_LIQUID_GLASS && <TopFade />}
             <PXHeader
               darkTheme
               withShadow

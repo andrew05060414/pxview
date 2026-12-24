@@ -23,7 +23,7 @@ const AuthNavigator = () => {
           headerStyle: {
             backgroundColor: globalStyleVariables.HEADER_BACKGROUND_COLOR,
           },
-          headerTintColor: globalStyleVariables.HEADER_TINT_COLOR,
+          headerTintColor: theme.colors.headerTint,
           headerBackButtonDisplayMode: 'minimal',
         }}
       >

@@ -19,6 +19,7 @@ import { connectLocalization } from '../../components/Localization';
 import PremiumBadge from '../../components/PremiumBadge';
 import BottomInset from '../../components/BottomInset';
 import PXHeader from '../../components/PXHeader';
+import FloatingTop, { TopInsetList } from '../../components/FloatingTop';
 import IllustCollection from '../../components/IllustCollection';
 import NovelCollection from '../../components/NovelCollection';
 import PXTouchable from '../../components/PXTouchable';
@@ -118,15 +119,6 @@ const styles = StyleSheet.create({
   nameContainer: {
     flexDirection: 'column',
     marginLeft: 10,
-  },
-  headerText: {
-    color: '#fff',
-  },
-  followButton: {
-    borderColor: '#fff',
-  },
-  followButtonText: {
-    color: '#fff',
   },
 });
 
@@ -295,7 +287,7 @@ class UserDetail extends Component {
   };
 
   renderHeaderTitle = () => {
-    const { userDetailItem } = this.props;
+    const { userDetailItem, theme } = this.props;
     const { isShowTitle, isScrolled } = this.state;
     if (!userDetailItem || !userDetailItem.user) {
       return null;
@@ -318,14 +310,14 @@ class UserDetail extends Component {
         <PXThumbnailTouchable uri={user.profile_image_urls.medium} />
         <View style={styles.nameContainer}>
           <Text
-            style={styles.headerText}
+            style={{ color: theme.colors.headerTint }}
             ellipsizeMode="tail"
             numberOfLines={1}
           >
             {user.name}
           </Text>
           <Text
-            style={styles.headerText}
+            style={{ color: theme.colors.headerTint }}
             ellipsizeMode="tail"
             numberOfLines={1}
           >
@@ -337,7 +329,7 @@ class UserDetail extends Component {
   };
 
   renderHeaderRight = () => {
-    const { userDetailItem, authUser } = this.props;
+    const { userDetailItem, authUser, theme } = this.props;
     if (!userDetailItem || !userDetailItem.user) {
       return null;
     }
@@ -352,8 +344,8 @@ class UserDetail extends Component {
         {user && ((authUser && user.id !== authUser.id) || !authUser) && (
           <FollowButtonContainer
             userId={user.id}
-            buttonStyle={styles.followButton}
-            textStyle={styles.followButtonText}
+            buttonStyle={{ borderColor: theme.colors.headerTint }}
+            textStyle={{ color: theme.colors.headerTint }}
           />
         )}
         <HeaderMenuButton
@@ -600,30 +592,37 @@ class UserDetail extends Component {
       <View
         style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
-        <PXHeader
-          headerTitle={this.renderHeaderTitle()}
-          headerRight={this.renderHeaderRight()}
-          darkTheme
-          withShadow
-          showBackButton
-          onPressBackButton={this.handleOnPressHeaderBackButton}
-        />
-        {loading && (!item || !loaded) && <Loader />}
-        {!loading && !item && <LoadFailedView onRetry={this.fetchUserInfos} />}
-        {item ? (
-          <ScrollView
-            onScroll={this.handleOnScroll}
-            scrollEventThrottle={16}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={this.handleOnRefresh}
-              />
-            }
-          >
-            {this.renderContent(userDetailItem)}
-          </ScrollView>
-        ) : null}
+        <FloatingTop
+          bar={
+            <PXHeader
+              headerTitle={this.renderHeaderTitle()}
+              headerRight={this.renderHeaderRight()}
+              darkTheme
+              withShadow
+              showBackButton
+              onPressBackButton={this.handleOnPressHeaderBackButton}
+            />
+          }
+        >
+          {loading && (!item || !loaded) && <Loader />}
+          {!loading && !item && <LoadFailedView onRetry={this.fetchUserInfos} />}
+          {item ? (
+            <TopInsetList>
+              <ScrollView
+                onScroll={this.handleOnScroll}
+                scrollEventThrottle={16}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={this.handleOnRefresh}
+                  />
+                }
+              >
+                {this.renderContent(userDetailItem)}
+              </ScrollView>
+            </TopInsetList>
+          ) : null}
+        </FloatingTop>
         <PXBottomSheet
           visible={isOpenMenuBottomSheet}
           onCancel={this.handleOnCancelMenuBottomSheet}

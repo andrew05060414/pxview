@@ -19,6 +19,7 @@ import { addSearchHistory } from '../common/actions/searchHistory';
 import { getResponsiveGridColumns } from '../common/helpers/gridColumns';
 import { globalStyles, globalStyleVariables } from '../styles';
 import { useBottomInset } from './BottomInset';
+import { TopInsetList } from './FloatingTop';
 
 const styles = StyleSheet.create({
   contentContainer: {
@@ -153,19 +154,21 @@ const TagList = forwardRef(
       >
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
-          <ScrollView
-            ref={ref}
-            contentContainerStyle={[
-              !isFailed && styles.contentContainer,
-              { paddingBottom: bottomInset },
-            ]}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-            }
-          >
-            {isFailed && <LoadFailedView onRetry={onRefresh} />}
-            {(items || []).map(renderItem)}
-          </ScrollView>
+          <TopInsetList>
+            <ScrollView
+              ref={ref}
+              contentContainerStyle={[
+                !isFailed && styles.contentContainer,
+                { paddingBottom: bottomInset },
+              ]}
+              refreshControl={
+                <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+              }
+            >
+              {isFailed && <LoadFailedView onRetry={onRefresh} />}
+              {(items || []).map(renderItem)}
+            </ScrollView>
+          </TopInsetList>
         ) : null}
       </View>
     );

@@ -18,6 +18,7 @@ import withWindowWidth from '../../components/withWindowWidth';
 import IllustDetailContent from '../../components/IllustDetailContent';
 import PXFab from '../../components/PXFab';
 import PXHeader from '../../components/PXHeader';
+import FloatingTop from '../../components/FloatingTop';
 import PXViewPager from '../../components/PXViewPager';
 import DetailInfoModal from '../../components/DetailInfoModal';
 import PXBottomSheet from '../../components/PXBottomSheet';
@@ -56,9 +57,6 @@ const styles = StyleSheet.create({
   nameContainer: {
     flexDirection: 'column',
     marginLeft: 10,
-  },
-  headerText: {
-    color: '#fff',
   },
   headerRightContainer: {
     flexDirection: 'row',
@@ -327,6 +325,7 @@ class Detail extends Component {
     const {
       navigation: { push },
       windowWidth,
+      theme,
     } = this.props;
     const titleContainerStyle =
       Platform.OS === 'ios' && windowWidth
@@ -344,14 +343,14 @@ class Detail extends Component {
           />
           <View style={styles.nameContainer}>
             <Text
-              style={styles.headerText}
+              style={{ color: theme.colors.headerTint }}
               ellipsizeMode="tail"
               numberOfLines={1}
             >
               {item.user.name}
             </Text>
             <Text
-              style={styles.headerText}
+              style={{ color: theme.colors.headerTint }}
               ellipsizeMode="tail"
               numberOfLines={1}
             >
@@ -394,25 +393,30 @@ class Detail extends Component {
       : styles.content;
     return (
       <View style={contentStyle} key={item.id}>
-        <PXHeader
-          headerTitle={this.renderHeaderTitle(item)}
-          headerRight={this.renderHeaderRight(item)}
-          darkTheme
-          withShadow
-          showBackButton
-          onPressBackButton={this.handleOnPressHeaderBackButton}
-        />
-        <IllustDetailContent
-          item={item}
-          itemIndex={itemIndex}
-          currentIndex={index}
-          navigation={navigation}
-          route={route}
-          authUser={authUser}
-          onPressImage={this.handleOnPressImage}
-          onLongPressImage={this.handleOnLongPressImage}
-          onScroll={this.handleOnScrollDetailImageList}
-        />
+        <FloatingTop
+          bar={
+            <PXHeader
+              headerTitle={this.renderHeaderTitle(item)}
+              headerRight={this.renderHeaderRight(item)}
+              darkTheme
+              withShadow
+              showBackButton
+              onPressBackButton={this.handleOnPressHeaderBackButton}
+            />
+          }
+        >
+          <IllustDetailContent
+            item={item}
+            itemIndex={itemIndex}
+            currentIndex={index}
+            navigation={navigation}
+            route={route}
+            authUser={authUser}
+            onPressImage={this.handleOnPressImage}
+            onLongPressImage={this.handleOnLongPressImage}
+            onScroll={this.handleOnScrollDetailImageList}
+          />
+        </FloatingTop>
       </View>
     );
   };

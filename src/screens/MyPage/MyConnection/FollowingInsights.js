@@ -12,6 +12,7 @@ import {
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
 import BottomInset from '../../../components/BottomInset';
+import { TopInsetView } from '../../../components/FloatingTop';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import {
@@ -145,7 +146,7 @@ const FollowingInsights = ({ navigation }) => {
   };
 
   return (
-    <View
+    <TopInsetView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <View
@@ -260,7 +261,7 @@ const FollowingInsights = ({ navigation }) => {
           ListFooterComponent={BottomInset}
         />
       )}
-    </View>
+    </TopInsetView>
   );
 };
 

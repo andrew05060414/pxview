@@ -11,6 +11,7 @@ import { SCREENS } from '../common/constants';
 import { addSearchHistory } from '../common/actions/searchHistory';
 import { globalStyles } from '../styles';
 import BottomInset from './BottomInset';
+import { TopInsetList } from './FloatingTop';
 
 const styles = StyleSheet.create({
   row: {
@@ -50,33 +51,35 @@ const SimpleTagList = forwardRef(
       >
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
-          <ScrollView
-            ref={ref}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-            }
-          >
-            {isFailed && <LoadFailedView onRetry={onRefresh} />}
-            {(items || []).map((item, index) => {
-              return (
-                <Fragment key={item.tag}>
-                  <PXTouchable
-                    key={item.tag}
-                    onPress={() => handleOnPressItem(item)}
-                  >
-                    <View style={styles.row}>
-                      <Text>#{item.tag}</Text>
-                      {item.translated_name && (
-                        <Caption>{item.translated_name}</Caption>
-                      )}
-                    </View>
-                  </PXTouchable>
-                  {index < items.length - 1 && <Separator />}
-                </Fragment>
-              );
-            })}
-            <BottomInset />
-          </ScrollView>
+          <TopInsetList>
+            <ScrollView
+              ref={ref}
+              refreshControl={
+                <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+              }
+            >
+              {isFailed && <LoadFailedView onRetry={onRefresh} />}
+              {(items || []).map((item, index) => {
+                return (
+                  <Fragment key={item.tag}>
+                    <PXTouchable
+                      key={item.tag}
+                      onPress={() => handleOnPressItem(item)}
+                    >
+                      <View style={styles.row}>
+                        <Text>#{item.tag}</Text>
+                        {item.translated_name && (
+                          <Caption>{item.translated_name}</Caption>
+                        )}
+                      </View>
+                    </PXTouchable>
+                    {index < items.length - 1 && <Separator />}
+                  </Fragment>
+                );
+              })}
+              <BottomInset />
+            </ScrollView>
+          </TopInsetList>
         ) : null}
       </View>
     );

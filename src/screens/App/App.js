@@ -45,6 +45,7 @@ import ExpToastProbe from '../../components/ExpToastProbe';
 import { THEME_TYPES, SCREENS } from '../../common/constants';
 import { globalStyleVariables } from '../../styles';
 import usePrevious from '../../common/hooks/usePrevious';
+import HAS_LIQUID_GLASS from '../../common/helpers/liquidGlass';
 
 const styles = StyleSheet.create({
   container: {
@@ -62,10 +63,6 @@ const buildTheme = (themeName) => {
       themeName === THEME_TYPES.DARK
         ? '#000000'
         : globalStyleVariables.PRIMARY_COLOR,
-    headerBackground:
-      themeName === THEME_TYPES.DARK
-        ? '#1a1a1a'
-        : globalStyleVariables.PRIMARY_COLOR,
     modalTitleBackground:
       themeName === THEME_TYPES.DARK ? '#1a1a1a' : '#E9EBEE',
     bottomTabBarBackground:
@@ -75,6 +72,19 @@ const buildTheme = (themeName) => {
   };
   const paperTheme =
     themeName === THEME_TYPES.DARK ? PaperDarkTheme : PaperDefaultTheme;
+  // Glass has no color of its own, it takes the one of the page.
+  const headerColors = HAS_LIQUID_GLASS
+    ? {
+        headerBackground: paperTheme.colors.background,
+        headerTint: paperTheme.colors.text,
+      }
+    : {
+        headerBackground:
+          themeName === THEME_TYPES.DARK
+            ? '#1a1a1a'
+            : globalStyleVariables.PRIMARY_COLOR,
+        headerTint: globalStyleVariables.HEADER_TINT_COLOR,
+      };
   const navTheme =
     themeName === THEME_TYPES.DARK
       ? NavigationDarkTheme
@@ -91,6 +101,7 @@ const buildTheme = (themeName) => {
       ...navTheme.colors,
       ...paperTheme.colors,
       ...extraColorsConfig,
+      ...headerColors,
     },
   };
 };

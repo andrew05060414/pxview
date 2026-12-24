@@ -8,6 +8,7 @@ import {
 import { connect } from 'react-redux';
 import { withTheme } from 'react-native-paper';
 import DetailFooter from './DetailFooter';
+import { TopInsetList, TopInsetView } from './FloatingTop';
 import PXCacheImageTouchable from './PXCacheImageTouchable';
 import UgoiraViewTouchable from './UgoiraViewTouchable';
 import TagBottomSheet from './TagBottomSheet';
@@ -22,10 +23,12 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  imagePageNumberContainer: {
+  imagePageNumberPosition: {
     top: 10,
     right: 10,
     position: 'absolute',
+  },
+  imagePageNumberContainer: {
     justifyContent: 'center',
     backgroundColor: 'grey',
     borderRadius: 10,
@@ -281,22 +284,26 @@ class IllustDetailContent extends PureComponent {
           { width: currentWidth },
         ]}
       >
-        <FlatList
-          data={item.page_count > 1 ? item.meta_pages : [item]}
-          keyExtractor={(page) => page.image_urls.large}
-          renderItem={this.renderItem}
-          extraData={currentWidth}
-          removeClippedSubviews={false}
-          ListFooterComponent={this.renderFooter}
-          onScroll={this.handleOnScroll}
-          onViewableItemsChanged={this.handleOnViewableItemsChanged}
-          scrollEventThrottle={16}
-          bounces={false}
-        />
+        <TopInsetList>
+          <FlatList
+            data={item.page_count > 1 ? item.meta_pages : [item]}
+            keyExtractor={(page) => page.image_urls.large}
+            renderItem={this.renderItem}
+            extraData={currentWidth}
+            removeClippedSubviews={false}
+            ListFooterComponent={this.renderFooter}
+            onScroll={this.handleOnScroll}
+            onViewableItemsChanged={this.handleOnViewableItemsChanged}
+            scrollEventThrottle={16}
+            bounces={false}
+          />
+        </TopInsetList>
         {(isInitState || isScrolling) && imagePageNumber && (
-          <View style={styles.imagePageNumberContainer}>
-            <Text style={styles.imagePageNumber}>{imagePageNumber}</Text>
-          </View>
+          <TopInsetView style={styles.imagePageNumberPosition}>
+            <View style={styles.imagePageNumberContainer}>
+              <Text style={styles.imagePageNumber}>{imagePageNumber}</Text>
+            </View>
+          </TopInsetView>
         )}
 
         <TagBottomSheet

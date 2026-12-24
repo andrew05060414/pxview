@@ -6,6 +6,7 @@ import Color from 'color';
 import moment from 'moment';
 import { connectLocalization } from './Localization';
 import BottomInset from './BottomInset';
+import { TopInsetList } from './FloatingTop';
 import NoResult from './NoResult';
 import LoadFailedView from './LoadFailedView';
 import Loader from './Loader';
@@ -187,18 +188,20 @@ class CommentList extends Component {
       });
     }
     return (
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id.toString()}
-        renderItem={this.renderRow}
-        onEndReachedThreshold={0.1}
-        onEndReached={loadMoreItems}
-        removeClippedSubviews={false}
-        ListFooterComponent={this.renderFooter}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
-      />
+      <TopInsetList>
+        <FlatList
+          data={items}
+          keyExtractor={(item) => item.id.toString()}
+          renderItem={this.renderRow}
+          onEndReachedThreshold={0.1}
+          onEndReached={loadMoreItems}
+          removeClippedSubviews={false}
+          ListFooterComponent={this.renderFooter}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          }
+        />
+      </TopInsetList>
     );
   };
 

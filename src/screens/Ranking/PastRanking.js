@@ -10,6 +10,7 @@ import RankingList from './RankingList';
 import NovelRankingList from './NovelRankingList';
 import PXTouchable from '../../components/PXTouchable';
 import PXBottomSheet from '../../components/PXBottomSheet';
+import { TopInsetView } from '../../components/FloatingTop';
 import PXBottomSheetButton from '../../components/PXBottomSheetButton';
 import PXBottomSheetCancelButton from '../../components/PXBottomSheetCancelButton';
 import { connectLocalization } from '../../components/Localization';
@@ -178,7 +179,7 @@ class PastRanking extends Component {
     const selectedRankingMode =
       rankingType === RANKING_TYPES.MANGA ? mode.replace('_manga', '') : mode;
     return (
-      <View style={globalStyles.container}>
+      <TopInsetView style={globalStyles.container}>
         <View style={styles.filterContainer}>
           <PXTouchable
             style={styles.rankingPickerContainer}
@@ -261,7 +262,7 @@ class PastRanking extends Component {
             />
           </ScrollView>
         </PXBottomSheet>
-      </View>
+      </TopInsetView>
     );
   }
 }

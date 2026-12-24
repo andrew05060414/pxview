@@ -3,11 +3,11 @@ import { StyleSheet } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import enhanceSaveImage from './HOC/enhanceSaveImage';
 import PXTouchable from './PXTouchable';
+import useHeaderTint from '../common/hooks/useHeaderTint';
 
 const styles = StyleSheet.create({
   icon: {
     padding: 10,
-    color: '#fff',
   },
 });
 
@@ -35,17 +35,23 @@ class HeaderSaveImageButton extends PureComponent {
   };
 
   render() {
-    const { saveAll, saveImage, ...restProps } = this.props;
+    const { saveAll, saveImage, tint, ...restProps } = this.props;
     return (
       <PXTouchable onPress={this.handleOnPressSaveImage} {...restProps}>
         <Icon
           name={saveAll ? 'content-save-all' : 'content-save'}
           size={20}
           style={styles.icon}
+          color={tint}
         />
       </PXTouchable>
     );
   }
 }
 
-export default enhanceSaveImage(HeaderSaveImageButton);
+const EnhancedButton = enhanceSaveImage(HeaderSaveImageButton);
+
+export default (props) => (
+  // eslint-disable-next-line react/jsx-props-no-spreading
+  <EnhancedButton {...props} tint={useHeaderTint()} />
+);

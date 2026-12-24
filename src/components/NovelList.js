@@ -12,6 +12,7 @@ import NovelItem from './NovelItem';
 import Loader from './Loader';
 import LoadFailedView from './LoadFailedView';
 import PagedFlatList from './PagedFlatList';
+import { TopInsetView } from './FloatingTop';
 import { globalStyles } from '../styles';
 import { SCREENS } from '../common/constants';
 import { useFirstPageCount } from '../common/hooks';
@@ -138,7 +139,9 @@ export class NovelList extends Component {
           { backgroundColor: theme.colors.background },
         ]}
       >
-        {isInitialLoading && renderHeader && renderHeader()}
+        {isInitialLoading && renderHeader && (
+          <TopInsetView>{renderHeader()}</TopInsetView>
+        )}
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
           <PagedFlatList
