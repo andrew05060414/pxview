@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchIllustCommentsSuccess,
   fetchIllustCommentsFailure,
@@ -9,8 +9,11 @@ import takeLatestPerList from './takeLatestPerList';
 import pixiv from '../helpers/apiClient';
 import { ILLUST_COMMENTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 
 export function* handleFetchIllustComments(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { illustId, options, nextUrl } = action.payload;
   try {
     let response;
@@ -27,7 +30,8 @@ export function* handleFetchIllustComments(action) {
       response.comments,
       Schemas.ILLUST_COMMENT_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchIllustCommentsSuccess(
         normalized.entities,
         normalized.result,
@@ -36,8 +40,8 @@ export function* handleFetchIllustComments(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchIllustCommentsFailure(illustId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchIllustCommentsFailure(illustId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

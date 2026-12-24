@@ -1,6 +1,6 @@
 import { normalize } from 'normalizr';
 import qs from 'qs';
-import { all, apply, call, delay, put } from 'redux-saga/effects';
+import { all, apply, call, delay, select } from 'redux-saga/effects';
 import { fetchRankingSuccess, fetchRankingFailure } from '../actions/ranking';
 import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
@@ -11,6 +11,8 @@ import {
   RANKING_TYPES,
 } from '../constants';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 function mapRankingMode(rankingMode) {
@@ -191,6 +193,7 @@ function* fetchNovelRankingByLanguage(rankingMode, language, nextUrl) {
 }
 
 export function* handleFetchRanking(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { rankingMode, options, nextUrl } = action.payload;
   const { language, ...apiOptions } = options || {};
   try {
@@ -227,7 +230,8 @@ export function* handleFetchRanking(action) {
         Schemas.ILLUST_ARRAY,
       );
     }
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchRankingSuccess(
         normalized.entities,
         normalized.result,
@@ -236,8 +240,8 @@ export function* handleFetchRanking(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchRankingFailure(rankingMode));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchRankingFailure(rankingMode));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

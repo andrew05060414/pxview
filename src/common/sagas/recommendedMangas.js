@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeLatest, apply, put } from 'redux-saga/effects';
+import { takeLatest, apply, select } from 'redux-saga/effects';
 import {
   fetchRecommendedMangasSuccess,
   fetchRecommendedMangasFailure,
@@ -8,8 +8,11 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { RECOMMENDED_MANGAS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 
 export function* handleFetchRecommendedMangas(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   try {
     const { options, nextUrl } = action.payload;
     let response;
@@ -22,7 +25,8 @@ export function* handleFetchRecommendedMangas(action) {
       response.illusts.filter((illust) => illust.visible && illust.id),
       Schemas.ILLUST_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchRecommendedMangasSuccess(
         normalized.entities,
         normalized.result,
@@ -30,8 +34,8 @@ export function* handleFetchRecommendedMangas(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchRecommendedMangasFailure());
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchRecommendedMangasFailure());
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

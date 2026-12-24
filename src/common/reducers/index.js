@@ -1,7 +1,11 @@
 import { combineReducers } from 'redux';
 import { reducer as network } from 'react-native-offline';
 import { AUTH_LOGIN, AUTH_LOGOUT } from '../constants/actionTypes';
-import entities, { clearFlags } from './entities';
+import entities, {
+  clearFlags,
+  resetFlagSync,
+  withSavedFlags,
+} from './entities';
 import bookmarkLibrary from './bookmarkLibrary';
 import followingInsights from './followingInsights';
 import aiSettings from './aiSettings';
@@ -187,6 +191,14 @@ const isOtherUser = ({ auth }, { type, payload }) =>
   payload.user.id !== (auth?.user?.id ?? auth?.lastUserId);
 
 export default function rootReducer(state, action) {
+  if (
+    state &&
+    action.meta?.entityRequest &&
+    action.meta.entityRequest.epoch !== (state.entities?.flagSync?.epoch ?? 0)
+  ) {
+    // Old account work must not repopulate account-specific list slices either.
+    return state;
+  }
   if (!state || !isAccountChange(state, action)) {
     return combinedReducer(state, action);
   }
@@ -197,6 +209,8 @@ export default function rootReducer(state, action) {
   });
   if (isOtherUser(state, action)) {
     deviceState.entities = clearFlags(state.entities);
+  } else if (action.type === AUTH_LOGIN.SUCCESS) {
+    deviceState.entities = resetFlagSync(withSavedFlags(state.entities));
   }
   return combinedReducer(deviceState, action);
 }

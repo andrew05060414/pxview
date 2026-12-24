@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put, select } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchSearchIllustsSuccess,
   fetchSearchIllustsFailure,
@@ -9,6 +9,8 @@ import pixiv from '../helpers/apiClient';
 import { SEARCH_ILLUSTS } from '../constants/actionTypes';
 import { SEARCH_PERIOD_TYPES } from '../constants';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import { getAuthUser } from '../selectors';
 import mapSearchPeriodToStartAndEndDates from '../helpers/searchPeriod';
 import {
@@ -19,6 +21,7 @@ import {
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchSearchIllusts(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { navigationStateKey, word, options, nextUrl } = action.payload;
   try {
     let response;
@@ -111,7 +114,8 @@ export function* handleFetchSearchIllusts(action) {
       }
     }
 
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchSearchIllustsSuccess(
         normalized.entities,
         normalized.result,
@@ -120,8 +124,8 @@ export function* handleFetchSearchIllusts(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchSearchIllustsFailure(navigationStateKey));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchSearchIllustsFailure(navigationStateKey));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

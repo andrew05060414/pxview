@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeLatest, apply, put } from 'redux-saga/effects';
+import { takeLatest, apply, select } from 'redux-saga/effects';
 import {
   fetchRecommendedNovelsSuccess,
   fetchRecommendedNovelsFailure,
@@ -8,8 +8,11 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { RECOMMENDED_NOVELS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 
 export function* handleFetchRecommendedNovels(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   try {
     const { options, nextUrl } = action.payload;
     let response;
@@ -22,7 +25,8 @@ export function* handleFetchRecommendedNovels(action) {
       response.novels.filter((novel) => novel.visible && novel.id),
       Schemas.NOVEL_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchRecommendedNovelsSuccess(
         normalized.entities,
         normalized.result,
@@ -30,8 +34,8 @@ export function* handleFetchRecommendedNovels(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchRecommendedNovelsFailure());
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchRecommendedNovelsFailure());
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put, takeLatest } from 'redux-saga/effects';
+import { apply, takeLatest, select } from 'redux-saga/effects';
 import {
   fetchSearchUsersAutoCompleteSuccess,
   fetchSearchUsersAutoCompleteFailure,
@@ -8,8 +8,11 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { SEARCH_USERS_AUTOCOMPLETE } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 
 export function* handleFetchSearchUsersAutoComplete(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { word, nextUrl } = action.payload;
   try {
     let response;
@@ -31,7 +34,8 @@ export function* handleFetchSearchUsersAutoComplete(action) {
       transformedResult.user_previews,
       Schemas.USER_PREVIEW_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchSearchUsersAutoCompleteSuccess(
         normalized.entities,
         normalized.result,
@@ -39,8 +43,8 @@ export function* handleFetchSearchUsersAutoComplete(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchSearchUsersAutoCompleteFailure());
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchSearchUsersAutoCompleteFailure());
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

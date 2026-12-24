@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchMyPrivateBookmarkNovelsSuccess,
   fetchMyPrivateBookmarkNovelsFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { MY_PRIVATE_BOOKMARK_NOVELS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchMyPrivateBookmarkNovels(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { userId, tag, nextUrl } = action.payload;
   try {
     let response;
@@ -30,7 +33,8 @@ export function* handleFetchMyPrivateBookmarkNovels(action) {
       response.novels.filter((novel) => novel.visible && novel.id),
       Schemas.NOVEL_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchMyPrivateBookmarkNovelsSuccess(
         normalized.entities,
         normalized.result,
@@ -39,8 +43,8 @@ export function* handleFetchMyPrivateBookmarkNovels(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchMyPrivateBookmarkNovelsFailure(userId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchMyPrivateBookmarkNovelsFailure(userId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

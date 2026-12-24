@@ -1,4 +1,4 @@
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { takeEvery, apply, put, select } from 'redux-saga/effects';
 import {
   bookmarkIllustSuccess,
   bookmarkIllustFailure,
@@ -6,6 +6,7 @@ import {
   unbookmarkIllustFailure,
 } from '../actions/bookmarkIllust';
 import pixiv from '../helpers/apiClient';
+import { getEntityRequestContext } from '../helpers/entityRequest';
 import i18n from '../helpers/i18n';
 import { BOOKMARK_ILLUST, UNBOOKMARK_ILLUST } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
@@ -16,6 +17,7 @@ import {
 } from './flagRequest';
 
 export function* handleBookmarkIllust(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { illustId, bookmarkType, tags } = action.payload;
   try {
     const bookmarkTypeString =
@@ -25,10 +27,11 @@ export function* handleBookmarkIllust(action) {
       bookmarkTypeString,
       tags,
     ]);
-    yield put(answerTo(action, bookmarkIllustSuccess(illustId)));
+    yield put(answerTo(action, bookmarkIllustSuccess(illustId), entityRequest));
   } catch (err) {
     yield* handleFlagFailure(
       action,
+      entityRequest,
       bookmarkIllustFailure(illustId),
       err,
       i18n.likeError,
@@ -37,13 +40,15 @@ export function* handleBookmarkIllust(action) {
 }
 
 export function* handleUnbookmarkIllust(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { illustId } = action.payload;
   try {
     yield apply(pixiv, pixiv.unbookmarkIllust, [illustId]);
-    yield put(answerTo(action, unbookmarkIllustSuccess(illustId)));
+    yield put(answerTo(action, unbookmarkIllustSuccess(illustId), entityRequest));
   } catch (err) {
     yield* handleRemovalFailure(
       action,
+      entityRequest,
       unbookmarkIllustFailure(illustId),
       err,
       i18n.likeError,

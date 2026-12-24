@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchFollowingUserIllustsSuccess,
   fetchFollowingUserIllustsFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { FOLLOWING_USER_ILLUSTS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchFollowingUserIllusts(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { nextUrl, options } = action.payload;
   try {
     let response;
@@ -24,7 +27,8 @@ export function* handleFetchFollowingUserIllusts(action) {
       Schemas.ILLUST_ARRAY,
     );
     // eslint-disable-next-line max-len
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchFollowingUserIllustsSuccess(
         normalized.entities,
         normalized.result,
@@ -32,8 +36,8 @@ export function* handleFetchFollowingUserIllusts(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchFollowingUserIllustsFailure());
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchFollowingUserIllustsFailure());
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

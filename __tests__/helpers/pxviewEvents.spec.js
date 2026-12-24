@@ -16,7 +16,7 @@ import {
   followUser,
   followUserSuccess,
 } from '../../src/common/actions/followUser';
-import { AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
+import { AUTH_LOGIN, AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
 // Model a person accepting each separately displayed prompt, not an internal bypass.
 async function configureConfirmed(r, enabled, url, secret, choice = 'send') {
@@ -813,5 +813,94 @@ describe('transport safety', () => {
     await settle();
     expect(post).not.toHaveBeenCalled();
     expect(ids(reporter)).toEqual([]);
+  });
+});
+
+
+describe('event middleware account boundaries', () => {
+  const harness = () => {
+    const reporter = { enqueue: jest.fn() };
+    let state = {
+      auth: { user: { id: 1 } },
+      entities: {
+        flagSync: { epoch: 1 },
+        novels: { 1: { user: 9, title: 'Account A private title', tags: ['A'] } },
+      },
+    };
+    // Redux middleware sees the previous state at login. The reducer advances
+    // the epoch and swaps account-relative fields before later actions arrive.
+    const next = jest.fn((action) => {
+      if (action.type === AUTH_LOGIN.SUCCESS &&
+          action.payload.user.id !== state.auth.user.id) {
+        state = {
+          auth: { user: action.payload.user },
+          entities: {
+            flagSync: { epoch: state.entities.flagSync.epoch + 1 },
+            novels: { 1: { user: 9, title: 'Account B title', tags: ['B'] } },
+          },
+        };
+      }
+      return action;
+    });
+    const dispatch = eventMiddleware(reporter)({ getState: () => state })(next);
+    const login = (id) => dispatch({ type: AUTH_LOGIN.SUCCESS, payload: { user: { id } } });
+    const epoch = () => state.entities.flagSync.epoch;
+    return { reporter, dispatch, login, epoch, next };
+  };
+
+  it('clears pending metadata when an account changes without logout', () => {
+    const { reporter, dispatch, login, epoch, next } = harness();
+    const first = bookmarkNovel(1, 'PRIVATE');
+    dispatch(first);
+    const old = epoch();
+    login(2);
+    expect(epoch()).toBe(old + 1);
+    const answer = {
+      ...bookmarkNovelSuccess(1),
+      meta: { request: first, entityRequest: { epoch: old, revision: 0 } },
+    };
+    expect(dispatch(answer)).toBe(answer);
+    expect(next).toHaveBeenLastCalledWith(answer);
+    expect(reporter.enqueue).not.toHaveBeenCalled();
+    // Even an older untagged action cannot recover the cleared A metadata.
+    dispatch(bookmarkNovelSuccess(1));
+    expect(reporter.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('stale success or failure cannot consume a new account bookmark with the same ID', () => {
+    const { reporter, dispatch, login, epoch } = harness();
+    dispatch(bookmarkNovel(1));
+    const oldEpoch = epoch();
+    login(2);
+    const second = bookmarkNovel(1);
+    dispatch(second);
+    // A reply without a matching request object still carries the old epoch;
+    // it must not match the new account's pending event by item ID.
+    for (const answer of [bookmarkNovelFailure(1), bookmarkNovelSuccess(1)]) {
+      dispatch({ ...answer, meta: { entityRequest: { epoch: oldEpoch, revision: 0 } } });
+    }
+    expect(reporter.enqueue).not.toHaveBeenCalled();
+    dispatch({
+      ...bookmarkNovelSuccess(1),
+      meta: { request: second, entityRequest: { epoch: epoch(), revision: 0 } },
+    });
+    expect(reporter.enqueue).toHaveBeenCalledTimes(1);
+    expect(reporter.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Account B title', tags: ['B'], item_id: 1,
+    }));
+  });
+
+  it('preserves pending events on same-account login', () => {
+    const { reporter, dispatch, login, epoch } = harness();
+    const first = bookmarkNovel(1);
+    dispatch(first);
+    const oldEpoch = epoch();
+    login(1);
+    expect(epoch()).toBe(oldEpoch);
+    dispatch({
+      ...bookmarkNovelSuccess(1),
+      meta: { request: first, entityRequest: { epoch: oldEpoch, revision: 0 } },
+    });
+    expect(reporter.enqueue).toHaveBeenCalledTimes(1);
   });
 });
