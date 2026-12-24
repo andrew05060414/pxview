@@ -644,12 +644,14 @@ export default function configureStore(options = {}) {
             }
             return null;
           }
-          const user = usersMap[idOrUser];
+          const user = Object.prototype.hasOwnProperty.call(usersMap, idOrUser)
+            ? usersMap[idOrUser]
+            : null;
           if (
             user &&
             ((typeof user.id === 'string' && user.id.trim().length > 0) ||
               (typeof user.id === 'number' && Number.isFinite(user.id))) &&
-            String(user.id) === String(idOrUser)
+            String(user.id).trim() === String(idOrUser).trim()
           ) {
             return {
               id: user.id,
