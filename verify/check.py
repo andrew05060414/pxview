@@ -36,8 +36,9 @@ for path in sys.argv[1:]:
 
     results = [line[7:] for line in lines if line.startswith('RESULT ')]
     early = [r for r in results if 'EARLY' in r]
-    check(version, 'answers come after the old commands',
-          'end' in results and not early, f'{len(early)} early of {len(results)}')
+    if 'ipad' not in path:  # It only runs the landscape test.
+        check(version, 'answers come after the old commands',
+              'end' in results and not early, f'{len(early)} early of {len(results)}')
 
     # Every start of the app is a test of its own on iOS.
     runs, run = [], []
