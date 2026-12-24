@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { text } = require('node:stream/consumers');
-const { pickSimulator, summarizeCrash } = require('./ios-launch-check');
+const { pickSimulator, summarizeCrash, checkHomeEnd } = require('./ios-launch-check');
 
 const runtime = (version, names, isAvailable = true) => ({
   name: `iOS ${version}`,
@@ -104,6 +104,37 @@ test('names the reason of a crash', () => {
   assert.match(summary, /libsystem_c\.dylib {2}abort/);
 });
 
+const validHomeEnd = {
+  token: 'probe1', itemCount: 30, lastId: 10030, glass: true,
+  safeBottom: 84, scrollY: 1200, contentHeight: 2000, layoutHeight: 800,
+  viewport: { x: 0, y: 0, width: 390, height: 800 },
+  terminal: { x: 0, y: 550, width: 180, height: 155 },
+};
+
+test('home_end proof requires a current nonce, actual last item, scrolling and a complete visible rectangle', () => {
+  assert.equal(checkHomeEnd(validHomeEnd, 'probe1'), null);
+  assert.equal(checkHomeEnd({ ...validHomeEnd, glass: false, safeBottom: 0 }, 'probe1'), null);
+  assert.match(checkHomeEnd(validHomeEnd, 'probe2'), /stale/);
+  const invalid = [
+    { token: undefined }, { itemCount: 29 }, { lastId: 10029 },
+    { scrollY: 0 }, { contentHeight: 800 }, { layoutHeight: 700 },
+    { safeBottom: 0 }, { safeBottom: NaN }, { glass: undefined },
+    { terminal: { ...validHomeEnd.terminal, width: 0 } },
+    { terminal: { ...validHomeEnd.terminal, x: -20 } },
+    { terminal: { ...validHomeEnd.terminal, y: -20 } },
+    { terminal: { ...validHomeEnd.terminal, y: 600 } },
+    { terminal: { ...validHomeEnd.terminal, x: 280 } },
+  ];
+  for (const change of invalid) assert.ok(checkHomeEnd({ ...validHomeEnd, ...change }, 'probe1'), JSON.stringify(change));
+  assert.match(checkHomeEnd(null, 'probe1'), /missing/);
+});
+
+test('an explicit iPad override still selects the iPad; default remains iPhone', () => {
+  const runtimes = [runtime('18.5', ['iPhone 16 Pro', 'iPad Pro'])];
+  assert.equal(pickSimulator({ runtimes }, '18.5', 'iPad Pro'), `type.iPad-Pro ${IOS_18}`);
+  assert.equal(pickSimulator({ runtimes }, '18.5'), `type.iPhone-16-Pro ${IOS_18}`);
+});
+
 const FAKE_XCRUN = `#!/bin/sh
 # prints its pid; waits for it, else it could stay as a zombie when it dies
 start_app() {
@@ -113,6 +144,7 @@ start_app() {
   wait
 }
 shown_screen="$FAKE_DIR/container/Library/Caches/exp-shown-screen.txt"
+home_end_file="$FAKE_DIR/container/Library/Caches/exp-home-end.json"
 echo "$*" >>"$FAKE_DIR/calls.txt"
 [ "$1" = --sdk ] && { echo 18.5; exit; }
 case "$2" in
@@ -137,6 +169,10 @@ case "$2" in
   launch)
     echo x >>"$FAKE_DIR/launches.txt"
     screen="\${7:-login}"
+    probe_nonce=""
+    case "$screen" in
+      home_end@*) probe_nonce="\${screen#*@}"; screen=home_end ;;
+    esac
     [ "$5" = com.utopia.pxviewr ] && screen=app
     if [ "$screen" = "$FAKE_CRASH" ]; then
       true &
@@ -169,6 +205,20 @@ case "$2" in
       *) route="$(printf %s "$screen" | cut -c 1 | tr a-z A-Z)$(printf %s "$screen" | cut -c 2-)" ;;
     esac
     [ "$screen" = app ] || printf %s "$route" >"$shown_screen"
+    if [ "$screen" = home_end ] && [ -n "$probe_nonce" ]; then
+      last_id=10030
+      scroll_y=1200
+      terminal_y=550
+      case "$FAKE_HOME_END" in
+        missing) exit ;;
+        malformed) printf '{' >"$home_end_file"; exit ;;
+        stale) probe_nonce=wrong ;;
+        clipped) terminal_y=600 ;;
+        wrong-item) last_id=10029 ;;
+        no-scroll) scroll_y=0 ;;
+      esac
+      printf '{"token":"%s","itemCount":30,"lastId":%s,"glass":true,"safeBottom":84,"scrollY":%s,"contentHeight":2000,"layoutHeight":800,"viewport":{"x":0,"y":0,"width":390,"height":800},"terminal":{"x":0,"y":%s,"width":180,"height":155}}' "$probe_nonce" "$last_id" "$scroll_y" "$terminal_y" >"$home_end_file"
+    fi
     ;;
 esac
 `;
@@ -180,6 +230,7 @@ const ARTIFACTS = [
   'detail.png',
   'detail_end.png',
   'home.png',
+  'home_end.json',
   'home_end.png',
   'images_viewer.png',
   'login.png',
@@ -228,9 +279,10 @@ const runCheck = async (
   const fake = (name, script) =>
     fs.writeFileSync(at('bin', name), script, { mode: 0o755 });
   fake('xcrun', FAKE_XCRUN);
+  fake('xcodebuild', '#!/bin/sh\necho Xcode 16.4\necho Build version 16F6\n');
   fake(
     'plutil',
-    '#!/bin/sh\necho "plutil $*" >>"$FAKE_DIR/calls.txt"\n[ "$1" = -extract ] && echo com.utopia.pxviewr\nexit 0\n',
+    '#!/bin/sh\necho "plutil $*" >>"$FAKE_DIR/calls.txt"\nif [ "$1" = -extract ]; then\ncase "$2" in\nCFBundleIdentifier) echo com.utopia.pxviewr ;;\nDTSDKName) echo iphonesimulator18.5 ;;\nDTSDKBuild) echo 22F76 ;;\nesac\nfi\nexit 0\n',
   );
   fake('codesign', '#!/bin/sh\necho "codesign $*" >>"$FAKE_DIR/calls.txt"\n');
   fake('xattr', '#!/bin/sh\n');
@@ -262,6 +314,7 @@ command -p rm "$@"
         FAKE_DIR: dir,
         FAKE_BLANK: '',
         FAKE_CRASH: 'none',
+        FAKE_HOME_END: '',
         FAKE_FAILED_LAUNCH: 'none',
         FAKE_SCREENSHOTS: '',
         FAKE_STUCK: 'none',
@@ -310,6 +363,12 @@ describe('ios-launch-check.sh', { skip: !hasSh, concurrency: 4 }, () => {
     assert.match(summary, /ok {4}app: the process stayed alive .*not checked/);
     assert.match(summary, /ok {4}login: opened Auth\n/);
     assert.match(summary, /ok {4}home: opened Main\/Recommended\n/);
+    assert.match(summary, /Xcode: Xcode 16\.4/);
+    assert.match(summary, /Selected simulator SDK: 18\.5/);
+    assert.match(summary, /Built app SDK: iphonesimulator18\.5 \(build 22F76\)/);
+    assert.match(summary, /Simulator runtime: com\.apple\.CoreSimulator\.SimRuntime\.iOS-18-5/);
+    assert.match(summary, /home_end: last item 10030 visible; scrollY=1200 .*safeLimit=716/);
+    assert.match(calls, /-test_screen home_end@[a-z0-9]+/);
     assert.match(summary, /Real app: the process stayed alive, .*not checked/);
     assert.match(
       calls,
@@ -321,6 +380,24 @@ describe('ios-launch-check.sh', { skip: !hasSh, concurrency: 4 }, () => {
     assert.match(signed[1], /PxViewR\.app$/);
     assert.match(calls, /simctl delete FAKE-UDID/);
   });
+
+  for (const [mode, reason] of [
+    ['missing', /missing or unreadable/],
+    ['malformed', /missing or unreadable/],
+    ['stale', /stale/],
+    ['wrong-item', /last mock artwork was not measured/],
+    ['clipped', /not fully visible/],
+    ['no-scroll', /did not prove a scrolled/],
+  ]) {
+    test(`home_end fails with a distinct screenshot and ${mode} evidence`, async (t) => {
+      const { status, summary, artifacts } = await runCheck(t, { FAKE_HOME_END: mode });
+      assert.equal(status, 1);
+      assert.match(summary, /FAIL {2}home_end:/);
+      assert.match(summary, reason);
+      assert.ok(artifacts.includes('home_end.png'));
+      assert.match(summary, /ok {4}backup/);
+    });
+  }
 
   test('fails with the reason when the app crashes', async (t) => {
     const { status, output, artifacts, summary, calls } = await runCheck(t, {

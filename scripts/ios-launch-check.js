@@ -85,10 +85,64 @@ const summarizeCrash = (ips) => {
     .join('\n');
 };
 
+// The marker is written by the EXP app after measuring native views in window
+// coordinates, not by the launcher. A strict fresh nonce and exact fixture
+// last item prevent the previous route or a shorter list from passing.
+const checkHomeEnd = (report, nonce) => {
+  if (!report || typeof report !== 'object' || !nonce ||
+      report.token !== nonce) {
+    return 'missing or stale home_end marker';
+  }
+  if (report.itemCount !== 30 || report.lastId !== 10030) {
+    return 'last mock artwork was not measured';
+  }
+  const { viewport, terminal, glass, safeBottom, scrollY,
+    contentHeight, layoutHeight } = report;
+  const rect = (box) =>
+    box && [box.x, box.y, box.width, box.height].every(Number.isFinite) &&
+    box.width > 0 && box.height > 0;
+  if (!rect(viewport) || !rect(terminal) ||
+      ![safeBottom, scrollY, contentHeight, layoutHeight].every(Number.isFinite) ||
+      typeof glass !== 'boolean' || safeBottom < 0 ||
+      (glass && safeBottom <= 0) || safeBottom >= viewport.height) {
+    return 'missing or invalid native geometry / safe area';
+  }
+  const tolerance = 1;
+  if (scrollY <= tolerance || contentHeight <= layoutHeight + tolerance ||
+      Math.abs(layoutHeight - viewport.height) > tolerance) {
+    return 'home_end did not prove a scrolled, measured viewport';
+  }
+  if (terminal.x < viewport.x - tolerance ||
+      terminal.x + terminal.width > viewport.x + viewport.width + tolerance ||
+      terminal.y < viewport.y - tolerance ||
+      terminal.y + terminal.height >
+        viewport.y + viewport.height - safeBottom + tolerance) {
+    return 'last mock artwork is not fully visible above the bottom safe area';
+  }
+  return null;
+};
+
 if (require.main === module) {
   const [command, file, sdkVersion = ''] = process.argv.slice(2);
-  const content = fs.readFileSync(file, 'utf8');
-  if (command === 'pick-simulator') {
+  if (command === 'check-home-end') {
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.size > 4096) throw new Error();
+      const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const error = checkHomeEnd(report, sdkVersion);
+      if (error) {
+        console.error(error);
+        process.exit(1);
+      }
+      console.log(
+        `last item ${report.lastId} visible; scrollY=${report.scrollY}, glass=${report.glass}, safeBottom=${report.safeBottom}, cellBottom=${report.terminal.y + report.terminal.height}, safeLimit=${report.viewport.y + report.viewport.height - report.safeBottom}`,
+      );
+    } catch {
+      console.error('missing or unreadable home_end marker');
+      process.exit(1);
+    }
+  } else if (command === 'pick-simulator') {
+    const content = fs.readFileSync(file, 'utf8');
     const simulators = JSON.parse(content);
     const simulator = pickSimulator(
       simulators,
@@ -104,8 +158,8 @@ if (require.main === module) {
     }
     console.log(simulator);
   } else {
-    console.log(summarizeCrash(content));
+    console.log(summarizeCrash(fs.readFileSync(file, 'utf8')));
   }
 }
 
-module.exports = { pickSimulator, summarizeCrash };
+module.exports = { pickSimulator, summarizeCrash, checkHomeEnd };
