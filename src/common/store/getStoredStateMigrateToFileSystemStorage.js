@@ -618,18 +618,26 @@ export async function writeConfirmedLegacyKeys(storage, keys) {
 }
 
 export async function readMigrationBaseline(storage) {
-  try {
-    const raw = await callStorageMethod(storage, 'getItem', LEGACY_BASELINE_KEY);
-    if (raw == null || raw === '') {
-      return null;
-    }
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed
-      : null;
-  } catch (_err) {
-    return null;
+  const raw = await callStorageMethod(storage, 'getItem', LEGACY_BASELINE_KEY);
+  // null/undefined means missing. Empty/truncated text and failed reads do not.
+  if (raw == null) return null;
+  const baseline = JSON.parse(raw);
+  const ids = isPlainRecord(baseline) && baseline[BASELINE_V4_HISTORY_WRITTEN];
+  const validIds = (values) =>
+    Array.isArray(values) &&
+    values.every((id) => typeof id === 'string' || Number.isFinite(id));
+  if (
+    !isPlainRecord(baseline) ||
+    (ids !== undefined &&
+      (!isPlainRecord(ids) || !Object.values(ids).every(validIds))) ||
+    [BASELINE_V5_KEYS, BASELINE_V5_WRITTEN].some(
+      (key) => baseline[key] !== undefined &&
+        !(Array.isArray(baseline[key]) && baseline[key].every((s) => typeof s === 'string')),
+    )
+  ) {
+    throw new Error('invalid legacy migration baseline');
   }
+  return baseline;
 }
 
 export async function writeMigrationBaseline(storage, baseline) {
@@ -747,6 +755,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
     // Baseline changes from slices a retry wrote; applied by configureStore
     // only after the written state is verified on disk.
     let baselinePatch = null;
+    let baseline;
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
     const entitiesV4Key = `${v4Prefix}entities`;
@@ -919,8 +928,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
         }
         if (shouldPersistBaseline) {
           try {
-            const existingBaseline = await readMigrationBaseline(markerStorage);
-            if (!existingBaseline) {
+            if (!baseline) {
               const initialBaseline = await buildInitialBaseline(state);
               if (v5SliceKeys.length) {
                 initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
@@ -1085,7 +1093,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
       if (!Object.keys(v4Slices).length && !Object.keys(v5Slices).length) {
         return fileState;
       }
-      const baseline = await readMigrationBaseline(markerStorage);
       const v5Written =
         baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
           ? baseline[BASELINE_V5_WRITTEN]
@@ -1233,6 +1240,30 @@ export default function getStoredStateMigrateToFileSystemStorage(
       }
     } catch (_err) {
       fileStoreExists = false;
+    }
+
+    try {
+      baseline = await readMigrationBaseline(markerStorage);
+    } catch (_err) {
+      // The old list and the current file disagree after a user clears history.
+      // Without its receipt we cannot tell a new ID from one already cleared.
+      // Use the file alone, or an unsaved session if it too cannot be read.
+      let state;
+      try {
+        state = await getStoredState(currentConfig);
+      } catch (_fileError) {
+        state = undefined;
+      }
+      if (onResult) {
+        onResult({
+          source: hasRestorableState(state) ? 'filesystem' : 'empty',
+          state,
+          cleanupBlocked: true,
+          baselineUnavailable: true,
+          pendingKeys: [], markerKeys: [], migratedKeys: [],
+        });
+      }
+      return state;
     }
 
     try {
