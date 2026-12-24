@@ -18,6 +18,24 @@ import {
 } from '../../src/common/actions/followUser';
 import { AUTH_LOGOUT } from '../../src/common/constants/actionTypes';
 
+// Model a person accepting each separately displayed prompt, not an internal bypass.
+async function configureConfirmed(r, enabled, url, secret, choice = 'send') {
+  let decision;
+  for (let step = 0; step < 3; step += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await r.configure(enabled, url, secret, decision);
+    } catch (e) {
+      if (!e.preview) throw e;
+      if (e.message === 'queue') decision = { preview: e.preview, choice };
+      else if (e.message === 'confirmHttp')
+        decision = { preview: e.preview, allowHttp: true };
+      else throw e;
+    }
+  }
+  throw new Error('Unexpected confirmation loop');
+}
+
 const endpoint = 'https://pxread.example:18000';
 const original = global.fetch;
 let data, network, foreground, post, cancel, tokens;
@@ -249,7 +267,7 @@ it.each([
   'http://nas.local/pxread',
 ])('sends events to %s', async (address) => {
   const { reporter, dispatch } = setup();
-  await reporter.configure(true, address, 'fixture');
+  await configureConfirmed(reporter, true, address, 'fixture');
   dispatch(followUser(4));
   dispatch(followUserSuccess(4));
   await settle();
@@ -344,13 +362,14 @@ describe('transport safety', () => {
 
     // Attempts used up on the old address must not cost an event its place.
     post.mockResolvedValueOnce(502);
-    await reporter.configure(true, endpoint);
+    await expect(reporter.configure(true, endpoint)).rejects.toThrow('Token');
+    await configureConfirmed(reporter, true, endpoint, 'fixture-reentered');
     await jest.advanceTimersByTimeAsync(5000);
     expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
-      Array(3).fill([url, 'fixture']),
+      Array(3).fill([url, 'fixture-reentered']),
     );
     expect(ids(reporter)).toEqual([]);
-    expect(tokens).toEqual({ [endpoint]: 'fixture' });
+    expect(tokens).toEqual({ [endpoint]: 'fixture-reentered' });
   });
 
   // The router gave the server a new address, or the user made a typo.
@@ -376,14 +395,14 @@ describe('transport safety', () => {
       await expect(reporter.configure(true, local)).rejects.toThrow('Token');
       await expect(
         reporter.configure(true, local, undefined, 'send'),
-      ).rejects.toThrow('Token');
+      ).rejects.toThrow('staleDecision');
       await expect(reporter.configure(true, local, 'other')).rejects.toThrow(
         'queue',
       );
       await expect(reporter.configure(false, '')).rejects.toThrow('queue');
       await expect(
         reporter.configure(false, '', undefined, 'send'),
-      ).rejects.toThrow('queue');
+      ).rejects.toThrow('staleDecision');
       expect(reporter.snapshot().endpoint).toBe(old);
       expect(ids(reporter)).toEqual([1, 2]);
       expect(tokens).toEqual({ [old]: 'fixture' });
@@ -393,7 +412,7 @@ describe('transport safety', () => {
     it.each(['other', ''])(
       'go to another host when the user wants that, with the token "%s"',
       async (secret) => {
-        await reporter.configure(true, local, secret, 'send');
+        await configureConfirmed(reporter, true, local, secret, 'send');
         await settle();
         expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
           Array(2).fill([`${local}/api/events/pxview`, secret]),
@@ -405,7 +424,7 @@ describe('transport safety', () => {
     it.each([local, ''])(
       'are dropped when the user wants that, for the new address "%s"',
       async (address) => {
-        await reporter.configure(!!address, address, '', 'discard');
+        await configureConfirmed(reporter, !!address, address, '', 'discard');
         await jest.advanceTimersByTimeAsync(3600000);
         expect(ids(reporter)).toEqual([]);
         expect(JSON.parse(data)).toMatchObject({ endpoint: address, queue: [] });
@@ -413,11 +432,12 @@ describe('transport safety', () => {
       },
     );
 
-    it('go to a corrected address of the same host without a question', async () => {
-      await reporter.configure(true, corrected);
+    it('requires a fresh credential decision when the scheme or port changes', async () => {
+      await expect(reporter.configure(true, corrected)).rejects.toThrow('Token');
+      await configureConfirmed(reporter, true, corrected, 'fixture-new');
       await settle();
       expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
-        Array(2).fill([`${corrected}/api/events/pxview`, 'fixture']),
+        Array(2).fill([`${corrected}/api/events/pxview`, 'fixture-new']),
       );
       expect(ids(reporter)).toEqual([]);
     });
@@ -438,13 +458,114 @@ describe('transport safety', () => {
     expect(ids(reporter)).toEqual([1, 2]);
 
     post.mockReset().mockResolvedValue(200);
-    await reporter.configure(true, http, 'fixture', 'send');
+    await configureConfirmed(reporter, true, http, 'fixture');
     await settle();
     expect(post).toHaveBeenCalledTimes(2);
     expect(ids(reporter)).toEqual([]);
-    // Back to https nothing gets less safe.
-    await reporter.configure(true, 'https://nas.local');
-    expect(tokens).toEqual({ 'https://nas.local': 'fixture' });
+    // A scheme/port change is a different origin even when moving to HTTPS.
+    await expect(
+      reporter.configure(true, 'https://nas.local'),
+    ).rejects.toThrow('Token');
+    await reporter.configure(true, 'https://nas.local', 'https-fixture');
+    expect(tokens).toEqual({ 'https://nas.local': 'https-fixture' });
+  });
+
+  it('holds legacy local HTTP across retries until a separately approved address is saved', async () => {
+    const address = 'http://192.168.1.5:18000';
+    saved(address);
+    const { reporter } = setup();
+    await settle();
+    foreground('active');
+    network({ isConnected: false });
+    network({ isConnected: true });
+    reporter.retry();
+    await settle();
+    expect(post).not.toHaveBeenCalled();
+    expect(ids(reporter)).toEqual([1, 2]);
+    await expect(reporter.configure(true, address)).rejects.toThrow('confirmHttp');
+    network({ isConnected: false });
+    await configureConfirmed(reporter, true, address);
+    expect(JSON.parse(data).httpConsentOrigin).toBe(address);
+    const restarted = setup().reporter;
+    await settle();
+    expect(ids(restarted)).toEqual([]);
+    expect(post.mock.calls.map(([target]) => target)).toEqual(
+      Array(2).fill(address + '/api/events/pxview'),
+    );
+  });
+
+  it.each(['send', 'discard'])('rejects a stale %s after the second prompt', async (choice) => {
+    const destination = 'http://nas.local';
+    saved('http://old.example');
+    const { reporter } = setup();
+    await settle();
+    const first = await reporter.configure(true, destination, '').catch((e) => e);
+    expect(first.message).toBe('queue');
+    const second = await reporter.configure(true, destination, '', {
+      preview: first.preview, choice, allowHttp: true,
+    }).catch((e) => e);
+    expect(second.message).toBe('confirmHttp');
+    reporter.enqueue({ ...event, item_id: 3 });
+    await settle();
+    await expect(reporter.configure(true, destination, '', {
+      preview: second.preview, allowHttp: true,
+    })).rejects.toThrow('staleDecision');
+    expect(ids(reporter)).toEqual([1, 2, 3]);
+    expect(reporter.snapshot().endpoint).toBe('http://old.example');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('keeps credentials and queued events on a same-origin path or default port change', async () => {
+    saved('https://pxread.example');
+    post.mockResolvedValue(307);
+    const { reporter } = setup();
+    await settle();
+    post.mockReset().mockResolvedValue(200);
+    const corrected = 'https://pxread.example:443/base';
+    await reporter.configure(true, corrected);
+    await settle();
+    expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
+      Array(2).fill([corrected + '/api/events/pxview', 'fixture']),
+    );
+    expect(ids(reporter)).toEqual([]);
+  });
+
+  it('keeps a distinct port held until its credential and queue decisions are explicit', async () => {
+    saved('https://pxread.example:18000');
+    post.mockResolvedValue(307);
+    const { reporter } = setup();
+    await settle();
+    post.mockReset().mockResolvedValue(200);
+    const destination = 'https://pxread.example:18001';
+    await expect(reporter.configure(true, destination)).rejects.toThrow('Token');
+    await expect(
+      reporter.configure(true, destination, 'fixture-new'),
+    ).rejects.toThrow('queue');
+    expect(ids(reporter)).toEqual([1, 2]);
+    expect(post).not.toHaveBeenCalled();
+    await configureConfirmed(reporter, true, destination, 'fixture-new');
+    await settle();
+    expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual(
+      Array(2).fill([destination + '/api/events/pxview', 'fixture-new']),
+    );
+    expect(ids(reporter)).toEqual([]);
+  });
+
+  it('does not accept a confirmation if the intended token or destination changed', async () => {
+    saved('http://nas.local');
+    const { reporter } = setup();
+    await settle();
+    const address = 'http://nas.local:81';
+    const prompt = await reporter.configure(true, address, 'fixture-new').catch((e) => e);
+    expect(prompt.message).toBe('queue');
+    await expect(reporter.configure(true, address, '', {
+      preview: prompt.preview, choice: 'send',
+    })).rejects.toThrow('staleDecision');
+    await expect(reporter.configure(true, 'http://nas.local:82', 'fixture-new', {
+      preview: prompt.preview, choice: 'send',
+    })).rejects.toThrow('staleDecision');
+    expect(ids(reporter)).toEqual([1, 2]);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('asks for the token of another host also when nothing waits', async () => {
@@ -503,10 +624,14 @@ describe('transport safety', () => {
     reporter.enqueue(event);
     await settle();
     const other = 'https://other.example';
-    await expect(reporter.configure(true, other)).rejects.toThrow('queue');
+    const prompt = await reporter.configure(true, other).catch((err) => err);
+    expect(prompt.message).toBe('queue');
     await jest.advanceTimersByTimeAsync(600000);
     expect(ids(reporter)).toEqual([]);
-    await reporter.configure(true, other, undefined, 'send');
+    await expect(reporter.configure(true, other, undefined, {
+      preview: prompt.preview, choice: 'send',
+    })).rejects.toThrow('staleDecision');
+    await reporter.configure(true, other);
     expect(reporter.snapshot()).toMatchObject({ endpoint: other, failed: true });
     await reporter.configure(true, other);
     expect(reporter.snapshot().failed).toBe(false);
@@ -554,12 +679,14 @@ describe('transport safety', () => {
       expect(post.mock.calls.every(([target]) => target === url)).toBe(true);
       expect(ids(reporter)).toEqual([1, 2]);
       expect(reporter.snapshot().redirected).toBe(true);
-      // Correcting the address needs no question on the same host only.
+      // Correcting the path needs no question on the same origin only.
       await expect(
         reporter.configure(true, 'https://other.example', 'other'),
       ).rejects.toThrow('queue');
       post.mockResolvedValue(200);
-      await reporter.configure(true, 'https://pxread.example/base');
+      await expect(reporter.configure(true, 'https://pxread.example/base'))
+        .rejects.toThrow('Token');
+      await reporter.configure(true, endpoint + '/base');
       await settle();
       expect(ids(reporter)).toEqual([]);
       expect(reporter.snapshot().redirected).toBe(false);
@@ -643,7 +770,7 @@ describe('transport safety', () => {
     post.mockResolvedValue(503);
     const { reporter } = setup();
     await settle();
-    await reporter.configure(true, endpoint);
+    await configureConfirmed(reporter, true, endpoint);
     await settle();
     const row = reporter.snapshot().queue[0];
     expect(row).toMatchObject({ event, attempts: 1, rejections: 1 });
