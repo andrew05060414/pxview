@@ -5,7 +5,9 @@ import { withTheme, Text } from 'react-native-paper';
 import Color from 'color';
 import moment from 'moment';
 import { connectLocalization } from './Localization';
+import BottomInset from './BottomInset';
 import NoResult from './NoResult';
+import LoadFailedView from './LoadFailedView';
 import Loader from './Loader';
 import PXTouchable from './PXTouchable';
 import PXThumbnailTouchable from './PXThumbnailTouchable';
@@ -74,6 +76,9 @@ const styles = StyleSheet.create({
   },
   footer: {
     marginBottom: 20,
+  },
+  failedFooterLoader: {
+    opacity: 0,
   },
 });
 class CommentList extends Component {
@@ -152,20 +157,21 @@ class CommentList extends Component {
 
   renderFooter = () => {
     const {
-      data: { nextUrl, loading },
+      data: { nextUrl, loading, error },
+      renderCommentReplies,
     } = this.props;
-    return nextUrl && loading ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
-  };
-
-  handleOnPressUser = (userId) => {
-    const {
-      navigation: { push },
-    } = this.props;
-    push(SCREENS.UserDetail, { userId });
+    // A failed page keeps the footer's height, see IllustList.
+    return (
+      <>
+        {nextUrl && (loading || error) ? (
+          <View style={styles.footer}>
+            <Loader style={loading ? null : styles.failedFooterLoader} />
+          </View>
+        ) : null}
+        {/* the list of replies inside a comment has no replies itself */}
+        {renderCommentReplies && <BottomInset />}
+      </>
+    );
   };
 
   renderList = () => {
@@ -198,7 +204,8 @@ class CommentList extends Component {
 
   render() {
     const {
-      data: { items, loading, loaded },
+      data: { items, loading, loaded, error },
+      onRetry,
       i18n,
       theme,
     } = this.props;
@@ -211,9 +218,13 @@ class CommentList extends Component {
       >
         {!loaded && loading && <Loader />}
         {loaded ? this.renderList() : null}
-        {loaded && (!items || !items.length) && (
-          <NoResult text={i18n.noComments} />
-        )}
+        {loaded &&
+          (!items || !items.length) &&
+          (error ? (
+            <LoadFailedView onRetry={onRetry} />
+          ) : (
+            <NoResult text={i18n.noComments} />
+          ))}
       </View>
     );
   }

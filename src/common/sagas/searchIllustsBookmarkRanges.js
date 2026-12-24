@@ -1,4 +1,4 @@
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchSearchIllustsBookmarkRangesSuccess,
   fetchSearchIllustsBookmarkRangesFailure,
@@ -8,6 +8,7 @@ import pixiv from '../helpers/apiClient';
 import { SEARCH_ILLUSTS_BOOKMARK_RANGES } from '../constants/actionTypes';
 import { SEARCH_PERIOD_TYPES } from '../constants';
 import mapSearchPeriodToStartAndEndDates from '../helpers/searchPeriod';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchSearchIllustsBookmarkRanges(action) {
   const { navigationStateKey, word, options } = action.payload;
@@ -49,8 +50,9 @@ export function* handleFetchSearchIllustsBookmarkRanges(action) {
 }
 
 export function* watchFetchSearchIllustsBookmarkRanges() {
-  yield takeEvery(
+  yield takeLatestPerList(
     SEARCH_ILLUSTS_BOOKMARK_RANGES.REQUEST,
     handleFetchSearchIllustsBookmarkRanges,
+    ({ navigationStateKey }) => navigationStateKey,
   );
 }

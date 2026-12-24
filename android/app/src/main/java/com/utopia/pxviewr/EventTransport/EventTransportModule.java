@@ -6,11 +6,9 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReactMethod;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Call;
 import okhttp3.Callback;
-import okhttp3.ConnectionSpec;
 import okhttp3.CookieJar;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -20,7 +18,8 @@ import okhttp3.Response;
 
 /**
  * Sends events to PXRead. React Native's own fetch cannot refuse a redirect, and would pass a
- * private bookmark on to wherever the server points.
+ * private bookmark on to wherever the server points. pxviewEvents.js checks the address: http://
+ * only for a server in the local network.
  */
 public class EventTransportModule extends ReactContextBaseJavaModule {
 
@@ -33,8 +32,6 @@ public class EventTransportModule extends ReactContextBaseJavaModule {
           .followRedirects(false)
           .followSslRedirects(false)
           .cookieJar(CookieJar.NO_COOKIES)
-          // Without ConnectionSpec.CLEARTEXT an http:// address fails before it connects.
-          .connectionSpecs(Collections.singletonList(ConnectionSpec.MODERN_TLS))
           .callTimeout(10, TimeUnit.SECONDS)
           .build();
 

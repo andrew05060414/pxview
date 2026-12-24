@@ -22,6 +22,7 @@ export default function novelComments(state = {}, action) {
         [action.payload.novelId]: {
           ...state[action.payload.novelId],
           loading: true,
+          error: false,
         },
       };
     case NOVEL_COMMENTS.SUCCESS:
@@ -52,6 +53,7 @@ export default function novelComments(state = {}, action) {
           ...state[action.payload.novelId],
           loading: false,
           loaded: true,
+          error: true,
         },
       };
     default:

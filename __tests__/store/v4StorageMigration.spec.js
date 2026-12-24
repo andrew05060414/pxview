@@ -325,4 +325,39 @@ describe('configureStore migration safety & write-before-delete contracts', () =
     expect(store.getState().initialScreenSettings).toBeDefined();
     expect(legacyStorage.map.size).toBe(0);
   });
+
+  test('8. a v5 root with saved comments and profiles is migrated without them and still cleaned up', async () => {
+    const legacyRoot = JSON.stringify({
+      browsingHistoryIllusts: JSON.stringify({ items: [101] }),
+      entities: JSON.stringify({
+        illusts: { 101: { id: 101, user: 7 } },
+        illustComments: { 1: { id: 1, comment: 'nice' } },
+        novels: {},
+        users: { 7: { id: 7, name: 'Artist 7' } },
+        userProfiles: { 7: { id: 7 } },
+        illustTags: { sakura: { tag: 'sakura' } },
+      }),
+      _persist: JSON.stringify({ version: 1, rehydrated: true }),
+    });
+    const fileStorage = createInMemoryKv([], [], 'file');
+    const legacyStorage = createInMemoryKv(
+      [['persist:root', legacyRoot]],
+      [],
+      'legacy',
+    );
+    const fileSystem = createFakeFs(fileStorage.map, false);
+
+    const { store } = await bootRealStore({
+      fileStorage,
+      legacyStorage,
+      fileSystem,
+    });
+    const { entities, browsingHistoryIllusts } = store.getState();
+    expect(browsingHistoryIllusts.items).toEqual([101]);
+    expect(entities.users).toEqual({ 7: { id: 7, name: 'Artist 7' } });
+    expect(entities.illustComments).toEqual({});
+    expect(entities.userProfiles).toEqual({});
+    expect(fileStorage.map.get('persist:root')).not.toContain('nice');
+    expect(legacyStorage.map.size).toBe(0);
+  });
 });

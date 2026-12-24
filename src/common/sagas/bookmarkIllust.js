@@ -5,10 +5,15 @@ import {
   unbookmarkIllustSuccess,
   unbookmarkIllustFailure,
 } from '../actions/bookmarkIllust';
-import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
+import i18n from '../helpers/i18n';
 import { BOOKMARK_ILLUST, UNBOOKMARK_ILLUST } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
+import {
+  answerTo,
+  handleFlagFailure,
+  handleRemovalFailure,
+} from './flagRequest';
 
 export function* handleBookmarkIllust(action) {
   const { illustId, bookmarkType, tags } = action.payload;
@@ -20,10 +25,14 @@ export function* handleBookmarkIllust(action) {
       bookmarkTypeString,
       tags,
     ]);
-    yield put(bookmarkIllustSuccess(illustId));
+    yield put(answerTo(action, bookmarkIllustSuccess(illustId)));
   } catch (err) {
-    yield put(bookmarkIllustFailure(illustId));
-    yield put(addError(err));
+    yield* handleFlagFailure(
+      action,
+      bookmarkIllustFailure(illustId),
+      err,
+      i18n.likeError,
+    );
   }
 }
 
@@ -31,10 +40,16 @@ export function* handleUnbookmarkIllust(action) {
   const { illustId } = action.payload;
   try {
     yield apply(pixiv, pixiv.unbookmarkIllust, [illustId]);
-    yield put(unbookmarkIllustSuccess(illustId));
+    yield put(answerTo(action, unbookmarkIllustSuccess(illustId)));
   } catch (err) {
-    yield put(unbookmarkIllustFailure(illustId));
-    yield put(addError(err));
+    yield* handleRemovalFailure(
+      action,
+      unbookmarkIllustFailure(illustId),
+      err,
+      i18n.likeError,
+      pixiv.illustBookmarkDetail,
+      illustId,
+    );
   }
 }
 

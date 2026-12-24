@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { withTheme } from 'react-native-paper';
 import { globalStyleVariables } from '../styles';
 
@@ -8,6 +8,10 @@ const DOT_SIZE = 10;
 const STAGGER_DELAY_MS = 160;
 const HALF_CYCLE_MS = 320;
 const REST_DELAY_MS = 240;
+const CYCLE_MS =
+  (DOT_COUNT - 1) * STAGGER_DELAY_MS + 2 * HALF_CYCLE_MS + REST_DELAY_MS;
+const MIN_LEVEL = 0.35;
+const EASING_STEPS = 8;
 
 const styles = StyleSheet.create({
   container: {
@@ -35,43 +39,59 @@ const styles = StyleSheet.create({
   },
 });
 
+// The scale and opacity of a dot, which rises and falls once per cycle. The
+// Android and iOS native drivers ignore the `easing` of an interpolation, so
+// it is sampled.
+const getDotLevel = (progress, dotIndex) => {
+  const ease = Easing.inOut(Easing.ease);
+  const inputRange = [];
+  const outputRange = [];
+  for (let step = 0; step <= 2 * EASING_STEPS; step += 1) {
+    const time =
+      dotIndex * STAGGER_DELAY_MS + (step / EASING_STEPS) * HALF_CYCLE_MS;
+    const height = 1 - Math.abs(step / EASING_STEPS - 1);
+    inputRange.push(time / CYCLE_MS);
+    outputRange.push(MIN_LEVEL + (1 - MIN_LEVEL) * ease(height));
+  }
+  return progress.interpolate({
+    inputRange,
+    outputRange,
+    extrapolate: 'clamp',
+  });
+};
+
+const createAnimation = () => {
+  const progress = new Animated.Value(0);
+  return {
+    progress,
+    dotLevels: Array.from({ length: DOT_COUNT }, (_, index) =>
+      getDotLevel(progress, index),
+    ),
+  };
+};
+
 const Loader = ({ theme, absolutePosition, style, color }) => {
-  const animValues = useRef(
-    Array.from({ length: DOT_COUNT }, () => new Animated.Value(0)),
-  ).current;
+  const [{ progress, dotLevels }] = useState(createAnimation);
 
   useEffect(() => {
     if (process.env.NODE_ENV === 'test') {
       return undefined;
     }
 
-    const animations = animValues.map((animValue, index) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.delay(index * STAGGER_DELAY_MS),
-          Animated.timing(animValue, {
-            toValue: 1,
-            duration: HALF_CYCLE_MS,
-            useNativeDriver: true,
-          }),
-          Animated.timing(animValue, {
-            toValue: 0,
-            duration: HALF_CYCLE_MS,
-            useNativeDriver: true,
-          }),
-          Animated.delay(
-            (DOT_COUNT - 1 - index) * STAGGER_DELAY_MS + REST_DELAY_MS,
-          ),
-        ]),
-      ),
+    // Animated can only run a loop natively when it repeats a single animation;
+    // a sequence is restarted from JS on every step.
+    const animation = Animated.loop(
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: CYCLE_MS,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
     );
+    animation.start();
 
-    animations.forEach((anim) => anim.start());
-
-    return () => {
-      animations.forEach((anim) => anim.stop());
-    };
-  }, [animValues]);
+    return () => animation.stop();
+  }, [progress]);
 
   const indicatorColor =
     color ||
@@ -87,30 +107,20 @@ const Loader = ({ theme, absolutePosition, style, color }) => {
       ]}
     >
       <View style={styles.dotsRow}>
-        {animValues.map((animValue, index) => {
-          const scale = animValue.interpolate({
-            inputRange: [0, 1],
-            outputRange: [0.35, 1],
-          });
-          const opacity = animValue.interpolate({
-            inputRange: [0, 1],
-            outputRange: [0.35, 1],
-          });
-          return (
-            <Animated.View
-              key={index}
-              testID="loader-dot"
-              style={[
-                styles.dot,
-                {
-                  backgroundColor: indicatorColor,
-                  opacity,
-                  transform: [{ scale }],
-                },
-              ]}
-            />
-          );
-        })}
+        {dotLevels.map((level, index) => (
+          <Animated.View
+            key={index}
+            testID="loader-dot"
+            style={[
+              styles.dot,
+              {
+                backgroundColor: indicatorColor,
+                opacity: level,
+                transform: [{ scale: level }],
+              },
+            ]}
+          />
+        ))}
       </View>
     </View>
   );

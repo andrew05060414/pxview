@@ -1,9 +1,11 @@
 import React, { Component } from 'react';
 import { StyleSheet, View, StatusBar } from 'react-native';
 import { connect } from 'react-redux';
+import Icon from 'react-native-vector-icons/MaterialIcons';
 import PXHeader from '../../components/PXHeader';
 import PXTabView from '../../components/PXTabView';
 import PXPhotoView from '../../components/PXPhotoView';
+import PXTouchable from '../../components/PXTouchable';
 import HeaderTextTitle from '../../components/HeaderTextTitle';
 import HeaderSaveImageButton from '../../components/HeaderSaveImageButton';
 import Loader from '../../components/Loader';
@@ -17,6 +19,11 @@ const styles = StyleSheet.create({
   slide: {
     flex: 1,
   },
+  failed: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
 
 class ImagesViewer extends Component {
@@ -26,7 +33,7 @@ class ImagesViewer extends Component {
     const { images, viewerIndex } = route.params;
     const imagesWithDirection =
       imageReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-        ? images.reverse()
+        ? [...images].reverse() // the array belongs to the route params
         : images;
     this.state = {
       index:
@@ -36,6 +43,7 @@ class ImagesViewer extends Component {
       images: imagesWithDirection.map((image) => ({
         url: image,
         loading: true,
+        failed: false,
       })),
       routes: imagesWithDirection.map((image) => ({
         key: image.toString(),
@@ -44,12 +52,16 @@ class ImagesViewer extends Component {
     };
   }
 
-  handleOnImageLoaded = (imageUrl) => {
+  updateImage = (imageUrl, changes) => {
     this.setState(({ images }) => ({
       images: images.map((image) =>
-        image.url === imageUrl ? { ...image, loading: false } : image,
+        image.url === imageUrl ? { ...image, ...changes } : image,
       ),
     }));
+  };
+
+  handleOnImageLoaded = (imageUrl) => {
+    this.updateImage(imageUrl, { loading: false });
   };
 
   handleOnPressImage = () => {
@@ -62,12 +74,29 @@ class ImagesViewer extends Component {
     const { routes, images } = this.state;
     const sceneIndex = routes.indexOf(route);
     const image = images[sceneIndex];
+    if (image.failed) {
+      return (
+        <PXTouchable
+          key={image.url}
+          style={styles.failed}
+          onPress={() =>
+            this.updateImage(image.url, { loading: true, failed: false })
+          }
+          testID="image-load-failed"
+        >
+          <Icon name="refresh" size={40} color="#fff" />
+        </PXTouchable>
+      );
+    }
     return (
       <View key={image.url} style={styles.slide}>
-        {image.loading && <Loader absolutePosition style={styles.loader} />}
+        {image.loading && <Loader absolutePosition color="#fff" />}
         <PXPhotoView
           uri={image.url}
           onLoad={this.handleOnImageLoaded}
+          onError={() =>
+            this.updateImage(image.url, { loading: false, failed: true })
+          }
           onTap={this.handleOnPressImage}
           onViewTap={this.handleOnPressImage}
         />
@@ -93,9 +122,9 @@ class ImagesViewer extends Component {
 
   render() {
     const { route, imageReadingDirection } = this.props;
-    const { images, item } = route.params;
-    const { index, hideHeader } = this.state;
-    const selectedImages = [images[index]];
+    const { item } = route.params;
+    const { images, index, hideHeader } = this.state;
+    const selectedImages = [images[index].url];
     return (
       <View style={styles.container}>
         <StatusBar hidden={hideHeader} barStyle="light-content" animated />
@@ -118,7 +147,7 @@ class ImagesViewer extends Component {
                 imageIndex={
                   imageReadingDirection ===
                   READING_DIRECTION_TYPES.RIGHT_TO_LEFT
-                    ? images.length - index
+                    ? images.length - 1 - index
                     : index
                 }
                 workId={item.id}
@@ -131,6 +160,7 @@ class ImagesViewer extends Component {
           />
         )}
         <PXTabView
+          style={styles.container}
           navigationState={this.state}
           renderTabBar={this.renderTabBar}
           renderScene={this.renderScene}

@@ -3,7 +3,6 @@ import {
   StyleSheet,
   View,
   RefreshControl,
-  FlatList,
   Platform,
   DeviceEventEmitter,
 } from 'react-native';
@@ -11,13 +10,13 @@ import { useNavigation } from '@react-navigation/native';
 import { useTheme, Divider } from 'react-native-paper';
 import NovelItem from './NovelItem';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
+import PagedFlatList from './PagedFlatList';
 import { globalStyles } from '../styles';
 import { SCREENS } from '../common/constants';
+import { useFirstPageCount } from '../common/hooks';
 
 const styles = StyleSheet.create({
-  footer: {
-    marginBottom: 20,
-  },
   contentContainer: {
     flexGrow: 1,
   },
@@ -73,17 +72,6 @@ export class NovelList extends Component {
     />
   );
 
-  renderFooter = () => {
-    const {
-      data: { nextUrl, loading },
-    } = this.props;
-    return nextUrl && loading ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
-  };
-
   handleOnPressItem = (item, index) => {
     const {
       data: { items },
@@ -105,23 +93,44 @@ export class NovelList extends Component {
     }
   };
 
+  renderEmpty = () => {
+    const {
+      data: { nextUrl, loading, error },
+      renderEmpty,
+      onRefresh,
+    } = this.props;
+    // A refresh empties the list before the new items arrive.
+    if (loading) {
+      return null;
+    }
+    if (error && onRefresh) {
+      return <LoadFailedView onRetry={onRefresh} />;
+    }
+    // Later pages may have items that no filter hides.
+    return renderEmpty && !nextUrl ? renderEmpty() : null;
+  };
+
   renderSeparator = () => <Divider />;
 
   render() {
     const {
-      data: { items, loading, loaded, refreshing },
+      data,
       onRefresh,
-      renderEmpty,
       renderHeader,
       loadMoreItems,
       onScroll,
       onEndReachedThreshold,
       showsVerticalScrollIndicator,
       maxItems,
+      maxAutoPages,
       theme,
       innerRef,
+      firstPageCount,
     } = this.props;
-    const isInitialLoading = !loaded && loading;
+    const { items, loading, loaded, refreshing } = data;
+    // A preview (maxItems) sits inside another list and has no refresh control
+    // of its own that could show a running refresh.
+    const isInitialLoading = !loaded && loading && (!refreshing || !!maxItems);
     return (
       <View
         style={[
@@ -132,14 +141,18 @@ export class NovelList extends Component {
         {isInitialLoading && renderHeader && renderHeader()}
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
-          <FlatList
+          <PagedFlatList
+            key={firstPageCount}
             onLayout={this.handleOnLayout}
-            ref={(ref) => {
+            innerRef={(ref) => {
               this.novelList = ref;
               if (innerRef) {
                 innerRef.current = ref;
               }
             }}
+            page={data}
+            maxItems={maxItems}
+            maxAutoPages={maxAutoPages}
             data={
               maxItems && items && items.length
                 ? items.slice(0, maxItems)
@@ -150,11 +163,10 @@ export class NovelList extends Component {
             removeClippedSubviews={Platform.OS === 'android'}
             initialNumToRender={5}
             onEndReachedThreshold={onEndReachedThreshold || 0.1}
-            onEndReached={loadMoreItems}
+            loadMoreItems={loadMoreItems}
             contentContainerStyle={styles.contentContainer}
-            ListEmptyComponent={renderEmpty}
+            ListEmptyComponent={this.renderEmpty}
             ListHeaderComponent={renderHeader}
-            ListFooterComponent={this.renderFooter}
             ItemSeparatorComponent={this.renderSeparator}
             onScroll={onScroll}
             refreshControl={
@@ -175,12 +187,14 @@ export class NovelList extends Component {
 export default forwardRef((props, ref) => {
   const theme = useTheme();
   const navigation = useNavigation();
+  const firstPageCount = useFirstPageCount(props.data.loaded);
   return (
     <NovelList
       // eslint-disable-next-line react/jsx-props-no-spreading
       {...props}
       theme={theme}
       navigation={navigation}
+      firstPageCount={firstPageCount}
       innerRef={ref}
     />
   );

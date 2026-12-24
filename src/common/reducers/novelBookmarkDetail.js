@@ -29,7 +29,7 @@ export default function novelBookmarkDetail(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: true,
+        loaded: false,
       };
     default:
       return state;

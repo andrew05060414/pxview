@@ -15,6 +15,7 @@ export default function userFollowers(state = {}, action) {
         [action.payload.userId]: {
           ...state[action.payload.userId],
           loading: true,
+          error: false,
           refreshing: action.payload.refreshing,
         },
       };
@@ -27,7 +28,12 @@ export default function userFollowers(state = {}, action) {
           refreshing: false,
           items:
             state[action.payload.userId] && state[action.payload.userId].items
-              ? [...state[action.payload.userId].items, ...action.payload.items]
+              ? [
+                  ...new Set([
+                    ...state[action.payload.userId].items,
+                    ...action.payload.items,
+                  ]),
+                ]
               : action.payload.items,
           offset: action.payload.offset,
           nextUrl: action.payload.nextUrl,
@@ -40,7 +46,6 @@ export default function userFollowers(state = {}, action) {
         [action.payload.userId]: {
           ...state[action.payload.userId],
           loading: false,
-          loaded: false,
           error: true,
           refreshing: false,
         },

@@ -1,6 +1,7 @@
 import React, { Component } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { withTheme, Text } from 'react-native-paper';
+import Icon from 'react-native-vector-icons/MaterialIcons';
 import Loader from './Loader';
 import PXTouchable from './PXTouchable';
 import PXCacheImage from './PXCacheImage';
@@ -9,6 +10,11 @@ import { globalStyleVariables } from '../styles';
 
 const styles = StyleSheet.create({
   pageNumberContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  failedContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -29,6 +35,8 @@ class PXCacheImageTouchable extends Component {
       naturalWidth: null,
       naturalHeight: null,
       loading: true,
+      failed: false,
+      attempt: 0,
     };
   }
 
@@ -51,8 +59,23 @@ class PXCacheImageTouchable extends Component {
     }
   };
 
+  handleOnLoadFailed = () => {
+    this.setState({ loading: false, failed: true });
+  };
+
   handleOnPressImage = () => {
-    const { index, onPress } = this.props;
+    const { index, onPress, openWhenFailed } = this.props;
+    const { failed } = this.state;
+    if (failed) {
+      this.setState(({ attempt }) => ({
+        loading: true,
+        failed: false,
+        attempt: attempt + 1,
+      }));
+      if (!openWhenFailed) {
+        return;
+      }
+    }
     if (onPress && index !== null) {
       onPress(index);
     }
@@ -67,7 +90,14 @@ class PXCacheImageTouchable extends Component {
 
   render() {
     const { uri, pageNumber, style, imageStyle, theme, windowWidth } = this.props;
-    const { height, naturalWidth, naturalHeight, loading } = this.state;
+    const {
+      height,
+      naturalWidth,
+      naturalHeight,
+      loading,
+      failed,
+      attempt,
+    } = this.state;
     const winW = windowWidth || globalStyleVariables.getWindowWidth();
     let resolvedHeight = height;
     if (naturalWidth && naturalHeight) {
@@ -94,8 +124,15 @@ class PXCacheImageTouchable extends Component {
           </View>
         )}
         {loading && !pageNumber && <Loader />}
+        {failed && (
+          <View style={styles.failedContainer} testID="image-load-failed">
+            <Icon name="refresh" size={40} color={theme.colors.text} />
+          </View>
+        )}
         <PXCacheImage
+          key={attempt}
           uri={uri}
+          onLoadFailed={this.handleOnLoadFailed}
           style={imageStyle}
           onFoundImageSize={this.handleOnFoundImageSize}
         />

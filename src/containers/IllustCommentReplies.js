@@ -21,18 +21,17 @@ class IllustCommentReplies extends Component {
     const { isShowReplies: prevIsShowReplies } = prevState;
     const { isShowReplies } = this.state;
     if (isShowReplies && !prevIsShowReplies) {
-      const {
-        fetchIllustCommentReplies,
-        clearIllustCommentReplies,
-        illustCommentReplies,
-        commentId,
-      } = this.props;
-      if (!illustCommentReplies || !illustCommentReplies.items) {
-        clearIllustCommentReplies(commentId);
-        fetchIllustCommentReplies(commentId);
-      }
+      this.fetchReplies();
     }
   }
+
+  fetchReplies = () => {
+    const { fetchIllustCommentReplies, clearIllustCommentReplies, commentId } =
+      this.props;
+    // Replies kept from an earlier view may lack one posted since then.
+    clearIllustCommentReplies(commentId);
+    fetchIllustCommentReplies(commentId);
+  };
 
   loadMoreItems = () => {
     const {
@@ -63,24 +62,18 @@ class IllustCommentReplies extends Component {
         illustId,
         authorId,
         navigation: { navigate },
+        route,
       } = this.props;
       navigate(SCREENS.ReplyIllustComment, {
         illustId,
         authorId,
         commentItem,
-        onSubmitComment: this.handleOnSubmitComment,
+        navigateFrom: {
+          name: route.name,
+          key: route.key,
+        },
       });
     }
-  };
-
-  handleOnSubmitComment = () => {
-    const {
-      commentId,
-      fetchIllustCommentReplies,
-      clearIllustCommentReplies,
-    } = this.props;
-    clearIllustCommentReplies(commentId);
-    fetchIllustCommentReplies(commentId);
   };
 
   render() {
@@ -101,6 +94,7 @@ class IllustCommentReplies extends Component {
             authorId={authorId}
             data={{ ...illustCommentReplies, items, refreshing: false }}
             loadMoreItems={this.loadMoreItems}
+            onRetry={this.fetchReplies}
             navigation={navigation}
             user={user}
             onPressReplyCommentButton={this.handleOnPressReplyCommentButton}

@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchNewMangasSuccess,
   fetchNewMangasFailure,
@@ -8,6 +8,7 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { NEW_MANGAS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchNewMangas(action) {
   const { nextUrl, options } = action.payload;
@@ -36,5 +37,5 @@ export function* handleFetchNewMangas(action) {
 }
 
 export function* watchFetchNewMangas() {
-  yield takeEvery(NEW_MANGAS.REQUEST, handleFetchNewMangas);
+  yield takeLatestPerList(NEW_MANGAS.REQUEST, handleFetchNewMangas);
 }

@@ -3,7 +3,6 @@ import {
   StyleSheet,
   View,
   RefreshControl,
-  FlatList,
   Platform,
   DeviceEventEmitter,
   useWindowDimensions,
@@ -13,15 +12,15 @@ import { useNavigation } from '@react-navigation/native';
 import { useTheme, Button } from 'react-native-paper';
 import IllustItem from './IllustItem';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
 import EmptyStateView from './EmptyStateView';
+import PagedFlatList from './PagedFlatList';
 import { globalStyles, globalStyleVariables } from '../styles';
 import { getResponsiveGridColumns } from '../common/helpers/gridColumns';
+import { useFirstPageCount } from '../common/hooks';
 import { SCREENS } from '../common/constants';
 
 const styles = StyleSheet.create({
-  footer: {
-    marginBottom: 20,
-  },
   contentContainer: {
     flexGrow: 1,
   },
@@ -98,17 +97,6 @@ export class IllustList extends Component {
     );
   };
 
-  renderFooter = () => {
-    const {
-      data: { nextUrl, loading },
-    } = this.props;
-    return nextUrl && loading ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
-  };
-
   handleOnPressItem = (item, index) => {
     const {
       data: { items },
@@ -131,7 +119,11 @@ export class IllustList extends Component {
   };
 
   renderEmpty = () => {
-    const { renderEmpty } = this.props;
+    const {
+      data: { nextUrl, loading, error },
+      renderEmpty,
+      onRefresh,
+    } = this.props;
     // if (!isConnected) {
     //   // todo
     //   return (
@@ -148,15 +140,20 @@ export class IllustList extends Component {
     //     />
     //   );
     // }
-    if (renderEmpty) {
-      return renderEmpty();
+    // A refresh empties the list before the new items arrive.
+    if (loading) {
+      return null;
     }
-    return null;
+    if (error && onRefresh) {
+      return <LoadFailedView onRetry={onRefresh} />;
+    }
+    // Later pages may have items that no filter hides.
+    return renderEmpty && !nextUrl ? renderEmpty() : null;
   };
 
   render() {
     const {
-      data: { items, loading, loaded, refreshing },
+      data,
       listKey,
       onRefresh,
       renderHeader,
@@ -167,8 +164,10 @@ export class IllustList extends Component {
       maxItems,
       theme,
       innerRef,
+      firstPageCount,
     } = this.props;
-    const isInitialLoading = !loaded && loading;
+    const { items, loading, loaded, refreshing } = data;
+    const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
         style={[
@@ -179,17 +178,20 @@ export class IllustList extends Component {
         {isInitialLoading && renderHeader && renderHeader()}
         {isInitialLoading && <Loader />}
         {!isInitialLoading ? (
-          <FlatList
+          <PagedFlatList
             // remount when column count changes (fold/unfold) so cells
-            // re-layout immediately instead of waiting for a manual refresh
-            key={`illust-grid-${this.getNumColumns()}`}
+            // re-layout immediately instead of waiting for a manual refresh,
+            // and for each first page, see useFirstPageCount
+            key={`illust-grid-${this.getNumColumns()}-${firstPageCount}`}
             onLayout={this.handleOnLayout}
-            ref={(ref) => {
+            innerRef={(ref) => {
               this.illustList = ref;
               if (innerRef) {
                 innerRef.current = ref;
               }
             }}
+            page={data}
+            maxItems={maxItems}
             data={
               maxItems && items && items.length
                 ? items.slice(0, maxItems)
@@ -208,11 +210,10 @@ export class IllustList extends Component {
             removeClippedSubviews={Platform.OS === 'android'}
             initialNumToRender={5}
             onEndReachedThreshold={onEndReachedThreshold || 0.1}
-            onEndReached={loadMoreItems}
+            loadMoreItems={loadMoreItems}
             contentContainerStyle={styles.contentContainer}
             ListEmptyComponent={this.renderEmpty}
             ListHeaderComponent={renderHeader}
-            ListFooterComponent={this.renderFooter}
             onScroll={onScroll}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
@@ -233,6 +234,7 @@ export default forwardRef((props, ref) => {
   const theme = useTheme();
   const navigation = useNavigation();
   const { width: windowWidth } = useWindowDimensions();
+  const firstPageCount = useFirstPageCount(props.data.loaded);
   // const isConnected = useSelector((state) => state.network.isConnected);
   return (
     <IllustList
@@ -242,6 +244,7 @@ export default forwardRef((props, ref) => {
       theme={theme}
       navigation={navigation}
       windowWidth={windowWidth}
+      firstPageCount={firstPageCount}
       innerRef={ref}
     />
   );

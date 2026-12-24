@@ -10,7 +10,6 @@ import {
   delay,
 } from 'redux-saga/effects';
 import { DeviceEventEmitter } from 'react-native';
-import moment from 'moment';
 import { REHYDRATE } from 'redux-persist';
 import { FOREGROUND, BACKGROUND } from '../store/appStateEnhancer';
 import {
@@ -111,7 +110,7 @@ export function* handleRefreshAccessToken(refreshToken) {
     yield put(refreshAccessTokenFailure());
     if (isInvalidCredentialsError(err)) {
       yield call(notifySessionExpired);
-      yield put(logout());
+      yield put(logout(currentUser.id));
     }
   }
   return null;
@@ -133,20 +132,13 @@ export function* scheduleRefreshAccessToken(refreshToken, delayMilisecond) {
 const MAX_REFRESH_RETRY_DELAY_MS = 5 * 60 * 1000;
 const BASE_REFRESH_RETRY_DELAY_MS = 30 * 1000;
 
-export function* refreshAccessTokenOnExpiry(authResponse) {
-  const initialExpiresIn =
-    authResponse?.expires_in ?? authResponse?.expiresIn;
-  if (!authResponse || typeof initialExpiresIn !== 'number') {
-    yield take(AUTH_LOGOUT.SUCCESS);
-    return;
-  }
-  // refresh token 5 min before expire
-  // convert expires in to milisecond
-  let delayMilisecond = (initialExpiresIn - 300) * 1000;
-  let failureCount = 0;
+export function* keepAccessTokenFresh(firstDelayMilisecond, failures = 0) {
+  let delayMilisecond = firstDelayMilisecond;
+  let failureCount = failures;
   while (true) {
     const authUser = yield select(getAuthUser);
     if (authUser) {
+      const startedAt = Date.now();
       // cancel scheduleRefreshAccessToken if app state changed to background
       const { background, refreshResult } = yield race({
         background: take(BACKGROUND),
@@ -159,12 +151,9 @@ export function* refreshAccessTokenOnExpiry(authResponse) {
       // wait for app back to foreground before scheduleRefreshAccessToken
       if (background && background.type === BACKGROUND) {
         yield take(FOREGROUND);
-        const auth = yield select(getAuth);
-        const now = moment();
-        const end = moment(auth.timestamp);
-        const duration = moment.duration(now.diff(end));
-        const ms = duration.asMilliseconds();
-        delayMilisecond -= ms;
+        const waited = Date.now() - startedAt;
+        // negative: the clock was set back, so the age of the token is unknown
+        delayMilisecond = waited < 0 ? 0 : delayMilisecond - waited;
       } else if (refreshResult && refreshResult.type === AUTH_LOGOUT.SUCCESS) {
         return;
       } else if (
@@ -209,6 +198,18 @@ export function* refreshAccessTokenOnExpiry(authResponse) {
   }
 }
 
+export function* refreshAccessTokenOnExpiry(authResponse) {
+  const initialExpiresIn =
+    authResponse?.expires_in ?? authResponse?.expiresIn;
+  if (!authResponse || typeof initialExpiresIn !== 'number') {
+    yield take(AUTH_LOGOUT.SUCCESS);
+    return;
+  }
+  // refresh token 5 min before expire
+  // convert expires in to milisecond
+  yield call(keepAccessTokenFresh, (initialExpiresIn - 300) * 1000);
+}
+
 export function* handleLogout() {
   yield apply(pixiv, pixiv.logout);
 }
@@ -219,8 +220,22 @@ export function* watchTokenExpiryTask() {
     const action = yield take([
       AUTH_LOGIN.SUCCESS,
       AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
+      AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
       AUTH_LOGOUT.SUCCESS,
     ]);
+    if (action.type === AUTH_REFRESH_ACCESS_TOKEN.FAILURE) {
+      // A running task retries by itself. There is none yet when the first
+      // refresh after the start of the app fails.
+      if (!expiryTask) {
+        expiryTask = yield fork(
+          keepAccessTokenFresh,
+          BASE_REFRESH_RETRY_DELAY_MS,
+          1,
+        );
+      }
+      // eslint-disable-next-line no-continue
+      continue;
+    }
     if (expiryTask) {
       yield cancel(expiryTask);
       expiryTask = null;
@@ -257,6 +272,10 @@ export function* watchLoginRequestTask() {
           : '';
       yield put(loginFailure());
       yield put(addError(errMessage));
+      yield apply(DeviceEventEmitter, DeviceEventEmitter.emit, [
+        'showToast',
+        i18n.loginError,
+      ]);
     }
   }
 }
@@ -336,6 +355,21 @@ export function* watchSignUpRequest() {
   }
 }
 
+const REHYDRATE_REFRESH_TIMEOUT_MS = 10 * 1000;
+
+// timestamp is this phone's clock in ms when the token arrived, expiresIn is
+// in seconds. A clock set back gives a negative age: do not trust that token.
+// Within 5 min before expiry a refresh is due, as in refreshAccessTokenOnExpiry.
+export const hasValidAccessToken = ({ user, timestamp }) => {
+  const age = Date.now() - timestamp;
+  return Boolean(
+    user.accessToken &&
+      typeof user.expiresIn === 'number' &&
+      age >= 0 &&
+      age < (user.expiresIn - 300) * 1000,
+  );
+};
+
 // wait rehydrate complete, login if authUser exist, then run other api
 export function* watchRehydrate() {
   while (true) {
@@ -343,12 +377,23 @@ export function* watchRehydrate() {
       yield take(REHYDRATE);
       const user = yield select(getAuthUser);
       if (user) {
+        const auth = yield select(getAuth);
+        const canStartNow = hasValidAccessToken(auth);
+        if (canStartNow) {
+          yield apply(pixiv, pixiv.restoreSession, [user]);
+        }
         yield put(refreshAccessToken(user.refreshToken));
-        yield take([
-          AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
-          AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
-          AUTH_LOGOUT.SUCCESS,
-        ]);
+        if (!canStartNow) {
+          // the refresh goes on after the timeout
+          yield race({
+            settled: take([
+              AUTH_REFRESH_ACCESS_TOKEN.SUCCESS,
+              AUTH_REFRESH_ACCESS_TOKEN.FAILURE,
+              AUTH_LOGOUT.SUCCESS,
+            ]),
+            timeout: delay(REHYDRATE_REFRESH_TIMEOUT_MS),
+          });
+        }
       }
       const lang = yield select(getLang);
       yield put(setLanguage(lang));

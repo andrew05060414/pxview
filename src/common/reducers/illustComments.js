@@ -22,6 +22,7 @@ export default function illustComments(state = {}, action) {
         [action.payload.illustId]: {
           ...state[action.payload.illustId],
           loading: true,
+          error: false,
         },
       };
     case ILLUST_COMMENTS.SUCCESS:
@@ -35,8 +36,10 @@ export default function illustComments(state = {}, action) {
             state[action.payload.illustId] &&
             state[action.payload.illustId].items
               ? [
-                  ...state[action.payload.illustId].items,
-                  ...action.payload.items,
+                  ...new Set([
+                    ...state[action.payload.illustId].items,
+                    ...action.payload.items,
+                  ]),
                 ]
               : action.payload.items,
           offset: action.payload.offset,
@@ -51,6 +54,7 @@ export default function illustComments(state = {}, action) {
           ...state[action.payload.illustId],
           loading: false,
           loaded: true,
+          error: true,
         },
       };
     default:

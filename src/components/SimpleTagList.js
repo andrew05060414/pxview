@@ -4,6 +4,7 @@ import { useDispatch } from 'react-redux';
 import { useTheme, Text, Caption } from 'react-native-paper';
 import { useNavigation } from '@react-navigation/native';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
 import PXTouchable from './PXTouchable';
 import Separator from './Separator';
 import { SCREENS } from '../common/constants';
@@ -19,7 +20,7 @@ const styles = StyleSheet.create({
 const SimpleTagList = forwardRef(
   (
     {
-      data: { items, loading, loaded, refreshing },
+      data: { items, loading, loaded, refreshing, error },
       onRefresh,
 
       searchType,
@@ -37,6 +38,8 @@ const SimpleTagList = forwardRef(
         searchType,
       });
     };
+    const isInitialLoading = !loaded && loading && !refreshing;
+    const isFailed = error && !loading && !items?.length;
     return (
       <View
         style={[
@@ -44,15 +47,16 @@ const SimpleTagList = forwardRef(
           { backgroundColor: theme.colors.background },
         ]}
       >
-        {(!items || (!loaded && loading)) && <Loader />}
-        {items && items.length ? (
+        {isInitialLoading && <Loader />}
+        {!isInitialLoading ? (
           <ScrollView
             ref={ref}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }
           >
-            {items.map((item, index) => {
+            {isFailed && <LoadFailedView onRetry={onRefresh} />}
+            {(items || []).map((item, index) => {
               return (
                 <Fragment key={item.tag}>
                   <PXTouchable

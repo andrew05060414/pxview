@@ -1,18 +1,12 @@
 import React, { Component } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View } from 'react-native';
 import { connect } from 'react-redux';
 import UserList from '../components/UserList';
 import { connectLocalization } from '../components/Localization';
 import NoResult from '../components/NoResult';
 import * as searchUsersActionCreators from '../common/actions/searchUsers';
 import { makeGetSearchUsersItems } from '../common/selectors';
-import { globalStyles, globalStyleVariables } from '../styles';
-
-const styles = StyleSheet.create({
-  nullResult: {
-    backgroundColor: globalStyleVariables.BACKGROUND_COLOR,
-  },
-});
+import { globalStyles } from '../styles';
 
 class SearchUsersResult extends Component {
   componentDidMount() {
@@ -72,9 +66,12 @@ class SearchUsersResult extends Component {
           loadMoreItems={this.loadMoreItems}
           onRefresh={this.handleOnRefresh}
         />
-        {searchUsers && searchUsers.loaded && (!items || !items.length) && (
-          <NoResult text={i18n.noSearchResult} style={styles.nullResult} />
-        )}
+        {searchUsers &&
+          searchUsers.loaded &&
+          !searchUsers.nextUrl &&
+          (!items || !items.length) && (
+            <NoResult text={i18n.noSearchResult} />
+          )}
       </View>
     );
   }

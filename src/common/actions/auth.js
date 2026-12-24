@@ -92,9 +92,14 @@ export function signUpFailure() {
   };
 }
 
-export function logout() {
+// `expiredUserId`: Pixiv ended the session of this user, who will want to go on
+// with the synced data after the next login.
+export function logout(expiredUserId) {
   return {
     type: AUTH_LOGOUT.SUCCESS,
+    ...(expiredUserId != null && {
+      payload: { expiredUserId: String(expiredUserId) },
+    }),
   };
 }
 

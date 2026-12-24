@@ -26,6 +26,11 @@ class BookmarkIllustModal extends Component {
     fetchIllustBookmarkDetail(illustId);
   }
 
+  handleOnPressRetry = () => {
+    const { illustId, fetchIllustBookmarkDetail } = this.props;
+    fetchIllustBookmarkDetail(illustId);
+  };
+
   handleOnPressBookmarkButton = (illustId, bookmarkType, selectedTags) => {
     const { bookmarkIllust } = this.props;
     bookmarkIllust(illustId, bookmarkType, selectedTags);
@@ -45,7 +50,7 @@ class BookmarkIllustModal extends Component {
 
   render() {
     const {
-      illustBookmarkDetail: { item },
+      illustBookmarkDetail: { item, loading, loaded },
       illustId,
       isBookmark,
     } = this.props;
@@ -54,6 +59,9 @@ class BookmarkIllustModal extends Component {
         item={item}
         id={illustId}
         isBookmark={isBookmark}
+        loading={loading}
+        loaded={loaded}
+        onRetry={this.handleOnPressRetry}
         onPressBookmark={this.handleOnPressBookmarkButton}
         onPressRemoveBookmark={this.handleOnPressRemoveButton}
         onModalClose={this.handleOnModalClose}

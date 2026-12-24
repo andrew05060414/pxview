@@ -11,16 +11,18 @@ import { getRecommendedUsersItems } from '../../common/selectors';
 const RecommendedUsers = () => {
   const ref = useRef();
   const dispatch = useDispatch();
-  const allState = useSelector((state) => state);
   const recommendedUsers = useSelector((state) => state.recommendedUsers);
-  const items = getRecommendedUsersItems(allState);
+  const items = useSelector(getRecommendedUsersItems);
   useScrollToTop(ref);
 
   useEffect(() => {
-    if (!recommendedUsers.loaded) {
+    // A refresh resets `loaded` too, but has already sent its request.
+    if (!recommendedUsers.loaded && !recommendedUsers.loading) {
       dispatch(clearRecommendedUsers());
       dispatch(fetchRecommendedUsers());
     }
+    // Not on `loading`: a failed request must not send itself again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, recommendedUsers.loaded]);
 
   const loadMoreItems = () => {

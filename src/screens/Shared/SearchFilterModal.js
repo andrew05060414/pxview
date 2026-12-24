@@ -1,7 +1,8 @@
 /* eslint-disable camelcase */
 
 import React, { Component } from 'react';
-import { StyleSheet, View, SafeAreaView } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { connect } from 'react-redux';
 import qs from 'qs';
 import { withTheme, Button } from 'react-native-paper';
@@ -386,7 +387,10 @@ class SearchFilterModal extends Component {
 
   handleOnOkPickerDialog = (value) => {
     const { selectedFilterType, startDate, endDate } = this.state;
-    if (selectedFilterType === 'period') {
+    if (
+      selectedFilterType === 'period' &&
+      value !== SEARCH_PERIOD_TYPES.CUSTOM_DATE
+    ) {
       if (value === SEARCH_PERIOD_TYPES.DATE) {
         const { navigate } = this.props.navigation;
         navigate(SCREENS.SearchFilterPeriodDateModal, {
@@ -398,13 +402,19 @@ class SearchFilterModal extends Component {
           selectedFilterType: null,
         });
       } else {
-        this.setState({
-          [selectedFilterType]: value,
-          selectedPickerValue: value,
-          selectedFilterType: null,
-          startDate: null,
-          endDate: null,
-        });
+        this.setState(
+          {
+            [selectedFilterType]: value,
+            selectedPickerValue: value,
+            selectedFilterType: null,
+            startDate: null,
+            endDate: null,
+          },
+          () => {
+            // The custom range is gone, so it must not be offered any more.
+            this.setState({ filterList: this.getFilterList() });
+          },
+        );
       }
     } else {
       const newState = {
@@ -496,7 +506,7 @@ class SearchFilterModal extends Component {
       selectedFilterType,
       selectedPickerValue,
       filterList,
-      searchTarget,
+      target,
       period,
       startDate,
       endDate,
@@ -505,6 +515,7 @@ class SearchFilterModal extends Component {
     } = this.state;
     return (
       <SafeAreaView
+        edges={['left', 'right', 'bottom']}
         style={[
           globalStyles.container,
           { backgroundColor: theme.colors.background },
@@ -546,7 +557,7 @@ class SearchFilterModal extends Component {
             navigationStateKey={navigationStateKey}
             word={word}
             searchOptions={{
-              search_target: searchTarget,
+              search_target: target,
               period,
               start_date: startDate,
               end_date: endDate,
@@ -561,7 +572,7 @@ class SearchFilterModal extends Component {
             navigationStateKey={navigationStateKey}
             word={word}
             searchOptions={{
-              search_target: searchTarget,
+              search_target: target,
               period,
               start_date: startDate,
               end_date: endDate,

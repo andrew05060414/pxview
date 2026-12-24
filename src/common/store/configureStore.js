@@ -1,5 +1,5 @@
 import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
 import { createNetworkMiddleware } from 'react-native-offline';
@@ -10,18 +10,24 @@ import {
   createTransform,
   createMigrate,
   getStoredState,
+  PAUSE,
+  PERSIST,
   REHYDRATE,
 } from 'redux-persist';
 import autoMergeLevel2 from 'redux-persist/lib/stateReconciler/autoMergeLevel2';
 import getStoredStateMigrateV4 from 'redux-persist/lib/integration/getStoredStateMigrateV4';
 import applyAppStateListener from './appStateEnhancer';
+import createSafeFileStorage from './safeFileStorage';
 import FileSystemStorage from 'redux-persist-filesystem-storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFetchBlob from 'react-native-blob-util';
+import i18n from '../helpers/i18n';
 import rootReducer from '../reducers';
+import { withSavedFlags } from '../reducers/entities';
 import rootSaga from '../sagas';
 import getStoredStateMigrateToFileSystemStorage, {
   applyMigrationBaselinePatch,
+  MigrationBaselineReadError,
   isConfirmedLegacyKey,
   isPendingLegacyKey,
   readConfirmedLegacyKeys,
@@ -31,16 +37,32 @@ import getStoredStateMigrateToFileSystemStorage, {
 } from './getStoredStateMigrateToFileSystemStorage';
 import { SCREENS } from '../constants';
 
+// Nothing that is still there after a restart refers to the rest (comments,
+// user previews, user profiles, trending tags, open requests): the lists that
+// do are loaded again. The emptied types stay, as in the initial state.
+const PERSISTED_ENTITY_TYPES = ['illusts', 'novels', 'users'];
+
+const emptyOtherEntityTypes = (entities) => {
+  if (!entities || typeof entities !== 'object') {
+    return entities;
+  }
+  return Object.keys(entities).reduce((prev, type) => {
+    prev[type] = PERSISTED_ENTITY_TYPES.includes(type) ? entities[type] : {};
+    return prev;
+  }, {});
+};
+
 const myTransform = createTransform(
   (inboundState, key, fullState) => {
     switch (key) {
       case 'entities': {
         const {
-          entities,
           browsingHistoryIllusts,
           browsingHistoryNovels,
           muteUsers,
         } = fullState;
+        // An open request may never reach Pixiv when the app is closed now.
+        const entities = withSavedFlags(fullState.entities);
         const selectedUsersEntities = {};
         const selectedIllustsEntities = browsingHistoryIllusts.items
           .filter((id) => entities.illusts[id])
@@ -69,7 +91,7 @@ const myTransform = createTransform(
           ...selectedUsersEntities2,
         };
         return {
-          ...inboundState,
+          ...emptyOtherEntityTypes(inboundState),
           illusts: selectedIllustsEntities,
           novels: selectedNovelsEntities,
           users: finalSelectedUsersEntities,
@@ -105,6 +127,10 @@ const myTransform = createTransform(
   },
   (outboundState, key, fullState) => {
     switch (key) {
+      case 'entities':
+        // Also when reading, so that files of older versions shrink and the
+        // migration finds the same entities in the store and in the file.
+        return emptyOtherEntityTypes(outboundState);
       case 'browsingHistoryIllusts': {
         try {
           const entities = JSON.parse(fullState.entities);
@@ -154,6 +180,21 @@ const myTransform = createTransform(
   },
 );
 
+// myTransform saves only the works and users that these slices refer to, and
+// redux-persist looks at `entities` again only when it is another object.
+const ENTITY_REFERRING_SLICES = [
+  'browsingHistoryIllusts',
+  'browsingHistoryNovels',
+  'muteUsers',
+];
+
+const markEntitiesToSave = (previous, state) =>
+  previous &&
+  previous.entities === state.entities &&
+  ENTITY_REFERRING_SLICES.some((key) => previous[key] !== state[key])
+    ? { ...state, entities: { ...state.entities } }
+    : state;
+
 const removeAsyncStorageKeys = async (storage, keys) => {
   if (!keys || !keys.length) {
     return;
@@ -199,20 +240,13 @@ const getAllLegacyKeys = async (storage) => {
   return Array.isArray(keys) ? keys : [];
 };
 
-const findLegacyPersistedKeys = (keys) =>
-  keys.filter(
-    (key) =>
-      typeof key === 'string' &&
-      (key.indexOf('persist:root') === 0 || key.indexOf('reduxPersist:') === 0),
-  );
-
 // What the app would write to file storage after rehydrating `state`, built
 // from the real pipeline instead of a hand-written model of it: version
 // migrations, REHYDRATE through the real reducers and state reconciler (so
 // fields a reducer resets on REHYDRATE, e.g. auth.rehydrated, come out as
 // they really persist), then the whitelist, inbound transforms, JSON
 // serialization and outbound transforms, as persistStore/getStoredState do.
-const toPersistedForm = async (config, state) => {
+const toPersistedRecord = async (config, state) => {
   const { _persist, ...inbound } = state || {};
   const migrated =
     typeof config.migrate === 'function'
@@ -241,6 +275,12 @@ const toPersistedForm = async (config, state) => {
       ),
     );
   });
+  return raw;
+};
+
+const toPersistedForm = async (config, state) => {
+  const raw = await toPersistedRecord(config, state);
+  const transforms = config.transforms || [];
   const persisted = {};
   Object.keys(raw).forEach((key) => {
     persisted[key] = transforms.reduceRight(
@@ -438,11 +478,68 @@ const filterVerifiedBaselinePatch = (patch, verification) => {
   return { slices, v5Keys, v5Written, v4HistoryWritten };
 };
 
+// Makes redux-persist save the whole state although nothing changed.
+const SAVE_STATE = 'SAVE_STATE';
+
+// React Native on Android never shows an alert that it got in the background.
+const showAlert = (...args) => {
+  if (AppState.currentState !== 'background') {
+    Alert.alert(...args);
+    return;
+  }
+  const subscription = AppState.addEventListener('change', (nextAppState) => {
+    if (nextAppState === 'active') {
+      subscription.remove();
+      Alert.alert(...args);
+    }
+  });
+};
+
 export default function configureStore(options = {}) {
-  const fileStorage = options.fileStorage || FileSystemStorage;
   const legacyStorage = options.legacyStorage || AsyncStorage;
   const fileSystem = options.fileSystem || RNFetchBlob.fs;
+  const safeStorage = createSafeFileStorage(
+    options.fileStorage || FileSystemStorage,
+    fileSystem,
+  );
   const runSagas = options.runSagas !== false;
+
+  // When the saved state could not be loaded, redux-persist goes on with the
+  // defaults and would save them over it. The file stays as it is instead,
+  // for the next start.
+  let isSavingPaused = false;
+  // A retry may have added previously unavailable history. Until its receipt
+  // is durable, any user edit is memory-only, never an ordinary root write.
+  let isCommittingMigration = false;
+  let startupReadSettled = false;
+  let onStartupReadSettled = () => {};
+  // Redux PAUSE does not stop a migration that resumes after its timeout.
+  const whileSaving = (mutate) => (...args) =>
+    isSavingPaused
+      ? Promise.reject(new Error('Persistence paused'))
+      : mutate(...args);
+  const fileStorage = {
+    ...safeStorage,
+    setItem: whileSaving((key, ...args) =>
+      isCommittingMigration && key === 'persist:root'
+        ? Promise.reject(new Error('Migration receipt not committed'))
+        : safeStorage.setItem(key, ...args),
+    ),
+    removeItem: whileSaving((key, ...args) =>
+      isCommittingMigration && key === 'persist:root'
+        ? Promise.reject(new Error('Migration receipt not committed'))
+        : safeStorage.removeItem(key, ...args),
+    ),
+  };
+  const pauseSavingAfterFailedLoad = () => (next) => (action) => {
+    // An unrelated request to resume persistence must not bypass the gate.
+    if (action.type === PERSIST && isCommittingMigration) return action;
+    if (action.type === REHYDRATE && action.err) {
+      isSavingPaused = true;
+      next({ type: PAUSE });
+    }
+    return next(action);
+  };
 
   let enhancer;
   const sagaMiddleware = createSagaMiddleware();
@@ -453,13 +550,13 @@ export default function configureStore(options = {}) {
       window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ || compose;
     enhancer = composeEnhancers(
       applyAppStateListener(),
-      applyMiddleware(invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(pauseSavingAfterFailedLoad, invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
       // devTools(),
     );
   } else {
     enhancer = compose(
       applyAppStateListener(),
-      applyMiddleware(networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(pauseSavingAfterFailedLoad, networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
     );
   }
 
@@ -508,6 +605,15 @@ export default function configureStore(options = {}) {
     transforms: [myTransform],
     getStoredState: getStoredStateMigrateV4(v4Config),
   };
+
+  // Only the state this app saved is ours to remove. The v5 list has every
+  // slice of the v4 list and those added later, like the theme.
+  const legacyStateKeys = new Set([
+    `persist:${v5Config.key}`,
+    ...v5Config.whitelist.map((slice) => `reduxPersist:${slice}`),
+  ]);
+  const findLegacyPersistedKeys = (keys) =>
+    keys.filter((key) => legacyStateKeys.has(key));
 
   const migirationToAppV4 = {
     0: (state) => {
@@ -558,22 +664,22 @@ export default function configureStore(options = {}) {
     },
   };
 
-  let migrationResult = null;
-  let migrationReadOnly = false;
-  const keepFilesForNextLaunch = () => {
-    if (migrationReadOnly) return;
-    migrationReadOnly = true;
-    persistor.pause();
-    Alert.alert(
-      'Saved data is read-only',
-      'Startup could not verify your saved data. Changes will not be saved this session. Restart the app to retry; do not clear its data.',
-    );
-  };
-  const readOnlyError = () => new Error('saved data is read-only until restart');
+  let migrationResult = { source: 'empty', state: undefined };
 
+  const trackStartupRead = (read) => async (config) => {
+    try {
+      return await read(config);
+    } finally {
+      startupReadSettled = true;
+      onStartupReadSettled();
+    }
+  };
   const persistConfig = {
     key: 'root',
-    timeout: 15000, // https://github.com/rt2zz/redux-persist/issues/717
+    // The loader is shown until then. After it nothing is saved in this
+    // session, so a slow device gets plenty of time.
+    // https://github.com/rt2zz/redux-persist/issues/717
+    timeout: 60000,
     stateReconciler: autoMergeLevel2,
     version: 1,
     whitelist: [
@@ -602,43 +708,124 @@ export default function configureStore(options = {}) {
       'i18n',
       'theme',
     ],
-    storage: {
-      ...fileStorage,
-      setItem: (key, ...args) => {
-        // pause() cannot withdraw writes already queued before the timeout.
-        if (migrationReadOnly || (key === 'persist:root' && !migrationResult)) {
-          return Promise.reject(readOnlyError());
-        }
-        return fileStorage.setItem(key, ...args);
-      },
-      ...(typeof fileStorage.removeItem === 'function' && {
-        removeItem: (key, ...args) =>
-          migrationReadOnly ? Promise.reject(readOnlyError()) : fileStorage.removeItem(key, ...args),
-      }),
-    },
+    storage: fileStorage,
+    // fileStorage does this itself, only when it really writes the file. The
+    // stored format is the default one.
+    serialize: false,
     transforms: [myTransform],
-    getStoredState: getStoredStateMigrateToFileSystemStorage(
-      v5Config,
-      v4Config,
-      {
-        fileSystem,
-        toPersistedForm: (state) => toPersistedForm(persistConfig, state),
-        onResult: (result) => {
-          migrationResult = result || { source: 'empty', state: undefined };
-          if (migrationResult.baselineUnavailable) keepFilesForNextLaunch();
+    getStoredState: trackStartupRead(
+      getStoredStateMigrateToFileSystemStorage(
+        v5Config,
+        v4Config,
+        {
+          fileSystem,
+          toPersistedForm: (state) => toPersistedForm(persistConfig, state),
+          onResult: (result) => {
+            migrationResult = result || { source: 'empty', state: undefined };
+            if (migrationResult.baselineUnavailable) {
+              // Reuse the existing read-only fence before REHYDRATE can save.
+              isSavingPaused = true;
+              store.dispatch({ type: PAUSE });
+            } else if (!isSavingPaused && migrationResult.baselinePatch) {
+              const patch = migrationResult.baselinePatch;
+              // A scalar-only retry has its existing default/baseline
+              // comparison fallback. Retained collections need a durable
+              // replay receipt before the user may save a clear or removal.
+              if ((patch.v5Written || []).length ||
+                Object.keys(patch.v4HistoryWritten || {}).length) {
+                isCommittingMigration = true;
+                store.dispatch({ type: PAUSE });
+              }
+            }
+          },
         },
-      },
+      ),
     ),
     migrate: createMigrate(migirationToAppV4, {
       debug: process.env.NODE_ENV !== 'production',
     }),
     debug: process.env.NODE_ENV !== 'production',
   };
-  const persistedReducer = persistReducer(persistConfig, rootReducer);
+  const persistedReducer = persistReducer(persistConfig, (state, action) =>
+    action.type === SAVE_STATE
+      ? { ...state }
+      : markEntitiesToSave(state, rootReducer(state, action)),
+  );
   const store = createStore(persistedReducer, undefined, enhancer);
   if (runSagas) {
     sagaMiddleware.run(rootSaga);
   }
+
+  // The state of this session, with a login made in it, takes the place of
+  // everything the next start would load. That includes what an older version
+  // left in AsyncStorage: a reset must not bring back an old login. The file
+  // goes last, so that a reset that was interrupted is offered again.
+  const resetSavedState = async () => {
+    if (!isSavingPaused) {
+      return;
+    }
+    // A timeout does not cancel the native read. Nothing may be deleted
+    // while that load still owns the storage queue. The next start may be as
+    // slow, so the reset is offered again as soon as it can be done.
+    if (!startupReadSettled) {
+      onStartupReadSettled = showLoadError;
+      showAlert(i18n.savedStateReset, i18n.savedStateResetError);
+      return;
+    }
+    if (migrationResult.baselineUnavailable) {
+      showLoadError();
+      return;
+    }
+    isSavingPaused = false;
+    const stateKey = `persist:${persistConfig.key}`;
+    try {
+      await removeAsyncStorageKeys(
+        legacyStorage,
+        findLegacyPersistedKeys(await getAllLegacyKeys(legacyStorage)),
+      );
+      await fileStorage.removeItem(stateKey);
+      // This only ends the pause. After persistor.persist(), redux-persist
+      // would wait for another load and report after `timeout` that it failed,
+      // which pauses saving again.
+      store.dispatch({ type: PERSIST, register() {}, rehydrate() {} });
+      store.dispatch({ type: SAVE_STATE });
+      await persistor.flush();
+      // redux-persist does not tell when a write failed.
+      if (!(await fileStorage.getItem(stateKey))) {
+        throw new Error('the state was not saved');
+      }
+    } catch (_err) {
+      isSavingPaused = true;
+      persistor.pause();
+      showAlert(i18n.savedStateReset, i18n.savedStateResetError);
+    }
+  };
+
+  // The buttons change places, so that a double tap on the first one does not
+  // confirm the reset.
+  const showLoadError = () =>
+    showAlert(
+      i18n.savedStateLoadError,
+      i18n.savedStateLoadErrorInfo,
+      migrationResult.baselineUnavailable
+        ? [{ text: i18n.ok }]
+        : [
+            {
+              text: i18n.savedStateReset,
+              style: 'destructive',
+              onPress: () =>
+                showAlert(i18n.savedStateReset, i18n.savedStateResetConfirm, [
+                  { text: i18n.cancel, style: 'cancel' },
+                  {
+                    text: i18n.savedStateReset,
+                    style: 'destructive',
+                    onPress: resetSavedState,
+                  },
+                ]),
+            },
+            { text: i18n.ok },
+          ],
+    );
 
   let resolveLegacyCleanup;
   const legacyCleanupPromise = new Promise((resolve) => {
@@ -646,11 +833,11 @@ export default function configureStore(options = {}) {
   });
 
   const verifyAndClearLegacyStorage = async () => {
+    const committing = isCommittingMigration;
+    let receiptCommitted = false;
     try {
-      // A redux-persist timeout can dispatch REHYDRATE before the native
-      // reads finish. Never let a late result reopen this session for writes.
-      if (!migrationResult || migrationReadOnly) {
-        keepFilesForNextLaunch();
+      if (isSavingPaused) {
+        showLoadError();
         return false;
       }
       const pendingKeys = migrationResult.pendingKeys || [];
@@ -692,26 +879,66 @@ export default function configureStore(options = {}) {
       const expectedState = needsVerify ? store.getState() : null;
       let verification = EMPTY_VERIFICATION;
       if (canVerifyRoot && needsVerify) {
-        await persistor.flush();
+        if (committing) {
+          if (migrationResult.cleanupBlocked) return false;
+          // Build from the verified incoming migration, not mutable Redux
+          // state: even a synchronous subscriber may have cleared history.
+          const raw = await toPersistedRecord(persistConfig, migrationResult.state);
+          const written = baselinePatch.v4HistoryWritten || {};
+          const allIdsPresent = Object.keys(written).every((slice) => {
+            const items = JSON.parse(raw[slice] || '{}').items || [];
+            return written[slice].every((id) => items.some((item) => String(item) === String(id)));
+          });
+          if (!allIdsPresent) return false;
+          raw._persist = JSON.stringify({
+            version: persistConfig.version,
+            rehydrated: true,
+          });
+          const text = JSON.stringify(raw);
+          const key = `persist:${persistConfig.key}`;
+          // This one immutable migration snapshot bypasses the ordinary root
+          // gate. A string write is not automatically retried by safeStorage.
+          await safeStorage.setItem(key, text);
+          if ((await safeStorage.getItem(key)) !== text) return false;
+        } else {
+          await persistor.flush();
+        }
         verification = await verifyPersistedRoot(
           fileStorage,
           persistConfig,
           migrationResult,
-          expectedState,
+          committing ? await toPersistedForm(persistConfig, migrationResult.state) : expectedState,
         );
         const verifiedBaselinePatch = filterVerifiedBaselinePatch(
           baselinePatch,
           verification,
         );
+        if (committing &&
+          JSON.stringify(verifiedBaselinePatch) !== JSON.stringify(baselinePatch)) {
+          return false;
+        }
         if (verifiedBaselinePatch) {
           try {
             await applyMigrationBaselinePatch(
               fileStorage,
               verifiedBaselinePatch,
             );
-          } catch (_err) {
-            // A retry has not been receipted. Do not confirm or clean its sources.
-            return false;
+            receiptCommitted = true;
+          } catch (err) {
+            if (committing) {
+              // The root was saved but the new replay receipt was not verified.
+              return false;
+            }
+            if (err instanceof MigrationBaselineReadError) {
+              // An unreadable receipt must never authorize legacy cleanup.
+              migrationResult.baselineUnavailable = true;
+              isSavingPaused = true;
+              store.dispatch({ type: PAUSE });
+              showLoadError();
+              return false;
+            }
+            // Preserve the original scalar-only write-failure fallback. A
+            // local scalar edit is compared to the defaults on a future boot.
           }
         }
         const verifiedMigratedKeys = migratedKeys.filter((key) =>
@@ -735,7 +962,7 @@ export default function configureStore(options = {}) {
         }
       }
 
-      if (pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
+      if (!committing && pendingKeys.length && !migrationResult.cleanupBlocked && expectedState) {
         try {
           await persistor.flush();
         } catch (_err) {
@@ -807,12 +1034,48 @@ export default function configureStore(options = {}) {
     } catch (_e) {
       return false;
     } finally {
+      if (committing) {
+        isCommittingMigration = false;
+        if (receiptCommitted && !isSavingPaused) {
+          // The receipt now covers the saved migration. Replay the actual
+          // current store, including any edits made while it was held.
+          store.dispatch({ type: PERSIST, register() {}, rehydrate() {} });
+          store.dispatch({ type: SAVE_STATE });
+          try {
+            await persistor.flush();
+          } catch (_err) {
+            // Ordinary save failures retain the last complete root.
+          }
+        } else if (!isSavingPaused) {
+          migrationResult.baselineUnavailable = true;
+          isSavingPaused = true;
+          store.dispatch({ type: PAUSE });
+          showLoadError();
+        }
+      }
       resolveLegacyCleanup(true);
     }
   };
 
   const persistor = persistStore(store, undefined, verifyAndClearLegacyStorage);
   persistor.legacyCleanupPromise = legacyCleanupPromise;
+  // redux-persist hands the state over at once, but fileStorage may hold it
+  // back for a moment.
+  const handOverState = persistor.flush;
+  persistor.flush = async () => {
+    const handedOver = handOverState();
+    await fileStorage.flush();
+    return handedOver;
+  };
+  // Android can kill the app any time after it left the screen, and runs no JS
+  // timers until it comes back.
+  AppState.addEventListener('change', (nextAppState) => {
+    if (nextAppState !== 'active') {
+      // After the listeners that follow, which can still change the state: the
+      // novel reader saves the place on the page.
+      Promise.resolve().then(() => persistor.flush());
+    }
+  });
   if (module.hot) {
     // eslint-disable-next-line global-require
     const nextRootReducer = require('../reducers');

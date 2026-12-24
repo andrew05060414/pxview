@@ -133,6 +133,8 @@ class UgoiraView extends Component {
             height,
           }}
           resizeMode={resizeMode}
+          // Android fades every new source in over 300 ms, longer than a frame.
+          fadeDuration={0}
         />
       </View>
     );

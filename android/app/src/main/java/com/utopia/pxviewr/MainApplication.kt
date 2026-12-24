@@ -8,6 +8,7 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.utopia.pxviewr.EventTransport.EventTransportPackage
 import com.utopia.pxviewr.FilePicker.PXFilePickerPackage
+import com.utopia.pxviewr.Fresco.PXFrescoPackage
 import com.utopia.pxviewr.SystemBars.SystemBarsPackage
 
 class MainApplication : Application(), ReactApplication {
@@ -19,6 +20,7 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           add(SystemBarsPackage())
           add(PXFilePickerPackage())
+          add(PXFrescoPackage())
           add(EventTransportPackage())
         },
     )

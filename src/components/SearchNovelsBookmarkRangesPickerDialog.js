@@ -5,6 +5,9 @@ import { connectLocalization } from './Localization';
 import SingleChoiceDialog from './SingleChoiceDialog';
 import * as searchNovelsBookmarkRangesActionCreators from '../common/actions/searchNovelsBookmarkRanges';
 
+// The only choice left when the ranges could not be loaded.
+const allRanges = [{ bookmark_num_min: '*', bookmark_num_max: '*' }];
+
 class SearchNovelsBookmarkRangesPickerDialog extends Component {
   componentDidMount() {
     const {
@@ -60,7 +63,9 @@ class SearchNovelsBookmarkRangesPickerDialog extends Component {
     return (
       <SingleChoiceDialog
         title={i18n.searchLikes}
-        items={this.mapItemsOptions(searchNovelsBookmarkRanges.items)}
+        items={this.mapItemsOptions(
+          searchNovelsBookmarkRanges.items || allRanges,
+        )}
         visible
         scrollable
         selectedItemValue={selectedItemValue}

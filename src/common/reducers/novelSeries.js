@@ -22,6 +22,7 @@ export default function novelSeries(state = {}, action) {
         [action.payload.seriesId]: {
           ...state[action.payload.seriesId],
           loading: true,
+          error: false,
         },
       };
     case NOVEL_SERIES.SUCCESS:
@@ -53,6 +54,7 @@ export default function novelSeries(state = {}, action) {
           ...state[action.payload.seriesId],
           loading: false,
           loaded: true,
+          error: true,
         },
       };
     default:

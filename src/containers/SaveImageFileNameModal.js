@@ -1,5 +1,5 @@
 import React, { Component } from 'react';
-import { View, StyleSheet, BackHandler } from 'react-native';
+import { View, StyleSheet, BackHandler, Platform } from 'react-native';
 import { connect } from 'react-redux';
 import { Portal, Dialog, Switch, Button, Text } from 'react-native-paper';
 import { connectLocalization } from '../components/Localization';
@@ -143,20 +143,25 @@ class SaveImageFileNameModal extends Component {
     const {
       selectedFileNameUserFolder,
       selectedFileNameWork,
-      isCreateFolderForUser,
     } = this.state;
+    // iOS lets the app only add photos, not sort them into albums
+    const canCreateFolder = Platform.OS !== 'ios';
+    const isCreateFolderForUser =
+      canCreateFolder && this.state.isCreateFolderForUser;
     return (
       <Dialog dismissable visible onDismiss={this.handleOnModalClose}>
         <Dialog.Title>{i18n.saveImageFileName}</Dialog.Title>
         <Dialog.Content>
           <View>
-            <View style={styles.row}>
-              <Text>{i18n.saveImageCreateFolderForUser}</Text>
-              <Switch
-                value={isCreateFolderForUser}
-                onValueChange={this.handleOnChangeIsCreateFolderForUser}
-              />
-            </View>
+            {canCreateFolder && (
+              <View style={styles.row}>
+                <Text>{i18n.saveImageCreateFolderForUser}</Text>
+                <Switch
+                  value={isCreateFolderForUser}
+                  onValueChange={this.handleOnChangeIsCreateFolderForUser}
+                />
+              </View>
+            )}
             <View style={styles.form}>
               {isCreateFolderForUser && (
                 <View style={styles.dropdownContainer}>

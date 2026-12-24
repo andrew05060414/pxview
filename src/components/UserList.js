@@ -2,19 +2,21 @@ import React, { Component, forwardRef } from 'react';
 import {
   StyleSheet,
   View,
-  FlatList,
   RefreshControl,
   useWindowDimensions,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Text, useTheme } from 'react-native-paper';
 import Loader from './Loader';
+import LoadFailedView from './LoadFailedView';
+import PagedFlatList from './PagedFlatList';
 import PXTouchable from './PXTouchable';
 import PXThumbnailTouchable from './PXThumbnailTouchable';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
 import IllustItem from './IllustItem';
 import NovelItem from './NovelItem';
 import { SCREENS } from '../common/constants';
+import { useFirstPageCount } from '../common/hooks';
 
 const AVATAR_SIZE = 50;
 const PREVIEW_COLUMNS = 3;
@@ -49,9 +51,6 @@ const styles = StyleSheet.create({
     bottom: 10,
     flex: 1,
     width: AVATAR_SIZE,
-  },
-  footer: {
-    marginBottom: 20,
   },
 });
 
@@ -116,15 +115,12 @@ class UserList extends Component {
     );
   };
 
-  renderFooter = () => {
+  renderEmpty = () => {
     const {
-      userList: { nextUrl },
+      userList: { loading, error },
+      onRefresh,
     } = this.props;
-    return nextUrl ? (
-      <View style={styles.footer}>
-        <Loader />
-      </View>
-    ) : null;
+    return error && !loading ? <LoadFailedView onRetry={onRefresh} /> : null;
   };
 
   handleOnPressIllustPreview = (illusts, index) => {
@@ -150,28 +146,33 @@ class UserList extends Component {
 
   render() {
     const {
-      userList: { items, loading, loaded, refreshing },
+      userList,
       loadMoreItems,
       onRefresh,
       theme,
       innerRef,
       windowWidth,
+      firstPageCount,
     } = this.props;
+    const { items, loading, loaded, refreshing } = userList;
+    const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
         style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
-        {!loaded && loading && <Loader />}
-        {items && items.length ? (
-          <FlatList
-            ref={innerRef}
-            data={items}
+        {isInitialLoading && <Loader />}
+        {!isInitialLoading ? (
+          <PagedFlatList
+            key={firstPageCount}
+            innerRef={innerRef}
+            page={userList}
+            data={items || []}
             extraData={windowWidth}
             keyExtractor={(item) => item.user.id.toString()}
             renderItem={this.renderItem}
             onEndReachedThreshold={0.1}
-            onEndReached={loadMoreItems}
-            ListFooterComponent={this.renderFooter}
+            loadMoreItems={loadMoreItems}
+            ListEmptyComponent={this.renderEmpty}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }
@@ -186,6 +187,7 @@ export default forwardRef((props, ref) => {
   const navigation = useNavigation();
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
+  const firstPageCount = useFirstPageCount(props.userList.loaded);
   return (
     // eslint-disable-next-line react/jsx-props-no-spreading
     <UserList
@@ -193,6 +195,7 @@ export default forwardRef((props, ref) => {
       navigation={navigation}
       theme={theme}
       windowWidth={windowWidth}
+      firstPageCount={firstPageCount}
       innerRef={ref}
     />
   );

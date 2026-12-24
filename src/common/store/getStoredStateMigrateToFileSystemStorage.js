@@ -617,27 +617,35 @@ export async function writeConfirmedLegacyKeys(storage, keys) {
   );
 }
 
+export class MigrationBaselineReadError extends Error {}
+
 export async function readMigrationBaseline(storage) {
-  const raw = await callStorageMethod(storage, 'getItem', LEGACY_BASELINE_KEY);
-  // null/undefined means missing. Empty/truncated text and failed reads do not.
-  if (raw == null) return null;
-  const baseline = JSON.parse(raw);
-  const ids = isPlainRecord(baseline) && baseline[BASELINE_V4_HISTORY_WRITTEN];
-  const validIds = (values) =>
-    Array.isArray(values) &&
-    values.every((id) => typeof id === 'string' || Number.isFinite(id));
-  if (
-    !isPlainRecord(baseline) ||
-    (ids !== undefined &&
-      (!isPlainRecord(ids) || !Object.values(ids).every(validIds))) ||
-    [BASELINE_V5_KEYS, BASELINE_V5_WRITTEN].some(
-      (key) => baseline[key] !== undefined &&
-        !(Array.isArray(baseline[key]) && baseline[key].every((s) => typeof s === 'string')),
-    )
-  ) {
-    throw new Error('invalid legacy migration baseline');
+  try {
+    const raw = await callStorageMethod(storage, 'getItem', LEGACY_BASELINE_KEY);
+    // null/undefined means missing. Empty/truncated text and failed reads do not.
+    if (raw == null) return null;
+    const baseline = JSON.parse(raw);
+    const ids = isPlainRecord(baseline) && baseline[BASELINE_V4_HISTORY_WRITTEN];
+    const validIds = (values) =>
+      Array.isArray(values) &&
+      values.every((id) => typeof id === 'string' || Number.isFinite(id));
+    if (
+      !isPlainRecord(baseline) ||
+      (ids !== undefined &&
+        (!isPlainRecord(ids) || !Object.values(ids).every(validIds))) ||
+      [BASELINE_V5_KEYS, BASELINE_V5_WRITTEN].some(
+        (key) => baseline[key] !== undefined &&
+          !(Array.isArray(baseline[key]) && baseline[key].every((s) => typeof s === 'string')),
+      )
+    ) {
+      throw new Error('invalid legacy migration baseline');
+    }
+    return baseline;
+  } catch (_err) {
+    // Distinguish a failed read from a genuinely absent receipt or a later
+    // failed write, so the scalar-only fallback can remain conservative.
+    throw new MigrationBaselineReadError('legacy migration baseline could not be read');
   }
-  return baseline;
 }
 
 export async function writeMigrationBaseline(storage, baseline) {
@@ -858,6 +866,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
 
     const finish = async (source, state) => {
       let cleanupBlocked = !markerReadable || !historyQuarantineReadable;
+      let baselineUnavailable = false;
       if (historyQuarantineChanged) {
         try {
           await writeVerifiedJson(
@@ -943,7 +952,13 @@ export default function getStoredStateMigrateToFileSystemStorage(
               await writeMigrationBaseline(markerStorage, initialBaseline);
             }
           } catch (_err) {
-            // Leave baseline absent if persistence fails; never fabricate later.
+            // The existing scalar-only missing-baseline fallback preserves
+            // edits by comparing with defaults. Retained history has no such
+            // fallback: a subsequent clear would replay imported IDs.
+            if (initialV4HistoryWritten && Object.keys(initialV4HistoryWritten).length) {
+              cleanupBlocked = true;
+              baselineUnavailable = true;
+            }
           }
         }
       }
@@ -955,6 +970,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           markerKeys,
           migratedKeys,
           cleanupBlocked,
+          baselineUnavailable,
           baselinePatch,
           v5SliceKeys,
         });
@@ -1239,7 +1255,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
         );
       }
     } catch (_err) {
-      fileStoreExists = false;
+      // Not known: the read below tells whether there is a file.
+      fileStoreExists = true;
     }
 
     try {
@@ -1310,15 +1327,27 @@ export default function getStoredStateMigrateToFileSystemStorage(
     historyQuarantineChanged =
       historyQuarantineReadable && fallbackHistoryKeys.length > 0;
 
+    let brokenFileError = null;
     if (fileStoreExists) {
+      // Not in the `try`: a file that cannot be read now is not a broken one,
+      // so nothing may take its place.
+      const text = await callStorageMethod(
+        markerStorage,
+        'getItem',
+        `persist:${currentConfig.key}`,
+      );
       try {
-        const fileState = await getStoredState(currentConfig);
+        const fileState = await getStoredState({
+          ...currentConfig,
+          storage: { getItem: async () => text },
+        });
         if (hasRestorableState(fileState)) {
           const state = await retryPending(fileState);
           return finish('filesystem', state);
         }
-      } catch (_err) {
-        // Fall back to legacy AsyncStorage stores when file storage is unreadable.
+      } catch (err) {
+        // Fall back to legacy AsyncStorage stores when the file is broken.
+        brokenFileError = err;
       }
     }
 
@@ -1403,6 +1432,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
       failed.add(v4Prefix);
     }
 
+    if (brokenFileError) {
+      // Not a first start: the user decides whether the file is given up.
+      throw brokenFileError;
+    }
     return finish('empty', undefined);
   };
 }

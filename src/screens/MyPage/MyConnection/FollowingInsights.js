@@ -11,6 +11,7 @@ import {
   Divider,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import {
@@ -247,7 +248,7 @@ const FollowingInsights = ({ navigation }) => {
           title={
             authorList.length === 0
               ? i18n.followingInsightsEmpty
-              : i18n.noResults
+              : i18n.noSearchResult
           }
         />
       ) : (
@@ -256,6 +257,7 @@ const FollowingInsights = ({ navigation }) => {
           keyExtractor={(item) => item.id}
           renderItem={renderAuthorItem}
           ItemSeparatorComponent={Divider}
+          ListFooterComponent={BottomInset}
         />
       )}
     </View>

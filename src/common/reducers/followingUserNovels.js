@@ -38,7 +38,6 @@ export default function followingUserNovels(state = initState, action) {
       return {
         ...state,
         loading: false,
-        loaded: false,
         error: true,
         refreshing: false,
       };

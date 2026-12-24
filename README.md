@@ -48,7 +48,7 @@ As of **v6.0.0**, this fork runs on the modern **React Native 0.87.1 New Archite
 
 - Dependency upgrade assessment (historical M6 context): [`docs/2026-09-29-dependency-upgrade-assessment-zh.md`](./docs/2026-09-29-dependency-upgrade-assessment-zh.md)
 - Repo build scripts: [`scripts/`](./scripts)
-- CI workflows: [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (Jest + Android Release APK + iOS Simulator) and [`.github/workflows/android-release.yml`](./.github/workflows/android-release.yml)
+- CI workflows: [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (Jest + Android Release APK + iOS Simulator + unsigned iOS IPA) and [`.github/workflows/android-release.yml`](./.github/workflows/android-release.yml)
 
 ## Getting Started
 
@@ -65,6 +65,7 @@ Toolchain requirements: **Node 24** (`>= 22.11.0`), **JDK 21**, Android SDK (`co
 	- [Tests] `$ npm test` or `$ npm run test:gate`
 	- [Android] `$ npm run android`, or `scripts/build-android-release.ps1` / `scripts/build-android-release.sh`
 	- [iOS] `$ npm run ios`, or `sh ./scripts/build-ios-release.sh`
+	- [iOS device] `sh ./scripts/build-ios-ipa.sh` builds an unsigned `.ipa` (CI uploads it as `pxviewr-ios-unsigned-ipa`). Install it with a tool that signs it with your own Apple ID, such as Sideloadly or AltStore; with a free Apple ID it has to be signed again every 7 days.
 
 ## Application Architecture
 - [redux](https://github.com/reactjs/redux) is a predictable state container for JavaScript apps, 

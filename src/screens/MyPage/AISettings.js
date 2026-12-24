@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { ScrollView, View, Alert, StyleSheet } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { Button, TextInput, useTheme } from 'react-native-paper';
+import BottomInset from '../../components/BottomInset';
 import { connectLocalization } from '../../components/Localization';
 import { setAiSettings } from '../../common/actions/aiSettings';
+import { isBackendUrlAllowed } from '../../common/helpers/backendUrl';
 import { sendChatRequest } from '../../common/helpers/llmClient';
 import { globalStyleVariables } from '../../styles';
 
@@ -32,9 +34,14 @@ const AISettings = ({ i18n }) => {
   const [isTesting, setTesting] = useState(false);
 
   const handleOnPressSave = () => {
+    const url = baseUrl.trim();
+    if (url && !isBackendUrlAllowed(url)) {
+      Alert.alert(i18n.aiSettingsTitle, i18n.backendUrlNotAllowed);
+      return;
+    }
     dispatch(
       setAiSettings({
-        baseUrl: baseUrl.trim(),
+        baseUrl: url,
         model: model.trim(),
         apiKey: apiKey.trim(),
         maxBatchSize: Math.max(1, parseInt(maxBatchSize, 10) || 40),
@@ -67,6 +74,7 @@ const AISettings = ({ i18n }) => {
 
   return (
     <ScrollView
+      automaticallyAdjustKeyboardInsets
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <TextInput
@@ -121,6 +129,7 @@ const AISettings = ({ i18n }) => {
           {i18n.save}
         </Button>
       </View>
+      <BottomInset />
     </ScrollView>
   );
 };

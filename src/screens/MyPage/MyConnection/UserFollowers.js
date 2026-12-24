@@ -28,7 +28,12 @@ class UserFollowers extends Component {
 
   render() {
     const { userFollowers, items, i18n } = this.props;
-    if (userFollowers && userFollowers.loaded && (!items || !items.length)) {
+    if (
+      userFollowers &&
+      userFollowers.loaded &&
+      !userFollowers.nextUrl &&
+      (!items || !items.length)
+    ) {
       return (
         <EmptyStateView
           iconName="users"

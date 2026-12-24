@@ -75,7 +75,10 @@ const isStaleUserAction = (state, action) => {
 export default function bookmarkLibrary(state = initState, action) {
   switch (action.type) {
     case AUTH_LOGOUT.SUCCESS:
-      return initState;
+      return state.ownerUserId &&
+        state.ownerUserId === action.payload?.expiredUserId
+        ? { ...state, syncing: false, cancelRequested: false }
+        : initState;
     case AUTH_LOGIN.SUCCESS: {
       const nextUserId =
         action.payload?.user?.id != null ? String(action.payload.user.id) : null;
@@ -114,7 +117,11 @@ export default function bookmarkLibrary(state = initState, action) {
         action.payload?.auth?.user?.id != null
           ? String(action.payload.auth.user.id)
           : null;
-      if (hasAuthInPayload && !authUserId) {
+      const isKeptForNextLogin =
+        incoming?.ownerUserId != null &&
+        String(incoming.ownerUserId) ===
+          String(action.payload.auth?.lastUserId);
+      if (hasAuthInPayload && !authUserId && !isKeptForNextLogin) {
         return initState;
       }
       if (!incoming) {

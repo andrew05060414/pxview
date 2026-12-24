@@ -5,10 +5,10 @@ import {
   TouchableWithoutFeedback,
   Animated,
   ScrollView,
-  Linking,
 } from 'react-native';
 import { connect } from 'react-redux';
 import { withTheme, Text } from 'react-native-paper';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import moment from 'moment';
 import HtmlView from 'react-native-htmlview';
 import Icon from 'react-native-vector-icons/FontAwesome';
@@ -18,6 +18,7 @@ import NovelSeries from '../screens/Shared/NovelSeries';
 import RelatedIllusts from '../screens/Shared/RelatedIllusts';
 import FollowButtonContainer from '../containers/FollowButtonContainer';
 import { connectLocalization } from './Localization';
+import BottomInset from './BottomInset';
 import Tags from './Tags';
 import PXTouchable from './PXTouchable';
 import PXThumbnail from './PXThumbnail';
@@ -25,6 +26,7 @@ import TagBottomSheet from './TagBottomSheet';
 import withWindowWidth from './withWindowWidth';
 import * as searchHistoryActionCreators from '../common/actions/searchHistory';
 import { makeGetTagsWithStatus } from '../common/selectors';
+import openLink from '../common/helpers/openLink';
 import { SEARCH_TYPES, SCREENS } from '../common/constants';
 import { globalStyleVariables } from '../styles';
 
@@ -90,6 +92,8 @@ const styles = StyleSheet.create({
 });
 
 class DetailInfoModal extends Component {
+  static contextType = SafeAreaInsetsContext;
+
   static defaultProps = {
     duration: 300,
     height: null,
@@ -128,7 +132,7 @@ class DetailInfoModal extends Component {
     return Math.floor(
       (resolvedWindowHeight -
         globalStyleVariables.APPBAR_HEIGHT -
-        globalStyleVariables.STATUSBAR_HEIGHT) *
+        globalStyleVariables.getStatusBarHeight(this.context)) *
         0.6,
     );
   };
@@ -168,25 +172,19 @@ class DetailInfoModal extends Component {
   };
 
   handleOnPressLink = (url) => {
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (!supported) {
-          return null;
-        }
-        return Linking.openURL(url);
-      })
-      .catch((err) => err);
+    openLink(url);
   };
 
   handleOnPressTag = (tag) => {
     const {
       addSearchHistory,
       navigation: { push },
+      item,
     } = this.props;
     addSearchHistory(tag);
     push(SCREENS.SearchResult, {
       word: tag,
-      searchType: SEARCH_TYPES.ILLUST,
+      searchType: item.text_length ? SEARCH_TYPES.NOVEL : SEARCH_TYPES.ILLUST,
     });
   };
 
@@ -360,6 +358,7 @@ class DetailInfoModal extends Component {
                   />
                 </View>
               )}
+              <BottomInset />
             </ScrollView>
           </Animated.View>
         </View>

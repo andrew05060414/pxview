@@ -12,6 +12,7 @@ import {
   Subheading,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import {
@@ -63,6 +64,10 @@ const styles = StyleSheet.create({
   chip: {
     marginRight: 6,
   },
+  aiFilters: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
   resultHeader: {
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -83,6 +88,8 @@ const CollectionSearchSection = ({ navigation }) => {
   const [minBookmarks, setMinBookmarks] = useState(null);
   const [sort, setSort] = useState('newest');
   const [selectedCategory, setSelectedCategory] = useState('all');
+  // Only the AI sets these.
+  const [moreFilters, setMoreFilters] = useState({});
   const [isAiSearching, setAiSearching] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
 
@@ -95,6 +102,7 @@ const CollectionSearchSection = ({ navigation }) => {
       minBookmarks,
       sort,
       category: selectedCategory,
+      ...moreFilters,
     };
     return searchBookmarksLocally(
       items,
@@ -110,6 +118,7 @@ const CollectionSearchSection = ({ navigation }) => {
     minBookmarks,
     sort,
     selectedCategory,
+    moreFilters,
     classifications.items,
   ]);
 
@@ -130,13 +139,20 @@ const CollectionSearchSection = ({ navigation }) => {
       const filter = extractJsonContent(response);
 
       if (filter) {
-        if (filter.query) setQuery(filter.query);
-        if (filter.type) setType(filter.type);
-        if (filter.restrict) setRestrict(filter.restrict);
-        if (typeof filter.minBookmarks === 'number')
-          setMinBookmarks(filter.minBookmarks);
-        if (filter.sort) setSort(filter.sort);
-        if (filter.category) setSelectedCategory(filter.category);
+        // What the answer leaves out is not wanted, also not the sentence
+        // itself as a keyword.
+        const { year, minTextLength, maxTextLength } = filter;
+        setQuery(filter.query || '');
+        setType(filter.type || 'all');
+        setRestrict(filter.restrict || 'all');
+        setMinBookmarks(filter.minBookmarks || null);
+        setSort(filter.sort || 'newest');
+        setSelectedCategory(filter.category || 'all');
+        setMoreFilters({
+          year: year || undefined,
+          minTextLength: minTextLength || undefined,
+          maxTextLength: maxTextLength || undefined,
+        });
         setShowFilters(true);
       }
     } catch (err) {
@@ -148,6 +164,23 @@ const CollectionSearchSection = ({ navigation }) => {
       setAiSearching(false);
     }
   };
+
+  const aiFilters = [
+    selectedCategory !== 'all' && {
+      label: selectedCategory,
+      clear: () => setSelectedCategory('all'),
+    },
+    ...Object.keys(moreFilters)
+      .filter((name) => moreFilters[name])
+      .map((name) => ({
+        label: {
+          year: `${moreFilters.year}`,
+          minTextLength: `≥ ${moreFilters.minTextLength}字`,
+          maxTextLength: `≤ ${moreFilters.maxTextLength}字`,
+        }[name],
+        clear: () => setMoreFilters({ ...moreFilters, [name]: undefined }),
+      })),
+  ].filter(Boolean);
 
   const handleOnPressItem = (item) => {
     if (!navigation) return;
@@ -325,7 +358,7 @@ const CollectionSearchSection = ({ navigation }) => {
           </View>
 
           <View style={styles.chipRow}>
-            <Caption style={styles.chipLabel}>{i18n.sort}:</Caption>
+            <Caption style={styles.chipLabel}>{i18n.searchOrder}:</Caption>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -364,6 +397,21 @@ const CollectionSearchSection = ({ navigation }) => {
         </Card>
       )}
 
+      {aiFilters.length > 0 && (
+        <View style={[styles.filtersContainer, styles.aiFilters]}>
+          {aiFilters.map(({ label, clear }) => (
+            <Chip
+              key={label}
+              style={styles.chip}
+              onPress={clear}
+              onClose={clear}
+            >
+              {label}
+            </Chip>
+          ))}
+        </View>
+      )}
+
       <View style={styles.resultHeader}>
         <Subheading>
           {i18n.formatString(
@@ -377,7 +425,7 @@ const CollectionSearchSection = ({ navigation }) => {
         <EmptyStateView
           iconName="search"
           iconType="font-awesome"
-          title={i18n.noResults}
+          title={i18n.noSearchResult}
         />
       ) : (
         <FlatList
@@ -385,6 +433,7 @@ const CollectionSearchSection = ({ navigation }) => {
           keyExtractor={(item) => getBookmarkItemKey(item)}
           renderItem={renderItem}
           ItemSeparatorComponent={Divider}
+          ListFooterComponent={BottomInset}
         />
       )}
     </View>

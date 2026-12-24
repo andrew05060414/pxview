@@ -9,6 +9,7 @@ import {
   Subheading,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
+import BottomInset from '../../../components/BottomInset';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
 import { filterByRule } from '../../../common/helpers/bookmarkRuleFilter';
@@ -69,7 +70,7 @@ const CollectionRulesSection = ({ navigation }) => {
         )}
       >
         {matched.length === 0 ? (
-          <List.Item title={i18n.noResults} />
+          <List.Item title={i18n.noSearchResult} />
         ) : (
           matched.map((work) => (
             <PXListItem
@@ -110,7 +111,7 @@ const CollectionRulesSection = ({ navigation }) => {
         <EmptyStateView
           iconName="filter"
           iconType="font-awesome"
-          title={i18n.noResults}
+          title={i18n.noSearchResult}
         />
       ) : (
         <FlatList
@@ -118,6 +119,7 @@ const CollectionRulesSection = ({ navigation }) => {
           keyExtractor={(r) => r.id}
           renderItem={renderRuleAccordion}
           ItemSeparatorComponent={Divider}
+          ListFooterComponent={BottomInset}
         />
       )}
     </View>

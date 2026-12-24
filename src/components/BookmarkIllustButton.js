@@ -1,6 +1,6 @@
 import PropTypes from 'prop-types';
 import React, { Component } from 'react';
-import { connect } from 'react-redux';
+import { connect, ReactReduxContext } from 'react-redux';
 import BookmarkButton from './BookmarkButton';
 import * as bookmarkIllustActionCreators from '../common/actions/bookmarkIllust';
 import * as modalActionCreators from '../common/actions/modal';
@@ -13,22 +13,30 @@ import {
 class BookmarkIllustButton extends Component {
   static propTypes = {
     item: PropTypes.object.isRequired,
-    loading: PropTypes.bool.isRequired,
     bookmarkIllust: PropTypes.func.isRequired,
     unbookmarkIllust: PropTypes.func.isRequired,
     openModal: PropTypes.func.isRequired,
     render: PropTypes.func,
   };
 
+  static contextType = ReactReduxContext;
+
+  // Read on press only: as a prop it would re-render the button of every
+  // mounted row whenever any work is liked.
+  isPending = () => {
+    const { item } = this.props;
+    const { store } = this.context;
+    return Boolean(store.getState().bookmarkIllust.pendingIds[item.id]);
+  };
+
   handleBookmarkAction = () => {
     const {
       item,
-      loading,
       bookmarkIllust,
       unbookmarkIllust,
       actionType,
     } = this.props;
-    if (!loading) {
+    if (!this.isPending()) {
       let bookmarkType;
       if (actionType === LIKE_BUTTON_ACTION_TYPES.PUBLIC_LIKE) {
         bookmarkType = BOOKMARK_TYPES.PUBLIC;
@@ -44,8 +52,8 @@ class BookmarkIllustButton extends Component {
   };
 
   handleOnPress = () => {
-    const { loading, actionType } = this.props;
-    if (loading) return;
+    const { actionType } = this.props;
+    if (this.isPending()) return;
     if (this.bookmarkButtonRef && this.bookmarkButtonRef.handleOnPress) {
       this.bookmarkButtonRef.handleOnPress();
     } else {
@@ -58,8 +66,8 @@ class BookmarkIllustButton extends Component {
   };
 
   handleOnLongPress = () => {
-    const { item, loading, openModal } = this.props;
-    if (!loading) {
+    const { item, openModal } = this.props;
+    if (!this.isPending()) {
       openModal(MODAL_TYPES.BOOKMARK_ILLUST, {
         illustId: item.id,
         isBookmark: item.is_bookmarked,
@@ -107,7 +115,6 @@ class BookmarkIllustButton extends Component {
 
 export default connect(
   (state) => ({
-    loading: state.bookmarkIllust.loading,
     actionType: state.likeButtonSettings.actionType,
   }),
   { ...bookmarkIllustActionCreators, ...modalActionCreators },

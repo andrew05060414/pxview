@@ -1,6 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { READING_DIRECTION_TYPES } from '../../src/common/constants';
+import { READING_PROGRESS } from '../../src/common/constants/actionTypes';
 
 jest.mock('react-redux', () => {
   const ReactLib = require('react');
@@ -143,6 +144,7 @@ describe('NovelReader initial and async page restoration (LTR & RTL)', () => {
             novelSettings={{ fontSize: 16, lineHeight: 1.5 }}
             fetchNovelText={jest.fn()}
             clearNovelText={jest.fn()}
+            fetchNovelDetail={jest.fn()}
             openModal={jest.fn()}
             dispatch={jest.fn()}
             i18n={{ retry: 'Retry', loadingFailed: 'Failed' }}
@@ -204,6 +206,7 @@ describe('NovelReader initial and async page restoration (LTR & RTL)', () => {
             savedPageIndex={savedPageIndex}
             fetchNovelText={jest.fn()}
             clearNovelText={jest.fn()}
+            fetchNovelDetail={jest.fn()}
             openModal={jest.fn()}
             dispatch={jest.fn()}
             i18n={{ retry: 'Retry', loadingFailed: 'Failed' }}
@@ -215,6 +218,46 @@ describe('NovelReader initial and async page restoration (LTR & RTL)', () => {
       );
     },
   );
+
+  test.each([
+    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '3', 2, 2],
+    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '99', 2, 2],
+    [READING_DIRECTION_TYPES.LEFT_TO_RIGHT, '0', 0, 0],
+    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '3', 0, 2],
+    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '99', 0, 2],
+    [READING_DIRECTION_TYPES.RIGHT_TO_LEFT, '0', 2, 0],
+  ])(
+    'following a page link in %s to page %s opens index %i and saves page %i',
+    (direction, page, expectedIndex, expectedPage) => {
+      const dispatch = jest.fn();
+      const tree = renderReader({
+        novelReadingDirection: direction,
+        savedPageIndex: 1,
+        dispatch,
+      });
+      act(() => {
+        tree.root.findByType('NovelViewer').props.onPressPageLink(page);
+      });
+      expect(tree.root.findByType('NovelViewer').props.index).toBe(
+        expectedIndex,
+      );
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(dispatch).toHaveBeenCalledWith({
+        type: READING_PROGRESS.SET,
+        payload: { novelId: 101, page: expectedPage },
+      });
+    },
+  );
+
+  test('ignores a page link without a page number', () => {
+    const dispatch = jest.fn();
+    const tree = renderReader({ savedPageIndex: 1, dispatch });
+    act(() => {
+      tree.root.findByType('NovelViewer').props.onPressPageLink(undefined);
+    });
+    expect(tree.root.findByType('NovelViewer').props.index).toBe(1);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 
   test('refreshes missing embedded image metadata in background on reopen without clearing cached text or blocking with Loader', () => {
     const fetchNovelText = jest.fn();

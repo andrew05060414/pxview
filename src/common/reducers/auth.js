@@ -29,6 +29,10 @@ export default function auth(
       return {
         ...state,
         user: null,
+        // Not in the initial state, where it would make a saved slice differ
+        // from the migration baseline of a version that did not have it.
+        lastUserId: state.user?.id ?? state.lastUserId,
+        loading: false,
         loaded: false,
         needsTokenRefresh: false,
         loggedOut: true,
@@ -73,6 +77,8 @@ export default function auth(
       return {
         ...state,
         ...(action.payload && action.payload.auth),
+        // a request of the previous run can no longer finish
+        loading: false,
         rehydrated: false,
         needsTokenRefresh: false,
       };

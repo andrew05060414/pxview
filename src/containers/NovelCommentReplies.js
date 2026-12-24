@@ -21,18 +21,17 @@ class NovelCommentReplies extends Component {
     const { isShowReplies: prevIsShowReplies } = prevState;
     const { isShowReplies } = this.state;
     if (isShowReplies && !prevIsShowReplies) {
-      const {
-        fetchNovelCommentReplies,
-        clearNovelCommentReplies,
-        novelCommentReplies,
-        commentId,
-      } = this.props;
-      if (!novelCommentReplies || !novelCommentReplies.items) {
-        clearNovelCommentReplies(commentId);
-        fetchNovelCommentReplies(commentId);
-      }
+      this.fetchReplies();
     }
   }
+
+  fetchReplies = () => {
+    const { fetchNovelCommentReplies, clearNovelCommentReplies, commentId } =
+      this.props;
+    // Replies kept from an earlier view may lack one posted since then.
+    clearNovelCommentReplies(commentId);
+    fetchNovelCommentReplies(commentId);
+  };
 
   loadMoreItems = () => {
     const {
@@ -63,24 +62,18 @@ class NovelCommentReplies extends Component {
         novelId,
         authorId,
         navigation: { navigate },
+        route,
       } = this.props;
-      navigate(SCREENS.ReplyIllustComment, {
+      navigate(SCREENS.ReplyNovelComment, {
         novelId,
         authorId,
         commentItem,
-        onSubmitComment: this.handleOnSubmitComment,
+        navigateFrom: {
+          name: route.name,
+          key: route.key,
+        },
       });
     }
-  };
-
-  handleOnSubmitComment = () => {
-    const {
-      commentId,
-      fetchNovelCommentReplies,
-      clearNovelCommentReplies,
-    } = this.props;
-    clearNovelCommentReplies(commentId);
-    fetchNovelCommentReplies(commentId);
   };
 
   render() {
@@ -101,6 +94,7 @@ class NovelCommentReplies extends Component {
             authorId={authorId}
             data={{ ...novelCommentReplies, items, refreshing: false }}
             loadMoreItems={this.loadMoreItems}
+            onRetry={this.fetchReplies}
             navigation={navigation}
             user={user}
             onPressReplyCommentButton={this.handleOnPressReplyCommentButton}

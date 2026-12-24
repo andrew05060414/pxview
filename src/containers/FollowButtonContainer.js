@@ -6,6 +6,7 @@ import * as followUserActionCreators from '../common/actions/followUser';
 import * as modalActionCreators from '../common/actions/modal';
 import { FOLLOWING_TYPES, MODAL_TYPES } from '../common/constants';
 import { makeGetUserItem } from '../common/selectors';
+import { isFlagPending } from '../common/reducers/entities';
 
 class FollowButtonContainer extends Component {
   static propTypes = {
@@ -16,7 +17,11 @@ class FollowButtonContainer extends Component {
   };
 
   handleOnPress = () => {
-    const { user } = this.props;
+    const { user, isPending } = this.props;
+    if (isPending) {
+      // Pixiv could handle two opposite requests in the other order.
+      return;
+    }
     if (user.is_followed) {
       this.unfollowUser(user.id);
     } else {
@@ -43,7 +48,7 @@ class FollowButtonContainer extends Component {
   };
 
   render() {
-    const { user, ...restProps } = this.props;
+    const { user, isPending, ...restProps } = this.props;
     return (
       <FollowButton
         isFollow={user.is_followed}
@@ -62,6 +67,7 @@ export default connect(
       const user = getUserItem(state, props);
       return {
         user,
+        isPending: isFlagPending(state.entities, 'users', user?.id),
       };
     };
   },

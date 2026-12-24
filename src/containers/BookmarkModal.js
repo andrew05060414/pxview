@@ -5,7 +5,6 @@ import {
   StyleSheet,
   FlatList,
   TouchableWithoutFeedback,
-  Modal,
   Keyboard,
 } from 'react-native';
 import {
@@ -20,7 +19,9 @@ import {
 import Icon from 'react-native-vector-icons/FontAwesome';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
 import { connectLocalization } from '../components/Localization';
+import KeyboardAvoidingModal from '../components/KeyboardAvoidingModal';
 import PXTouchable from '../components/PXTouchable';
+import Loader from '../components/Loader';
 import Separator from '../components/Separator';
 import withWindowWidth from '../components/withWindowWidth';
 import { BOOKMARK_TYPES } from '../common/constants';
@@ -35,11 +36,24 @@ const styles = StyleSheet.create({
     padding: 60,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
   },
+  // gives way to the keyboard, by shortening the list of tags
+  dialog: {
+    flexShrink: 1,
+  },
   titleContainer: {
     padding: 10,
   },
   title: {
     fontWeight: 'bold',
+  },
+  loaderContainer: {
+    paddingTop: 10,
+    paddingBottom: 20,
+  },
+  retryButton: {
+    paddingTop: 20,
+    paddingBottom: 10,
+    alignItems: 'center',
   },
   subTitleContainer: {
     paddingTop: 10,
@@ -81,6 +95,9 @@ class BookmarkModal extends Component {
   static propTypes = {
     id: PropTypes.number.isRequired,
     isBookmark: PropTypes.bool.isRequired,
+    loading: PropTypes.bool.isRequired,
+    loaded: PropTypes.bool.isRequired,
+    onRetry: PropTypes.func.isRequired,
     onPressBookmark: PropTypes.func.isRequired,
     onPressRemoveBookmark: PropTypes.func.isRequired,
     onModalClose: PropTypes.func.isRequired,
@@ -201,33 +218,32 @@ class BookmarkModal extends Component {
     if (!newTag) {
       return;
     }
-    const isExistingTag = tags.some((tag) => tag.name === newTag);
     const newTagEntry = {
       name: newTag,
       is_registered: true,
       editable: true,
     };
-    let updatedTags;
-    if (isExistingTag) {
-      const excludeExistingTagTags = tags.filter((tag) => tag.name !== newTag);
-      updatedTags = [newTagEntry, ...excludeExistingTagTags];
-    } else {
-      updatedTags = [newTagEntry, ...tags];
-      if (this.countSelectedTags(updatedTags) > MAX_TAGS_COUNT) {
-        this.showToast(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
-        this.setState({
-          newTag: null,
-        });
-        return;
-      }
+    const updatedTags = [
+      newTagEntry,
+      ...tags.filter((tag) => tag.name !== newTag),
+    ];
+    const selectedTagsCount = this.countSelectedTags(updatedTags);
+    if (selectedTagsCount > MAX_TAGS_COUNT) {
+      this.showToast(i18n.formatString(i18n.tagsMaxLimit, MAX_TAGS_COUNT));
+      this.setState({
+        newTag: null,
+      });
+      return;
     }
 
     this.setState({
-      tags: updatedTags,
-      selectedTagsCount: this.countSelectedTags(updatedTags),
+      tags: updatedTags.map((tag) => ({
+        ...tag,
+        editable: selectedTagsCount < MAX_TAGS_COUNT || tag.is_registered,
+      })),
+      selectedTagsCount,
       newTag: null,
     });
-    this.tagInput.setNativeProps({ text: '' });
   };
 
   renderItem = ({ item }) => (
@@ -244,10 +260,21 @@ class BookmarkModal extends Component {
   );
 
   render() {
-    const { isBookmark, i18n, onModalClose, theme } = this.props;
-    const { tags, selectedTagsCount, isPrivate } = this.state;
+    const {
+      isBookmark,
+      loading,
+      loaded,
+      i18n,
+      onRetry,
+      onModalClose,
+      theme,
+    } = this.props;
+    const { tags, selectedTagsCount, isPrivate, newTag } = this.state;
+    // Saving an existing like replaces its visibility and tags, so they have
+    // to be known first. A new like has nothing to lose.
+    const canSave = loaded || !isBookmark;
     return (
-      <Modal
+      <KeyboardAvoidingModal
         animationType="fade"
         transparent
         visible
@@ -256,7 +283,12 @@ class BookmarkModal extends Component {
         <TouchableWithoutFeedback onPress={onModalClose}>
           <View style={styles.container}>
             <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-              <View style={{ backgroundColor: theme.colors.background }}>
+              <View
+                style={[
+                  styles.dialog,
+                  { backgroundColor: theme.colors.background },
+                ]}
+              >
                 <View
                   style={[
                     styles.titleContainer,
@@ -267,51 +299,66 @@ class BookmarkModal extends Component {
                     {isBookmark ? i18n.likeEdit : i18n.likeAdd}
                   </Text>
                 </View>
-                <View style={styles.subTitleContainer}>
-                  <Text>{i18n.collectionTags}</Text>
-                  <Text>{selectedTagsCount} / 10</Text>
-                </View>
-                <View style={styles.newTagContainer}>
-                  <TextInput
-                    ref={(ref) => (this.tagInput = ref)}
-                    style={[
-                      styles.tagInput,
-                      { backgroundColor: theme.colors.background },
-                    ]}
-                    placeholder={i18n.collectionTagsAdd}
-                    autoCorrect={false}
-                    onChangeText={(text) => this.setState({ newTag: text })}
-                  />
-                  <PXTouchable
-                    onPress={this.handleOnPressAddTag}
-                    hitSlop={{ top: 20, left: 20, bottom: 20, right: 20 }}
-                  >
-                    <Icon name="plus" size={20} color={theme.colors.text} />
+                {loading && (
+                  <View style={styles.loaderContainer}>
+                    <Loader />
+                  </View>
+                )}
+                {!loading && !loaded && (
+                  <PXTouchable style={styles.retryButton} onPress={onRetry}>
+                    <Text>{i18n.retry}</Text>
                   </PXTouchable>
-                </View>
-                <View
-                  style={{
-                    maxHeight:
-                      (this.props.windowHeight ||
-                        globalStyleVariables.getWindowHeight()) - 300,
-                  }}
-                >
-                  <FlatList
-                    data={tags}
-                    keyExtractor={(item) => item.name}
-                    renderItem={this.renderItem}
-                    keyboardShouldPersistTaps="always"
-                  />
-                </View>
-                <Separator />
-                <View style={styles.row}>
-                  <Text>{i18n.private}</Text>
-                  <Switch
-                    value={isPrivate}
-                    onValueChange={this.handleOnChangeIsPrivate}
-                  />
-                </View>
-                <Separator />
+                )}
+                {!loading && canSave && (
+                  <>
+                    <View style={styles.subTitleContainer}>
+                      <Text>{i18n.collectionTags}</Text>
+                      <Text>{selectedTagsCount} / 10</Text>
+                    </View>
+                    <View style={styles.newTagContainer}>
+                      <TextInput
+                        style={[
+                          styles.tagInput,
+                          { backgroundColor: theme.colors.background },
+                        ]}
+                        placeholder={i18n.collectionTagsAdd}
+                        autoCorrect={false}
+                        value={newTag || ''}
+                        onChangeText={(text) => this.setState({ newTag: text })}
+                      />
+                      <PXTouchable
+                        onPress={this.handleOnPressAddTag}
+                        hitSlop={{ top: 20, left: 20, bottom: 20, right: 20 }}
+                      >
+                        <Icon name="plus" size={20} color={theme.colors.text} />
+                      </PXTouchable>
+                    </View>
+                    <View
+                      style={{
+                        flexShrink: 1,
+                        maxHeight:
+                          (this.props.windowHeight ||
+                            globalStyleVariables.getWindowHeight()) - 300,
+                      }}
+                    >
+                      <FlatList
+                        data={tags}
+                        keyExtractor={(item) => item.name}
+                        renderItem={this.renderItem}
+                        keyboardShouldPersistTaps="always"
+                      />
+                    </View>
+                    <Separator />
+                    <View style={styles.row}>
+                      <Text>{i18n.private}</Text>
+                      <Switch
+                        value={isPrivate}
+                        onValueChange={this.handleOnChangeIsPrivate}
+                      />
+                    </View>
+                    <Separator />
+                  </>
+                )}
                 <View
                   style={[
                     styles.actionContainer,
@@ -326,26 +373,28 @@ class BookmarkModal extends Component {
                       <Text>{i18n.likeRemove}</Text>
                     </PXTouchable>
                   )}
-                  <PXTouchable
-                    style={
-                      !isBookmark && {
-                        flexDirection: 'row',
-                        alignItems: 'center',
+                  {canSave && (
+                    <PXTouchable
+                      style={
+                        !isBookmark && {
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                        }
                       }
-                    }
-                    hitSlop={{ top: 20, left: 20, bottom: 20, right: 20 }}
-                    onPress={this.handleOnPressBookmarkButton}
-                  >
-                    {!isBookmark && (
-                      <MaterialIcon
-                        name="favorite"
-                        color="rgb(210, 212, 216)"
-                        size={20}
-                      />
-                    )}
+                      hitSlop={{ top: 20, left: 20, bottom: 20, right: 20 }}
+                      onPress={this.handleOnPressBookmarkButton}
+                    >
+                      {!isBookmark && (
+                        <MaterialIcon
+                          name="favorite"
+                          color="rgb(210, 212, 216)"
+                          size={20}
+                        />
+                      )}
 
-                    <Text>{isBookmark ? i18n.save : i18n.likeAdd}</Text>
-                  </PXTouchable>
+                      <Text>{isBookmark ? i18n.save : i18n.likeAdd}</Text>
+                    </PXTouchable>
+                  )}
                 </View>
               </View>
             </TouchableWithoutFeedback>
@@ -358,7 +407,7 @@ class BookmarkModal extends Component {
         >
           {this.state.toastMessage}
         </Snackbar>
-      </Modal>
+      </KeyboardAvoidingModal>
     );
   }
 }

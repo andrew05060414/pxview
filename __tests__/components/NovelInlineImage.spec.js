@@ -25,6 +25,7 @@ jest.mock('../../src/components/PXImage', () => {
 const {
   default: NovelInlineImage,
   clearNovelInlineImageCache,
+  hasOpenIllustDetailRequests,
   prefetchIllustDetail,
 } = require('../../src/components/NovelInlineImage');
 
@@ -55,6 +56,43 @@ describe('NovelInlineImage', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('asks for a few pictures at a time and forgets those that are gone', async () => {
+    const answers = new Map();
+    mockIllustDetail.mockImplementation((id) => {
+      const deferred = createDeferred();
+      answers.set(String(id), deferred);
+      return deferred.promise;
+    });
+    const settle = async (id) => {
+      await act(async () => answers.get(id).reject(new Error('offline')));
+    };
+    const pictures = (count) => (
+      <>
+        {Array.from({ length: count }, (_, i) => (
+          <NovelInlineImage key={i} illustId={String(9000 + i)} />
+        ))}
+      </>
+    );
+
+    let tree;
+    await act(async () => {
+      tree = renderer.create(pictures(20));
+    });
+    expect(answers.size).toBe(4);
+
+    await settle(Array.from(answers.keys())[0]);
+    expect(answers.size).toBe(5);
+
+    await act(async () => tree.unmount());
+    // eslint-disable-next-line no-restricted-syntax
+    for (const id of Array.from(answers.keys()).slice(1)) {
+      // eslint-disable-next-line no-await-in-loop
+      await settle(id);
+    }
+    expect(answers.size).toBe(5);
+    expect(hasOpenIllustDetailRequests()).toBe(false);
   });
 
   it('shows loading while the image request is in flight', async () => {

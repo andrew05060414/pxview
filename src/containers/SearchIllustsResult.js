@@ -71,9 +71,12 @@ class SearchIllustsResult extends Component {
           loadMoreItems={this.loadMoreItems}
           onRefresh={this.handleOnRefresh}
         />
-        {searchIllusts && searchIllusts.loaded && (!items || !items.length) && (
-          <NoResult text={i18n.noSearchResult} />
-        )}
+        {searchIllusts &&
+          searchIllusts.loaded &&
+          !searchIllusts.nextUrl &&
+          (!items || !items.length) && (
+            <NoResult text={i18n.noSearchResult} />
+          )}
       </View>
     );
   }

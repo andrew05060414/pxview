@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { apply, put } from 'redux-saga/effects';
 import {
   fetchNovelCommentRepliesSuccess,
   fetchNovelCommentRepliesFailure,
@@ -8,6 +8,7 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { NOVEL_COMMENT_REPLIES } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchNovelCommentReplies(action) {
   const { commentId, options, nextUrl } = action.payload;
@@ -40,8 +41,9 @@ export function* handleFetchNovelCommentReplies(action) {
 }
 
 export function* watchFetchNovelCommentReplies() {
-  yield takeEvery(
+  yield takeLatestPerList(
     NOVEL_COMMENT_REPLIES.REQUEST,
     handleFetchNovelCommentReplies,
+    ({ commentId }) => commentId,
   );
 }

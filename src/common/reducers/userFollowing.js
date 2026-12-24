@@ -22,6 +22,7 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: defaultStateByUserFollowingType,
         },
       };
@@ -35,9 +36,11 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: {
             ...state[action.payload.followingType][action.payload.userId],
             loading: true,
+            error: false,
             refreshing: action.payload.refreshing,
           },
         },
@@ -46,6 +49,7 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: {
             loading: false,
             loaded: true,
@@ -54,10 +58,12 @@ export default function userFollowing(
               state[action.payload.followingType][action.payload.userId] &&
               state[action.payload.followingType][action.payload.userId].items
                 ? [
-                    ...state[action.payload.followingType][
-                      action.payload.userId
-                    ].items,
-                    ...action.payload.items,
+                    ...new Set([
+                      ...state[action.payload.followingType][
+                        action.payload.userId
+                      ].items,
+                      ...action.payload.items,
+                    ]),
                   ]
                 : action.payload.items,
             offset: action.payload.offset,
@@ -70,10 +76,10 @@ export default function userFollowing(
       return {
         ...state,
         [action.payload.followingType]: {
+          ...state[action.payload.followingType],
           [action.payload.userId]: {
             ...state[action.payload.followingType][action.payload.userId],
             loading: false,
-            loaded: false,
             error: true,
             refreshing: false,
           },

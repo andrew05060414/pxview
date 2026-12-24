@@ -6,6 +6,7 @@ import {
   AUTH_LOGOUT,
 } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
+import { isBackendUrlAllowed } from './backendUrl';
 
 const actions = [
   [BOOKMARK_NOVEL, 'novelId', 'novels', 'bookmark_novel'],
@@ -29,12 +30,16 @@ export const eventMiddleware =
       const id = payload[field];
       const key = type + ':' + id;
       if (action.type === types.REQUEST) {
-        const item = getState().entities?.[collection]?.[id];
         const follow = types === FOLLOW_USER;
+        const { entities } = getState();
+        // An author opened from a link is only known from the profile.
+        const item =
+          entities?.[collection]?.[id] ??
+          (follow ? entities?.userProfiles?.[id]?.user : undefined);
         const author = follow ? id : item?.user?.id ?? item?.user;
         if (author && !(follow ? item?.is_followed : item?.is_bookmarked)) {
           const tags = payload.tags?.length ? payload.tags : item?.tags;
-          pending.set(key, {
+          const event = {
             type,
             item_id: id,
             author_id: author,
@@ -52,14 +57,18 @@ export const eventMiddleware =
                   ? 'private'
                   : 'public',
             }),
-          });
+          };
+          pending.set(key, { event, request: action });
         }
       } else {
-        const event = pending.get(key);
+        const held = pending.get(key);
+        const request = action.meta?.request;
+        // After quick taps, a late answer to an earlier one changes nothing.
+        if (!held || (request && request !== held.request)) return next(action);
         pending.delete(key);
-        if (event && action.type === types.SUCCESS)
+        if (action.type === types.SUCCESS)
           reporter.enqueue({
-            ...event,
+            ...held.event,
             ts: new Date(payload.timestamp).toISOString(),
           });
       }
@@ -72,13 +81,14 @@ const defaults = { enabled: false, endpoint: '', queue: [] };
 const silent = () => {};
 const MAX_ATTEMPTS = 5;
 
-// Events name private bookmarks and carry the token: HTTPS only.
 const hostOf = (endpoint) =>
   endpoint
-    .match(/^https?:\/\/([\w.-]+)(?::\d+)?(?:\/[^?#\s]*)?$/i)?.[1]
+    .match(/^https?:\/\/([\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[^?#\s]*)?$/i)?.[1]
     .toLowerCase();
-export const isSecure = (endpoint) =>
-  /^https:/i.test(endpoint) && !!hostOf(endpoint);
+// Events name private bookmarks and carry the token, so http only within the
+// local network.
+export const isEndpointAllowed = (endpoint) =>
+  isBackendUrlAllowed(endpoint) && !!hostOf(endpoint);
 
 export function createReporter() {
   let state = defaults;
@@ -105,10 +115,17 @@ export function createReporter() {
     onCommit?.();
     notify();
   }
+  // Without storage the state counts until the app is closed.
+  const persistOrKeep = (updated) =>
+    persist(updated).catch(() => {
+      state = updated;
+      notify();
+    });
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled || !state.queue.length) return;
-    if (!isSecure(state.endpoint)) return; // held until the user moves to HTTPS
+    // Held until the user enters another address.
+    if (!isEndpointAllowed(state.endpoint)) return;
     const entry = state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
     const delay = entry.due - Date.now();
     if (!force && delay > 0) {
@@ -150,7 +167,8 @@ export function createReporter() {
           // Never infer an explicit rejection from those ambiguous attempts.
           const rejections = current.rejections ?? 0;
           const rejected = status >= 400 && status < 600;
-          if (!ok && (!rejected || rejections < MAX_ATTEMPTS)) {
+          const dropped = rejected && rejections >= MAX_ATTEMPTS;
+          if (!ok && !dropped) {
             queue.push({
               ...current,
               attempts: Math.min(current.attempts + 1, MAX_ATTEMPTS),
@@ -158,9 +176,11 @@ export function createReporter() {
               due: Date.now() + 5000 * 2 ** current.attempts,
             });
           }
-          await persist({
+          await persistOrKeep({
             ...state,
             queue,
+            // given up, the settings page tells the user
+            failed: dropped || ((stale || !ok) && !!state.failed),
             redirected: stale
               ? !!state.redirected
               : !ok && (redirected || !!state.redirected),
@@ -170,9 +190,6 @@ export function createReporter() {
       .then(() => {
         active = null;
         retry();
-      })
-      .catch(() => {
-        active = null;
       });
   }
   return {
@@ -190,10 +207,9 @@ export function createReporter() {
           const saved = JSON.parse(raw);
           if (saved.hasToken) {
             try {
-              token = await credentials.read(
-                saved.endpoint,
-                saved.credentialSlot,
-              );
+              token = (
+                await credentials.read(saved.endpoint, saved.credentialSlot)
+              ).trim();
             } catch {
               saved.enabled = false;
               saved.tokenUnavailable = true;
@@ -215,26 +231,41 @@ export function createReporter() {
         if (status === 'active') retry(true);
       });
     },
-    configure(enabled, url, secret) {
+    // `waiting` says what to do with the events that wait when the address
+    // changes: 'send' them to the new one, or 'discard' them.
+    configure(enabled, url, newSecret, waiting) {
       return serialize(async () => {
         const endpoint = url.trim().replace(/\/+$/, '');
+        const secret = newSecret?.trim();
         const changed = endpoint !== state.endpoint;
         if (state.tokenUnavailable && secret === undefined)
           throw new Error('Token');
-        // Turning it off has to work with an old HTTP address too.
+        // Turning it off has to work with a held address too.
         const turnOff = !enabled && !changed && !secret;
-        if (!turnOff && (enabled || endpoint || secret) && !isSecure(endpoint))
+        if (
+          !turnOff &&
+          (enabled || endpoint || secret) &&
+          !isEndpointAllowed(endpoint)
+        )
           throw new Error('URL');
-        // The saved address cannot deliver, and the user typed a secure one on
-        // the same host: queue and token belong there.
-        const moved =
+        // What an http header can carry. Android refuses to send the rest.
+        if (secret && !/^[ -~]+$/.test(secret)) throw new Error('TokenText');
+        // Token and events are for the saved host, and encrypted if they were.
+        // Only the user can decide to send them elsewhere, and the old address
+        // may never answer again.
+        const isHttps = (address) => /^https:/i.test(address);
+        const elsewhere =
           changed &&
-          (!isSecure(state.endpoint) || !!state.redirected) &&
-          !!endpoint &&
-          hostOf(endpoint) === hostOf(state.endpoint);
-        if (changed && !moved && state.queue.length) throw new Error('queue');
+          (hostOf(endpoint) !== hostOf(state.endpoint) ||
+            (isHttps(state.endpoint) && !isHttps(endpoint)));
+        if (elsewhere && endpoint && token && secret === undefined)
+          throw new Error('Token');
+        const discard = elsewhere && waiting === 'discard';
+        const send = elsewhere && !!endpoint && waiting === 'send';
+        if (elsewhere && state.queue.length && !discard && !send)
+          throw new Error('queue');
         const nextToken =
-          secret === undefined && (!changed || moved) ? token : secret || '';
+          secret === undefined && !elsewhere ? token : secret || '';
         // Stage the new secret in the inactive service. The durable config
         // always names the sole authoritative one; never guess the other slot.
         const priorSlot = state.credentialSlot ?? 0;
@@ -253,16 +284,19 @@ export function createReporter() {
             endpoint,
             hasToken: !!nextToken,
             ...(nextToken ? { credentialSlot } : {}),
-            queue:
-              moved || tokenChanged
-                ? state.queue.map((row) => ({
-                    ...row,
-                    attempts: 0,
-                    rejections: 0,
-                    due: 0,
-                  }))
-                : state.queue,
+            queue: discard
+              ? []
+              : changed || tokenChanged
+              ? state.queue.map((row) => ({
+                  ...row,
+                  attempts: 0,
+                  rejections: 0,
+                  due: 0,
+                }))
+              : state.queue,
             redirected: !changed && !tokenChanged && !!state.redirected,
+            // Given up while the user was asked where to send them.
+            failed: !!waiting && !!state.failed,
           },
           () => {
             token = nextToken;
@@ -290,7 +324,7 @@ export function createReporter() {
           )
         )
           return;
-        await persist({
+        await persistOrKeep({
           ...state,
           queue: [
             ...state.queue,
