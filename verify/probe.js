@@ -244,11 +244,12 @@ const makeText = (length) => {
   return rows.join('\n');
 };
 
-const Reader = ({ items, position }) => {
+const Reader = ({ items, position, viewerRef }) => {
   const [openPosition] = useState({ index: 0, ...position });
   const [index, setIndex] = useState(0);
   return (
     <NovelViewer
+      ref={viewerRef}
       novelId={1}
       items={items}
       index={index}
@@ -265,7 +266,107 @@ const Reader = ({ items, position }) => {
   );
 };
 
+// Asks the fence of the real reader, and scrolls another view next to it. A
+// reply has to come after the last scroll event of the commands before it.
+const Fences = () => {
+  const viewer = useRef();
+  const box = useRef();
+  const afterCommit = useRef(null);
+  const got = useRef([]);
+  const [{ id, height }, setBox] = useState({ id: 0, height: 1000 });
+  useLayoutEffect(() => {
+    const run = afterCommit.current;
+    afterCommit.current = null;
+    if (run) run();
+  });
+  useEffect(() => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const blockJs = (ms) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end);
+    };
+    const move = (y) => box.current.scrollTo({ y, animated: false });
+    const commit = (change, run) => {
+      afterCommit.current = run;
+      setBox((old) => ({ ...old, ...change }));
+    };
+    const start = async () => {
+      await wait(1500);
+      const { fenceRef } = viewer.current;
+      if (!fenceRef) {
+        log('  RESULT there is no fence');
+        return;
+      }
+      const ask = (name) =>
+        fenceRef.current.afterCommands(() => got.current.push(name));
+      const steps = {
+        // Events of both views pile up while JS is busy.
+        coalesce: () => {
+          ask('A');
+          move(64);
+          ask('B');
+          blockJs(500);
+        },
+        many: () => {
+          for (let i = 0; i < 12; i += 1) {
+            ask(`${i}`);
+            move(20 + i * 8);
+          }
+          ask('last');
+          blockJs(500);
+        },
+        // The commands are sent before the native view is there.
+        mount: () =>
+          commit({ id: Math.random() }, () => {
+            move(64);
+            ask('A');
+          }),
+        // The view is there, but its content has no size yet.
+        layout: async () => {
+          commit({ id: Math.random(), height: 0 }, null);
+          await wait(500);
+          got.current = [];
+          commit({ height: 1000 }, () => {
+            move(64);
+            ask('A');
+          });
+        },
+      };
+      for (let round = 0; round < 6; round += 1) {
+        for (const name of Object.keys(steps)) {
+          commit({ id: Math.random(), height: 1000 }, null);
+          await wait(500);
+          got.current = [];
+          await steps[name]();
+          await wait(1200);
+          const order = got.current;
+          const lastBox = order.findLastIndex((entry) => entry[0] === 'y');
+          const verdict =
+            lastBox < 0 ? 'NO SCROLL' : lastBox < order.length - 1 ? 'ok' : 'EARLY';
+          log(`  RESULT ${name} ${verdict}: ${order.join(' ')}`);
+        }
+      }
+      log('  RESULT end');
+    };
+    start();
+  }, []);
+  return (
+    <View style={{ flex: 1 }}>
+      <Reader items={[makeText(1100)]} viewerRef={viewer} />
+      <ScrollView
+        key={id}
+        ref={box}
+        style={{ height: 100, flexGrow: 0, backgroundColor: '#cde' }}
+        onScroll={(e) => got.current.push(`y${Math.round(at(e))}`)}
+      >
+        <View style={{ height, width: 50, backgroundColor: '#edc' }} />
+      </ScrollView>
+    </View>
+  );
+};
+
 const SCENES = {
+  fences: () => <Fences />,
   short: () => <Bare name="short" />,
   long: () => <Bare name="long" />,
   // No command to go to the saved place arrives until it is released.
@@ -314,23 +415,27 @@ const Probe = () => {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     // Without taps; adb only adds swipes afterwards.
-    const steps = ['short', ...COMMANDS.slice(0, 6), 'long', 'command', 'late'];
+    const steps = [
+      ...['short', ...COMMANDS.slice(0, 6), 'long', 'command', 'late'],
+      'fences',
+    ];
     const next = () => {
       const step = steps.shift();
       if (step) {
         log(`# ${step}`);
         if (SCENES[step]) setScene(step);
         else api.current[step]();
-        setTimeout(next, 2000);
+        setTimeout(next, step === 'fences' ? 60000 : 2000);
         return;
       }
-      log('# swipe 1');
+      setScene('long');
+      setTimeout(() => log('# swipe 1'), 1500);
       setTimeout(() => {
         log('# readerShort');
         isHeld = true;
         setScene('readerShort');
         setTimeout(() => log('# swipe 2'), 6500);
-      }, 12000);
+      }, 13500);
     };
     setTimeout(next, 1000);
   }, []);

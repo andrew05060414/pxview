@@ -38,12 +38,11 @@ jobs:
           git checkout -q origin/main -- src/components/NovelViewer.js
           bundle ios main
           bundle android main
-          fix=$(cat verify/fix-ref)
-          if [ -n "$fix" ]; then
-            git checkout -q "$fix" -- src/components
-            bundle ios fix
-            bundle android fix
-          fi
+          for version in old fix; do
+            git checkout -q "$(cat verify/$version-ref)" -- src/components
+            bundle ios $version
+            bundle android $version
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: bundles
@@ -56,7 +55,7 @@ jobs:
       matrix:
         os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -84,7 +83,7 @@ jobs:
           (cd verify/ios && xcodegen -q && xcodebuild build-for-testing -quiet -project ScrollProbe.xcodeproj -scheme ScrollTests -destination "id=$device" -derivedDataPath /tmp/dd)
           xcrun simctl bootstatus "$device" -b
           xcrun simctl getenv "$device" SIMULATOR_RUNTIME_VERSION | tee -a logs/device.txt
-          for version in main fix; do
+          for version in main old fix; do
             [ -f bundles/ios-$version.jsbundle ] || continue
             cp bundles/ios-$version.jsbundle app/PxViewR.app/main.jsbundle
             codesign --force --sign - app/PxViewR.app
@@ -104,7 +103,7 @@ jobs:
   android:
     needs: bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -122,7 +121,7 @@ jobs:
           mkdir -p assets logs
           tools=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
           keytool -genkeypair -keystore k.jks -storepass android -alias k -keyalg RSA -validity 30 -dname CN=probe
-          for version in main fix; do
+          for version in main old fix; do
             [ -f bundles/android-$version.jsbundle ] || continue
             cp bundles/android-$version.jsbundle assets/index.android.bundle
             cp in/new.apk app.apk

@@ -3,12 +3,12 @@
 set -u
 package=com.utopia.pxviewr.exp
 wait_for() {
-  for _ in $(seq 90); do
+  for _ in $(seq 240); do
     adb logcat -d -s ReactNativeJS | grep -q "$1" && return
     sleep 0.5
   done
 }
-for version in main fix; do
+for version in main old fix; do
   [ -f $version.apk ] || continue
   adb install -r $version.apk
   adb logcat -c

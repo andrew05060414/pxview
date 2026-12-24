@@ -121,6 +121,10 @@ final class ScrollTests: XCTestCase {
     tapStatusBar()
   }
 
+  func testFences() {
+    press("fences", wait: 58)
+  }
+
   func testReaderPages() {
     press("readerPages", wait: 3)
     drag(0.7, 0.1)
