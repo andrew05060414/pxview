@@ -1745,4 +1745,29 @@ describe('number and size of the saves', () => {
     },
   );
 
+  test('initial v5 fallback materializes a matching primitive mute id', async () => {
+    const oldRoot = JSON.stringify({
+      muteUsers: JSON.stringify({ items: [999] }),
+      _persist: JSON.stringify({ version: 1, rehydrated: true }),
+    });
+    const entityKey = 'reduxPersist:entities';
+    const legacyStorage = {
+      getItem: async (key) => ({
+        'persist:root': oldRoot,
+        [entityKey]: JSON.stringify({
+          users: { 999: { id: '999', name: 'U999' } },
+          illusts: {},
+          novels: {},
+        }),
+      })[key] ?? null,
+      getAllKeys: async () => ['persist:root', entityKey],
+      removeMany: async () => {},
+    };
+
+    const app = await launch({ legacyStorage });
+    expect(app.store.getState().muteUsers.items).toEqual([
+      { id: '999', name: 'U999', profile_image_urls: undefined },
+    ]);
+  });
+
 });
