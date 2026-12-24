@@ -1,5 +1,6 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
+import { ScrollView } from 'react-native';
 import { TextInput } from 'react-native-paper';
 import AddIllustComment from '../../src/screens/Shared/AddIllustComment';
 import AddNovelComment from '../../src/screens/Shared/AddNovelComment';
@@ -47,6 +48,10 @@ it.each([
   expect(JSON.stringify(tree.toJSON()).includes(commentItem.comment)).toBe(
     name.startsWith('Reply'),
   );
+  // a long comment to reply to must not leave the field behind the keyboard
+  expect(
+    tree.root.findByType(ScrollView).props.automaticallyAdjustKeyboardInsets,
+  ).toBe(true);
   act(() => tree.root.findByType(TextInput).props.onChangeText('hello'));
   act(() => options.headerRight().props.onPress());
   expect(send.mock.calls).toEqual([expected]);

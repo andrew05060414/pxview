@@ -149,7 +149,10 @@ class ReplyNovelComment extends Component {
     const { comment } = this.state;
     return (
       <>
-        <GroupedPage keyboardShouldPersistTaps="handled">
+        <GroupedPage
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+        >
           <Card>{this.renderReplyToComment()}</Card>
           <Card>
             <TextInput

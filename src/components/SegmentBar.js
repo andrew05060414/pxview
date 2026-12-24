@@ -19,16 +19,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   bar: {
-    borderRadius: 20,
+    borderRadius: 25,
   },
   row: {
     flexDirection: 'row',
     padding: 3,
   },
   segment: {
-    paddingVertical: 7,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 14,
-    borderRadius: 17,
+    borderRadius: 22,
   },
   selected: {
     backgroundColor: 'rgba(127, 127, 127, .2)',
@@ -36,12 +37,15 @@ const styles = StyleSheet.create({
   text: {
     fontSize: 14,
   },
+  selectedText: {
+    fontWeight: '600',
+  },
 });
 
 // Switches between the parts of a page, like the pills of the tab bars.
 const SegmentBar = ({ items, selected, onSelect }) => {
   const theme = useTheme();
-  const { primary, text } = theme.colors;
+  const { text } = theme.colors;
   return (
     <ScrollView
       horizontal
@@ -62,7 +66,11 @@ const SegmentBar = ({ items, selected, onSelect }) => {
                 style={[styles.segment, isSelected && styles.selected]}
               >
                 <Text
-                  style={[styles.text, { color: isSelected ? primary : text }]}
+                  style={[
+                    styles.text,
+                    isSelected && styles.selectedText,
+                    { color: text },
+                  ]}
                 >
                   {title}
                 </Text>

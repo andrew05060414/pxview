@@ -92,7 +92,10 @@ class AddIllustComment extends Component {
     const { comment } = this.state;
     return (
       <>
-        <GroupedPage keyboardShouldPersistTaps="handled">
+        <GroupedPage
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+        >
           <Card>
             <TextInput
               multiline
