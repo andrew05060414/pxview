@@ -17,12 +17,15 @@ describe('novelRankingSettings reducer', () => {
     );
     expect(state.language).toBe(NOVEL_RANKING_LANGUAGES.ALL);
 
+    state = novelRankingSettings(state, setLanguage('zh-tw'));
+    expect(state.language).toBe('zh-tw');
+
     state = novelRankingSettings(state, clearLanguage());
     expect(state.language).toBeNull();
   });
 
   test('ignores unsupported language values', () => {
-    const state = novelRankingSettings(undefined, setLanguage('ja'));
+    const state = novelRankingSettings(undefined, setLanguage('xx'));
     expect(state).toEqual({ language: null });
   });
 });

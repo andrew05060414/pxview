@@ -109,6 +109,12 @@ describe('language filter of the novel ranking', () => {
     expect(getPreferredNovelRankingLanguage(store.getState())).toBe(
       NOVEL_RANKING_LANGUAGES.ALL,
     );
+
+    press(`${en.rankingLanguageFilter}: ${en.rankingLanguageAll}`);
+    press('日本語');
+    expect(getPreferredNovelRankingLanguage(store.getState())).toBe('ja');
+    press(`${en.rankingLanguageFilter}: 日本語`);
+    expect(isSheetOpen()).toBe(true);
     act(() => tree.unmount());
   });
 });

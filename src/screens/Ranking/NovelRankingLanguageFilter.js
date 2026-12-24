@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { Text, useTheme } from 'react-native-paper';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import PXTouchable from '../../components/PXTouchable';
-import { NOVEL_RANKING_LANGUAGES } from '../../common/constants';
+import getNovelRankingLanguageName from '../../common/helpers/getNovelRankingLanguageName';
 
 const styles = StyleSheet.create({
   container: {
@@ -33,10 +33,7 @@ const styles = StyleSheet.create({
 
 const NovelRankingLanguageFilter = ({ value, i18n, onPress }) => {
   const theme = useTheme();
-  const currentLabel =
-    value === NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE
-      ? i18n.rankingLanguageSimplifiedChinese
-      : i18n.rankingLanguageAll;
+  const currentLabel = getNovelRankingLanguageName(value, i18n);
 
   return (
     <View style={styles.container}>
