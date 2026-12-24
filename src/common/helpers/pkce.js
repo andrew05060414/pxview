@@ -12,7 +12,7 @@ class PKCE {
   // current-process mutation, a failed write/remove must not resurrect it.
   static allowPersisted = true;
 
-  static getPKCE = async (expectedChallenge) => {
+  static async getPKCE(expectedChallenge) {
     const generation = this.generation;
     const check = (pkce) => {
       if (
@@ -38,7 +38,7 @@ class PKCE {
     const snapshot = check(JSON.parse(persistedPkce));
     this.pkce = snapshot;
     return { ...snapshot };
-  };
+  }
 
   static generatePKCE() {
     const generation = ++this.generation;

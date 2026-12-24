@@ -187,11 +187,24 @@ const Login = ({ navigation, route }) => {
   }, [dispatch, isSystemWindow, store, url]);
 
   const callbackCode = route.params?.code;
+  // A provider error takes precedence over a code, even if its value is empty.
+  const hasExternalError =
+    !isSystemWindow &&
+    Object.prototype.hasOwnProperty.call(route.params || {}, 'error');
   useEffect(() => {
+    if (hasExternalError) {
+      const attempt = latest.current;
+      if (attempt?.active) {
+        attempt.active = false;
+        DeviceEventEmitter.emit('showToast', i18n.loginError);
+        navigationRef.current.popTo(SCREENS.Auth);
+      }
+      return;
+    }
     if (!isSystemWindow && isUsableCode(callbackCode)) {
       latest.current?.exchange(callbackCode);
     }
-  }, [callbackCode, isSystemWindow]);
+  }, [callbackCode, hasExternalError, isSystemWindow]);
 
   const isExchangeFailed =
     request?.attempt === latest.current && request?.url === url &&
@@ -201,9 +214,9 @@ const Login = ({ navigation, route }) => {
       request.attempt.inFlight = false;
     }
   }, [isExchangeFailed, request]);
-  const isDeadEnd = url
+  const isDeadEnd = !hasExternalError && (url
     ? isSystemWindow && isExchangeFailed
-    : !isUsableCode(callbackCode) || isExchangeFailed;
+    : !isUsableCode(callbackCode) || isExchangeFailed);
   useEffect(() => {
     if (isDeadEnd) navigationRef.current.popTo(SCREENS.Auth);
   }, [isDeadEnd]);

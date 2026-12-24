@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking, NativeModules, Platform } from 'react-native';
+import { DeviceEventEmitter, Linking, NativeModules, Platform } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import {
   createOnShouldStartLoadWithRequest,
@@ -9,6 +9,7 @@ import Login, { challengeFromUrl, getLoginCode } from '../../src/screens/Auth/Lo
 import PKCE from '../../src/common/helpers/pkce';
 import { tokenRequest } from '../../src/common/actions/auth';
 import { SCREENS } from '../../src/common/constants';
+import i18n from '../../src/common/helpers/i18n';
 
 const mockDispatch = jest.fn();
 const mockStore = { getState: jest.fn(() => ({ auth: {} })) };
@@ -126,7 +127,8 @@ describe('Login on iOS', () => {
   });
 
   afterEach(async () => {
-    await act(async () => tree.unmount());
+    if (tree) await act(async () => tree.unmount());
+    tree = undefined;
     delete NativeModules.PXWebAuth;
     jest.restoreAllMocks();
   });
@@ -167,6 +169,50 @@ describe('Login on iOS', () => {
     expect(NativeModules.PXWebAuth.start).not.toHaveBeenCalled();
     expect(mockDispatch).not.toHaveBeenCalled();
     expect(mockPopTo).toHaveBeenCalledWith(SCREENS.Auth);
+  });
+
+  it('cancels the matching native attempt on unmount and ignores its late callback', async () => {
+    let resolveCallback;
+    NativeModules.PXWebAuth = {
+      start: jest.fn(() => new Promise((resolve) => {
+        resolveCallback = resolve;
+      })),
+      cancel: jest.fn(),
+    };
+    await act(async () => {
+      tree = renderer.create(<LoginScreen />);
+    });
+    expect(NativeModules.PXWebAuth.start).toHaveBeenCalledTimes(1);
+    const attemptId = NativeModules.PXWebAuth.start.mock.calls[0][2];
+    expect(attemptId).toEqual(expect.any(String));
+
+    await act(async () => tree.unmount());
+    tree = undefined;
+    expect(NativeModules.PXWebAuth.cancel).toHaveBeenCalledTimes(1);
+    expect(NativeModules.PXWebAuth.cancel).toHaveBeenCalledWith(attemptId);
+    const emit = jest.spyOn(DeviceEventEmitter, 'emit');
+    await act(async () => resolveCallback('pixiv://account/login?code=late'));
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(mockPopTo).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalledWith('showToast', expect.anything());
+  });
+
+  it('shows only a generic login error when native start rejects', async () => {
+    const emit = jest.spyOn(DeviceEventEmitter, 'emit');
+    NativeModules.PXWebAuth = {
+      start: jest.fn(async () => {
+        throw new Error('synthetic native failure containing callback details');
+      }),
+      cancel: jest.fn(),
+    };
+    await act(async () => {
+      tree = renderer.create(<LoginScreen />);
+    });
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(mockPopTo).toHaveBeenCalledWith(SCREENS.Auth);
+    expect(emit.mock.calls.filter(([event]) => event === 'showToast')).toEqual([
+      ['showToast', i18n.loginError],
+    ]);
   });
 
   it('returns to the login button when the window is closed', async () => {

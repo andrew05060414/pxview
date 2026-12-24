@@ -490,6 +490,24 @@ describe('links opened with the app', () => {
         },
       );
 
+      it.each([
+        ['error=access_denied&code=abc', true],
+        ['error=access_denied&code=abc', false],
+        ['error=&code=abc', true],
+        ['error=&code=abc', false],
+        ['error=access_denied', true],
+      ])('rejects provider error %s (cold start: %s)', async (query, isColdStart) => {
+        const url = 'pixiv://account/login?' + query;
+        await start({ initialUrl: isColdStart ? url : undefined });
+        if (!isColdStart) {
+          await openLink(url);
+        }
+
+        expect(pixiv.tokenRequest).not.toHaveBeenCalled();
+        expect(getScreens()).toEqual([[SCREENS.Auth]]);
+        expect(getMessages()).toEqual(['Login failed']);
+      });
+
       it('shows the login screen for a callback without a code', async () => {
         await start({ initialUrl: 'pixiv://account/login' });
   
