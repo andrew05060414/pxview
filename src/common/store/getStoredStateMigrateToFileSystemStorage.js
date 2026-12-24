@@ -1011,8 +1011,13 @@ export default function getStoredStateMigrateToFileSystemStorage(
               if (v5SliceKeys.length) {
                 initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
               }
-              if (initialV5Written.length) {
-                initialBaseline[BASELINE_V5_WRITTEN] = initialV5Written;
+              const baselineV5Written = initialV5Written.filter(
+                (key) =>
+                  key !== 'entities' ||
+                  (!failed.has(entitiesV4Key) && !failed.has(v4Prefix)),
+              );
+              if (baselineV5Written.length) {
+                initialBaseline[BASELINE_V5_WRITTEN] = baselineV5Written;
               }
               if (
                 initialV4HistoryWritten &&
