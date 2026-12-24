@@ -323,60 +323,44 @@ function mergeItemsSlice(legacySlice, fileSlice) {
 
 function getMuteUserKey(item) {
   const rawId = item && typeof item === 'object' ? item.id : item;
-  if (rawId === null || rawId === undefined) {
+  if (typeof rawId !== 'string' && !Number.isFinite(rawId)) {
     return null;
   }
   const str = String(rawId).trim();
   return str.length > 0 ? str : null;
 }
 
-function isValidMuteUserId(value) {
-  return (
-    (typeof value === 'string' && value.trim().length > 0) ||
-    (typeof value === 'number' && Number.isFinite(value))
-  );
-}
-
-function normalizeMuteUsersSlice(slice, entities) {
-  if (!slice || !Array.isArray(slice.items)) {
-    return { slice, unresolved: false };
+// An old mute list holds users, or bare ids that stand for a record of
+// `entities.users`. An id counts only when the record under it has that same
+// id. `unresolved` tells that something in the list could not be proven.
+export function resolveMuteUsers(slice, users) {
+  const rawItems = slice && slice.items;
+  if (!Array.isArray(rawItems)) {
+    return { slice: { items: [] }, unresolved: true };
   }
-  const users = (entities && entities.users) || {};
-  let unresolved = false;
-  const items = slice.items.map((item) => {
-    if (item && typeof item === 'object') {
-      if (!isValidMuteUserId(item.id)) unresolved = true;
-      return item;
+  const items = [];
+  rawItems.forEach((item) => {
+    if (isPlainRecord(item)) {
+      if (getMuteUserKey(item)) items.push(item);
+      return;
     }
-    if (!isValidMuteUserId(item)) {
-      unresolved = true;
-      return item;
+    const user =
+      users && Object.prototype.hasOwnProperty.call(users, item)
+        ? users[item]
+        : null;
+    const id = isPlainRecord(user) ? getMuteUserKey(user) : null;
+    if (id && id === getMuteUserKey(item)) {
+      items.push({
+        id: user.id,
+        name: user.name,
+        profile_image_urls: user.profile_image_urls,
+      });
     }
-    const user = Object.prototype.hasOwnProperty.call(users, item)
-      ? users[item]
-      : null;
-    if (
-      !user ||
-      !isValidMuteUserId(user.id) ||
-      String(user.id).trim() !== String(item).trim()
-    ) {
-      unresolved = true;
-      return item;
-    }
-    return {
-      id: user.id,
-      name: user.name,
-      profile_image_urls: user.profile_image_urls,
-    };
   });
-  return { slice: { ...slice, items }, unresolved };
-}
-
-function hasUnresolvedMuteUsers(state) {
-  return normalizeMuteUsersSlice(
-    state && state.muteUsers,
-    state && state.entities,
-  ).unresolved;
+  return {
+    slice: { ...slice, items },
+    unresolved: items.length < rawItems.length,
+  };
 }
 
 function mergeMuteUsers(legacySlice, fileSlice) {
@@ -800,6 +784,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let previousPending = [];
     let previousConfirmed = null;
     let markerReadable = true;
+    // It may be readable on the next launch, unlike a corrupt record.
+    let markerReadFailed = false;
     let v5Migrated = false;
     let v4Attempted = false;
     let knownV4Keys = null;
@@ -810,8 +796,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
     let fallbackHistoryKeys = [];
     // Slices this launch restored from a readable v5 root (first launch only).
     let v5SliceKeys = [];
-    // V5 slices written into the first file snapshot, excluding deferred mute data.
-    let initialV5Written = [];
+    // The v5 root was read, whether or not there was one.
+    let v5Read = false;
+    // A legacy mute list has an item that cannot be proven.
+    let muteUnresolved = false;
+    // The records about the v4 mute list contradict each other.
+    let muteAmbiguous = false;
     // Browsing history ids migrated from a kept v4 key during initial migration.
     let initialV4HistoryWritten = null;
     // Baseline changes from slices a retry wrote; applied by configureStore
@@ -821,6 +811,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
 
     const isV4Key = (key) => key.indexOf(v4Prefix) === 0;
     const entitiesV4Key = `${v4Prefix}entities`;
+    const muteV4Key = `${v4Prefix}muteUsers`;
+    const v5WrittenBefore = () =>
+      (baseline && baseline[BASELINE_V5_WRITTEN]) || [];
     const isEntitiesPending = () =>
       failed.has(entitiesV4Key) ||
       failed.has(v4Prefix) ||
@@ -924,9 +917,126 @@ export default function getStoredStateMigrateToFileSystemStorage(
 
     const buildInitialBaseline = (state) => toPersistedForm(state);
 
-    const finish = async (source, state) => {
+    const listV4Keys = async () => {
+      if (!Array.isArray(knownV4Keys)) {
+        try {
+          knownV4Keys = await callStorageMethod(v4Config.storage, 'getAllKeys');
+        } catch (_err) {
+          knownV4Keys = null;
+        }
+      }
+      return knownV4Keys;
+    };
+
+    // Keeps every source of the mute lists. An unknown key listing is not
+    // proof that a key is absent.
+    const keepMuteSources = async (v5Mute) => {
+      const keys = await listV4Keys();
+      if (v5Mute !== undefined) {
+        v5Migrated = false;
+        resolved.delete(v5Key);
+        failed.add(v5Key);
+      }
+      [muteV4Key, entitiesV4Key].forEach((key) => {
+        if (!Array.isArray(keys) || keys.includes(key)) {
+          failed.add(key);
+          succeeded.delete(key);
+        }
+      });
+    };
+
+    // Returns the lists of both generations as users, without those the user
+    // unmuted while the lists were outstanding. One item that cannot be
+    // proven defers both lists as a whole.
+    const importMutes = async (v4Mute, v5Mute, entities, replay) => {
+      const lists = [v4Mute, v5Mute].map((legacy) =>
+        legacy === undefined
+          ? undefined
+          : resolveMuteUsers(legacy, entities && entities.users),
+      );
+      if (lists.some((result) => result && result.unresolved)) {
+        muteUnresolved = true;
+        await keepMuteSources(v5Mute);
+        return [undefined, undefined];
+      }
+      const removed = new Set((replay && replay.removed) || []);
+      const isWanted = (item) =>
+        !(replay && replay.cleared) && !removed.has(getMuteUserKey(item));
+      return lists.map(
+        (result) =>
+          result && {
+            ...result.slice,
+            items: result.slice.items.filter(isWanted),
+          },
+      );
+    };
+
+    const withMutes = (state, muteUsers) => {
+      const { muteUsers: _raw, ...others } = state;
+      return muteUsers ? { ...others, muteUsers } : others;
+    };
+
+    // While a legacy mute list is outstanding, the saved slice says so, and
+    // the reducer notes there what the user removes. Being part of the root,
+    // the note is as durable as the edit. Once every list was imported it
+    // says 'committed', and none is imported again.
+    const trackMuteReplay = (source, state) => {
+      const muteUsers = state && state.muteUsers;
+      const replay = muteUsers && muteUsers.legacyReplay;
+      if (muteAmbiguous || (replay && replay.status === 'committed')) {
+        return state;
+      }
+      const outstanding =
+        muteUnresolved ||
+        failed.has(muteV4Key) ||
+        failed.has(v4Prefix) ||
+        (failed.has(v5Key) &&
+          !v5Read &&
+          !v5WrittenBefore().includes('muteUsers')) ||
+        // A first launch from v5 leaves unmarked v4 keys to the next one.
+        (source === 'asyncstorage_v5' &&
+          Array.isArray(knownV4Keys) &&
+          knownV4Keys.includes(muteV4Key) &&
+          !succeeded.has(muteV4Key) &&
+          !isConfirmedLegacyKey(muteV4Key, previousConfirmed));
+      if (outstanding === Boolean(replay)) {
+        return state;
+      }
+      return {
+        ...state,
+        muteUsers: {
+          items: [],
+          ...muteUsers,
+          legacyReplay: outstanding
+            ? { status: 'pending', removed: [], cleared: false }
+            : { status: 'committed' },
+        },
+      };
+    };
+
+    const finish = async (source, loadedState) => {
+      const state = trackMuteReplay(source, loadedState);
+      // The lists that the first file takes from v5. If the root is kept,
+      // what the user removes from them must not come back from it. Entities
+      // are trimmed when saved, so a kept root still has more of them.
+      const initialV5Written =
+        source === 'asyncstorage_v5'
+          ? v5SliceKeys.filter(
+              (key) =>
+                key !== 'entities' &&
+                COLLECTION_SLICES.has(key) &&
+                !(key === 'muteUsers' && muteUnresolved),
+            )
+          : [];
       let cleanupBlocked = !markerReadable || !historyQuarantineReadable;
-      let baselineUnavailable = false;
+      // Without the pending record a first launch cannot note which lists its
+      // kept sources would bring back, so it leaves the import to the next.
+      let baselineUnavailable =
+        markerReadFailed &&
+        source !== 'filesystem' &&
+        Object.keys(loadedState || {}).some((key) =>
+          COLLECTION_SLICES.has(key),
+        );
       const initialHistory = source === 'filesystem' ? null : initialV4HistoryWritten;
       const hasInitialHistory = initialHistory && Object.keys(initialHistory).length > 0;
       const previousHistory = baseline && baseline[BASELINE_V4_HISTORY_WRITTEN];
@@ -947,7 +1057,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           fallbackHistoryKeys.forEach((key) => resolved.add(key));
         } catch (_err) {
           cleanupBlocked = true;
-          baselineUnavailable = !markerReadable;
+          baselineUnavailable = baselineUnavailable || !markerReadable;
           // If this record cannot be verified, keep the exact decisions in
           // the already-verified pending receipt before Redux can write.
           quarantinedV4History.forEach((token) =>
@@ -1013,11 +1123,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
               if (v5SliceKeys.length) {
                 initialBaseline[BASELINE_V5_KEYS] = v5SliceKeys;
               }
-              const baselineV5Written = initialV5Written.filter(
-                (key) => key !== 'entities',
-              );
-              if (baselineV5Written.length) {
-                initialBaseline[BASELINE_V5_WRITTEN] = baselineV5Written;
+              if (initialV5Written.length) {
+                initialBaseline[BASELINE_V5_WRITTEN] = initialV5Written;
               }
               if (
                 initialV4HistoryWritten &&
@@ -1040,7 +1147,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
               key !== 'entities' && COLLECTION_SLICES.has(key);
             const hasReplayRisk =
               hasInitialHistory ||
-              initialV5Written.some(replaySensitive) ||
+              initialV5Written.length > 0 ||
               pendingKeys.some(
                 (key) =>
                   key === v4Prefix ||
@@ -1048,7 +1155,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
                     COLLECTION_SLICES.has(key.slice(v4Prefix.length))),
               ) ||
               (pendingKeys.includes(v5Key) &&
-                Object.keys(state || {}).some(replaySensitive));
+                Object.keys(loadedState || {}).some(replaySensitive));
             if (hasReplayRisk) {
               cleanupBlocked = true;
               baselineUnavailable = true;
@@ -1109,7 +1216,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
     const retryPending = async (fileState) => {
       let v5Slices = {};
       let v4Slices = {};
+      const muteReplay = fileState.muteUsers && fileState.muteUsers.legacyReplay;
+      const muteReplayPending = Boolean(
+        muteReplay && muteReplay.status === 'pending',
+      );
       const shouldRetryV5 =
+        muteReplayPending ||
         previousPending.indexOf(v5Key) !== -1 ||
         !(
           Array.isArray(previousConfirmed) &&
@@ -1119,6 +1231,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
         try {
           const restored = await getStoredState(v5Config);
           resolved.add(v5Key);
+          v5Read = true;
           if (hasRestorableState(restored)) {
             const { _persist, ...slices } = restored;
             v5SliceKeys = Object.keys(slices);
@@ -1132,23 +1245,35 @@ export default function getStoredStateMigrateToFileSystemStorage(
         }
       }
       const v4Pending = previousPending.filter(isV4Key);
-      // A deferred unreceipted v5 mute ID may need an entity source that a
-      // previous cleanup confirmed but did not remove. The explicit pending
-      // entity key overrides that confirmation for this retry only, without
-      // reopening other confirmed history or settings.
       const rawMuteItems = v5Slices.muteUsers && v5Slices.muteUsers.items;
-      const priorV5Written = (baseline && baseline[BASELINE_V5_WRITTEN]) || [];
+      // An old confirmation says nothing about a mute list that is still
+      // outstanding: it is read again, and so are the entities it may need,
+      // without reopening other confirmed history or settings.
+      const recheckMuteV4 =
+        isConfirmedLegacyKey(muteV4Key, previousConfirmed) &&
+        (muteReplayPending ||
+          (!muteReplay && isPendingLegacyKey(muteV4Key, previousPending)));
       const forcePendingEntities =
-        previousPending.includes(entitiesV4Key) &&
-        !priorV5Written.includes('muteUsers') &&
-        Array.isArray(rawMuteItems) &&
-        rawMuteItems.some((item) => item != null && typeof item !== 'object');
+        recheckMuteV4 ||
+        muteReplayPending ||
+        (previousPending.includes(entitiesV4Key) &&
+          !v5WrittenBefore().includes('muteUsers') &&
+          Array.isArray(rawMuteItems) &&
+          rawMuteItems.some((item) => item != null && typeof item !== 'object'));
+      const forceRestoreKeys = [
+        ...(recheckMuteV4 ? [muteV4Key] : []),
+        ...(forcePendingEntities ? [entitiesV4Key] : []),
+      ];
       const shouldScanUnconfirmedV4 =
         v4Pending.indexOf(v4Prefix) !== -1 ||
         previousConfirmed === null ||
         (Array.isArray(previousConfirmed) &&
           !isConfirmedLegacyKey(v4Prefix, previousConfirmed));
-      if (v4Pending.length || shouldScanUnconfirmedV4) {
+      if (
+        v4Pending.length ||
+        shouldScanUnconfirmedV4 ||
+        forceRestoreKeys.length
+      ) {
         let onlyKeys = null;
         let skipConfirmedKeys = null;
         if (shouldScanUnconfirmedV4) {
@@ -1159,9 +1284,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
             onlyKeys = uniqueSorted([...onlyKeys, ...ENTITY_GROUP]);
           }
         }
-        if (forcePendingEntities) {
+        if (forceRestoreKeys.length) {
           // In an exact/prefix-confirmed retry, avoid reopening other
           // confirmed members of ENTITY_GROUP expanded above.
+          onlyKeys = null;
           skipConfirmedKeys = previousConfirmed || [];
         }
         try {
@@ -1171,18 +1297,16 @@ export default function getStoredStateMigrateToFileSystemStorage(
                 ? {
                     ...v4Config,
                     skipConfirmedKeys,
-                    ...(forcePendingEntities
-                      ? { forceRestoreKeys: [entitiesV4Key] }
-                      : {}),
+                    forceRestoreKeys,
                   }
                 : v4Config,
               onlyKeys,
             );
           knownV4Keys = allKeys || null;
           v4Slices = state || {};
-          const attempted = forcePendingEntities
+          const attempted = forceRestoreKeys.length
             ? v4Pending.filter((key) =>
-                key === entitiesV4Key ||
+                forceRestoreKeys.includes(key) ||
                 !isConfirmedLegacyKey(key, skipConfirmedKeys),
               )
             : v4Pending;
@@ -1236,13 +1360,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           // Leave unverified legacy keys untouched when key listing fails.
         }
       }
-      if (!Object.keys(v4Slices).length && !Object.keys(v5Slices).length) {
-        return fileState;
-      }
-      const v5Written =
-        baseline && Array.isArray(baseline[BASELINE_V5_WRITTEN])
-          ? baseline[BASELINE_V5_WRITTEN]
-          : [];
+      const v5Written = v5WrittenBefore();
       const v4HistoryWritten =
         baseline &&
         baseline[BASELINE_V4_HISTORY_WRITTEN] &&
@@ -1264,40 +1382,6 @@ export default function getStoredStateMigrateToFileSystemStorage(
           trustFileEntities ? fileState.entities : undefined,
         ),
       );
-      const rawMuteEntities = mergeEntities(
-        availableEntities,
-        fileState.entities,
-      );
-      const rawV4Mute = normalizeMuteUsersSlice(
-        v4Slices.muteUsers,
-        rawMuteEntities,
-      );
-      const rawV5Mute = normalizeMuteUsersSlice(
-        v5Slices.muteUsers,
-        rawMuteEntities,
-      );
-      if (rawV4Mute.unresolved) {
-        delete v4Slices.muteUsers;
-        failed.add(`${v4Prefix}muteUsers`);
-        succeeded.delete(`${v4Prefix}muteUsers`);
-      } else if (rawV4Mute.slice) {
-        v4Slices.muteUsers = rawV4Mute.slice;
-      }
-      if (rawV5Mute.unresolved && v5Written.indexOf('muteUsers') === -1) {
-        delete v5Slices.muteUsers;
-        v5Migrated = false;
-        failed.add(v5Key);
-        if (
-          Object.prototype.hasOwnProperty.call(v4Slices, 'entities') ||
-          !Array.isArray(knownV4Keys) ||
-          knownV4Keys.includes(entitiesV4Key)
-        ) {
-          failed.add(entitiesV4Key);
-          succeeded.delete(entitiesV4Key);
-        }
-      } else if (rawV5Mute.slice && v5Written.indexOf('muteUsers') === -1) {
-        v5Slices.muteUsers = rawV5Mute.slice;
-      }
       const filteredV4 = filterOrphanV4HistorySlices(
         v4Slices,
         availableEntities,
@@ -1305,42 +1389,52 @@ export default function getStoredStateMigrateToFileSystemStorage(
       );
       v4Slices = filteredV4.state || {};
       const newlyWrittenV4History = filteredV4.newlyWritten || {};
-      // Normalize and validate mute users before merging. Every malformed
-      // item defers the whole slice and keeps its raw source for retry.
-      if (
-        v5Written.indexOf('muteUsers') === -1 &&
-        v5Slices.muteUsers &&
-        Array.isArray(v5Slices.muteUsers.items)
-      ) {
-        const normalizedMute = normalizeMuteUsersSlice(
-          v5Slices.muteUsers,
-          mergeEntities(availableEntities, fileState.entities),
-        );
-        if (normalizedMute.unresolved) {
-          delete v5Slices.muteUsers;
-          v5Migrated = false;
-          failed.add(v5Key);
-          if (!knownV4Keys) {
-            try {
-              knownV4Keys = await callStorageMethod(
-                v4Config.storage, 'getAllKeys',
-              );
-            } catch (_err) {
-              knownV4Keys = null;
-            }
-          }
-          if (
-            Object.prototype.hasOwnProperty.call(v4Slices, 'entities') ||
-            !Array.isArray(knownV4Keys) ||
-            knownV4Keys.includes(entitiesV4Key)
-          ) {
-            failed.add(entitiesV4Key);
-            succeeded.delete(entitiesV4Key);
-          }
-        } else if (normalizedMute.slice) {
-          v5Slices.muteUsers = normalizedMute.slice;
-        }
+      if (muteReplay && muteReplay.status === 'committed') {
+        delete v4Slices.muteUsers;
+        delete v5Slices.muteUsers;
       }
+      if (v5Written.includes('muteUsers')) {
+        delete v5Slices.muteUsers;
+      }
+      // The current file has the last word on a user, and a kept v5 root may
+      // have been repaired since its entities were merged.
+      const muteEntities = mergeEntities(
+        v4Slices.entities,
+        mergeEntities(v5Slices.entities, fileState.entities),
+      );
+      if (recheckMuteV4 && !muteReplay) {
+        // Pending and confirmed: either its cleanup was interrupted, or an
+        // older version never imported it. Users the file lacks may have been
+        // unmuted since, so they are neither imported nor deleted.
+        const savedIds = new Set(
+          ((fileState.muteUsers && fileState.muteUsers.items) || []).map(
+            getMuteUserKey,
+          ),
+        );
+        const { slice, unresolved } = resolveMuteUsers(
+          v4Slices.muteUsers || { items: [] },
+          muteEntities.users,
+        );
+        muteAmbiguous =
+          failed.has(muteV4Key) ||
+          failed.has(v4Prefix) ||
+          unresolved ||
+          slice.items.some((item) => !savedIds.has(getMuteUserKey(item)));
+        if (muteAmbiguous) {
+          await keepMuteSources(v5Slices.muteUsers);
+        }
+        delete v4Slices.muteUsers;
+      }
+      const [v4Mute, v5Mute] = await importMutes(
+        v4Slices.muteUsers,
+        v5Slices.muteUsers,
+        muteEntities,
+        muteReplay,
+      );
+      if (v4Mute) v4Slices.muteUsers = v4Mute;
+      else delete v4Slices.muteUsers;
+      if (v5Mute) v5Slices.muteUsers = v5Mute;
+      else delete v5Slices.muteUsers;
       const combinedKeys = uniqueSorted([
         ...Object.keys(v4Slices),
         ...Object.keys(v5Slices),
@@ -1485,8 +1579,9 @@ export default function getStoredStateMigrateToFileSystemStorage(
 
     try {
       previousPending = await readPendingLegacyKeys(markerStorage);
-    } catch (_err) {
+    } catch (err) {
       markerReadable = false;
+      markerReadFailed = !(err instanceof SyntaxError);
     }
 
     try {
@@ -1554,10 +1649,10 @@ export default function getStoredStateMigrateToFileSystemStorage(
     try {
       const v5State = await getStoredState(v5Config);
       resolved.add(v5Key);
+      v5Read = true;
       if (hasRestorableState(v5State)) {
         v5Migrated = true;
         v5SliceKeys = Object.keys(v5State).filter((key) => key !== '_persist');
-        initialV5Written = v5SliceKeys.slice();
         const normalizedV5State = Object.prototype.hasOwnProperty.call(
           v5State,
           'auth',
@@ -1565,6 +1660,8 @@ export default function getStoredStateMigrateToFileSystemStorage(
           ? { ...v5State, auth: normalizeLegacyAuth(v5State.auth) }
           : v5State;
         const v4Pending = previousPending.filter(isV4Key);
+        let initialState = normalizedV5State;
+        let v4State;
         if (v4Pending.length) {
           let onlyKeys = null;
           if (v4Pending.indexOf(v4Prefix) === -1) {
@@ -1585,7 +1682,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
                 normalizedV5State.entities,
               ),
             );
-            const v4State = filteredV4.state;
+            v4State = filteredV4.state;
             if (Object.keys(filteredV4.newlyWritten).length) {
               initialV4HistoryWritten = filteredV4.newlyWritten;
             }
@@ -1599,78 +1696,40 @@ export default function getStoredStateMigrateToFileSystemStorage(
                   v5Slices[key],
                 );
               });
-              const normalizedMute = normalizeMuteUsersSlice(
-                combined.muteUsers,
-                combined.entities,
-              );
-              if (!normalizedMute.unresolved) {
-                if (normalizedMute.slice) {
-                  combined.muteUsers = normalizedMute.slice;
-                }
-                return finish('asyncstorage_v5', combined);
-              }
-              delete combined.muteUsers;
-              initialV5Written = v5SliceKeys.filter(
-                (key) => key !== 'muteUsers',
-              );
-              v5Migrated = false;
-              resolved.delete(v5Key);
-              failed.add(v5Key);
-              failed.add(entitiesV4Key);
-              succeeded.delete(entitiesV4Key);
+              initialState = combined;
             }
           } catch (_v4Err) {
             failed.add(v4Prefix);
           }
         }
-        let candidateState = normalizedV5State;
-        let candidateEntities = normalizedV5State.entities;
-        const candidateMute = normalizedV5State.muteUsers;
-        if (candidateMute && Array.isArray(candidateMute.items)) {
-          // A v4 entities key may exist without a pending marker. Read it
-          // before deciding whether a primitive ID is safe to materialize.
+        const rawV4Mute = v4State && v4State.muteUsers;
+        const rawV5Mute = normalizedV5State.muteUsers;
+        let muteEntities = initialState.entities;
+        await listV4Keys();
+        if (
+          rawV5Mute !== undefined &&
+          !(v4State && v4State.entities) &&
+          resolveMuteUsers(rawV5Mute, muteEntities && muteEntities.users)
+            .unresolved
+        ) {
+          // The v4 users are there without a pending mark. They are only
+          // looked up: the next launch migrates that key with its history.
           try {
-            const entityRead = await getStoredStateV4(v4Config, ['entities']);
-            knownV4Keys = entityRead.allKeys || knownV4Keys;
-            recordV4Read(
-              entityRead.failedKeys,
-              entityRead.succeededKeys,
-              [],
-            );
-            candidateEntities = mergeEntities(
-              entityRead.state && entityRead.state.entities,
-              candidateEntities,
-            );
-          } catch (_entityErr) {
-            failed.add(entitiesV4Key);
+            const { state } = await getStoredStateV4(v4Config, ['entities']);
+            muteEntities = mergeEntities(state && state.entities, muteEntities);
+          } catch (_entitiesErr) {
+            // The ids stay unproven, which keeps every source.
           }
         }
-        const normalizedMute = normalizeMuteUsersSlice(
-          candidateMute,
-          candidateEntities,
+        const [v4Mute, v5Mute] = await importMutes(
+          rawV4Mute,
+          rawV5Mute,
+          muteEntities,
         );
-        if (normalizedMute.unresolved) {
-          candidateState = { ...normalizedV5State };
-          delete candidateState.muteUsers;
-          initialV5Written = v5SliceKeys.filter((key) => key !== 'muteUsers');
-          v5Migrated = false;
-          resolved.delete(v5Key);
-          failed.add(v5Key);
-          if (
-            Array.isArray(knownV4Keys) &&
-            knownV4Keys.includes(entitiesV4Key)
-          ) {
-            failed.add(entitiesV4Key);
-            succeeded.delete(entitiesV4Key);
-          }
-        } else if (normalizedMute.slice) {
-          candidateState = {
-            ...normalizedV5State,
-            muteUsers: normalizedMute.slice,
-            ...(candidateEntities ? { entities: candidateEntities } : {}),
-          };
-        }
-        return finish('asyncstorage_v5', candidateState);
+        return finish(
+          'asyncstorage_v5',
+          withMutes(initialState, mergeMuteUsers(v4Mute, v5Mute)),
+        );
       }
     } catch (_err) {
       // Fall back to v4 AsyncStorage migration when v5 key is unreadable.
@@ -1691,29 +1750,12 @@ export default function getStoredStateMigrateToFileSystemStorage(
         initialV4HistoryWritten = filteredV4.newlyWritten;
       }
       if (hasRestorableState(v4State)) {
-        const normalizedMute = normalizeMuteUsersSlice(
+        const [v4Mute] = await importMutes(
           v4State.muteUsers,
+          undefined,
           v4State.entities,
         );
-        if (normalizedMute.unresolved) {
-          const retainedV4State = { ...v4State };
-          delete retainedV4State.muteUsers;
-          failed.add(`${v4Prefix}muteUsers`);
-          succeeded.delete(`${v4Prefix}muteUsers`);
-          if (
-            Object.prototype.hasOwnProperty.call(v4State, 'entities') ||
-            !Array.isArray(knownV4Keys) ||
-            knownV4Keys.includes(entitiesV4Key)
-          ) {
-            failed.add(entitiesV4Key);
-            succeeded.delete(entitiesV4Key);
-          }
-          return finish('asyncstorage_v4', retainedV4State);
-        }
-        const normalizedV4State = normalizedMute.slice
-          ? { ...v4State, muteUsers: normalizedMute.slice }
-          : v4State;
-        return finish('asyncstorage_v4', normalizedV4State);
+        return finish('asyncstorage_v4', withMutes(v4State, v4Mute));
       }
     } catch (_err) {
       // Listing legacy keys failed: every v4 key stays pending.

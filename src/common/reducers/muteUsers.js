@@ -1,5 +1,12 @@
 import { MUTE_USERS } from '../constants/actionTypes';
 
+// Set by the storage migration while an old mute list could not be imported
+// completely. What the user removes until then must not come back with it.
+const noteRemoval = (state, change) =>
+  state.legacyReplay && state.legacyReplay.status === 'pending'
+    ? { legacyReplay: { ...state.legacyReplay, ...change } }
+    : null;
+
 export default function muteTags(
   state = {
     items: [],
@@ -29,11 +36,18 @@ export default function muteTags(
       return {
         ...state,
         items: state.items.filter((item) => item.id !== action.payload.id),
+        ...noteRemoval(state, {
+          removed: [
+            ...(state.legacyReplay?.removed || []),
+            String(action.payload.id).trim(),
+          ],
+        }),
       };
     case MUTE_USERS.CLEAR:
       return {
         ...state,
         items: [],
+        ...noteRemoval(state, { cleared: true }),
       };
     case MUTE_USERS.RESTORE: {
       const restored = action.payload && action.payload.state;
@@ -52,6 +66,7 @@ export default function muteTags(
       return {
         ...state,
         items: validItems,
+        ...(validItems !== state.items && noteRemoval(state, { cleared: true })),
       };
     }
     default:

@@ -31,6 +31,7 @@ import getStoredStateMigrateToFileSystemStorage, {
   isConfirmedLegacyKey,
   isPendingLegacyKey,
   readConfirmedLegacyKeys,
+  resolveMuteUsers,
   writeConfirmedLegacyKeys,
   writeMigrationBaseline,
   writePendingLegacyKeys,
@@ -190,6 +191,7 @@ const ENTITY_REFERRING_SLICES = [
 
 const markEntitiesToSave = (previous, state) =>
   previous &&
+  state.entities &&
   previous.entities === state.entities &&
   ENTITY_REFERRING_SLICES.some((key) => previous[key] !== state[key])
     ? { ...state, entities: { ...state.entities } }
@@ -624,44 +626,11 @@ export default function configureStore(options = {}) {
         return state;
       }
       const { entities, muteUsers, initialScreenSettings } = state;
-      const usersMap = (entities && entities.users) || {};
-      const muteItems = Array.isArray(muteUsers?.items) ? muteUsers.items : [];
       // migrate from array of id to array of object
-      const items = muteItems
-        .map((idOrUser) => {
-          if (idOrUser && typeof idOrUser === 'object') {
-            if (
-              typeof idOrUser.id === 'string' &&
-              idOrUser.id.trim().length > 0
-            ) {
-              return idOrUser;
-            }
-            if (
-              typeof idOrUser.id === 'number' &&
-              Number.isFinite(idOrUser.id)
-            ) {
-              return idOrUser;
-            }
-            return null;
-          }
-          const user = Object.prototype.hasOwnProperty.call(usersMap, idOrUser)
-            ? usersMap[idOrUser]
-            : null;
-          if (
-            user &&
-            ((typeof user.id === 'string' && user.id.trim().length > 0) ||
-              (typeof user.id === 'number' && Number.isFinite(user.id))) &&
-            String(user.id).trim() === String(idOrUser).trim()
-          ) {
-            return {
-              id: user.id,
-              name: user.name,
-              profile_image_urls: user.profile_image_urls,
-            };
-          }
-          return null;
-        })
-        .filter((item) => item);
+      const { items } = resolveMuteUsers(
+        muteUsers,
+        entities && entities.users,
+      ).slice;
       const nextRouteName =
         initialScreenSettings?.routeName === SCREENS.Ranking
           ? SCREENS.RankingPreview
@@ -669,6 +638,7 @@ export default function configureStore(options = {}) {
       return {
         ...state,
         muteUsers: {
+          ...muteUsers,
           items,
         },
         ...(initialScreenSettings
