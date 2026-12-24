@@ -48,14 +48,14 @@ class FollowingUserNewWorks extends Component {
 
   renderScene = ({ route }) => {
     const { active, navigation } = this.props;
-    const { illustFilterOptions, novelFilterOptions } = this.state;
+    const { index, illustFilterOptions, novelFilterOptions } = this.state;
     switch (route.key) {
       case 'illust':
         return (
           <FollowingUserIllusts
             renderEmpty={this.renderEmpty}
             navigation={navigation}
-            active={active}
+            active={active && index === 0}
             options={illustFilterOptions}
           />
         );
@@ -64,7 +64,7 @@ class FollowingUserNewWorks extends Component {
           <FollowingUserNovels
             renderEmpty={this.renderEmpty}
             navigation={navigation}
-            active={active}
+            active={active && index === 1}
             options={novelFilterOptions}
           />
         );
