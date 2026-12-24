@@ -1232,9 +1232,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
           ? baseline[BASELINE_V4_HISTORY_WRITTEN]
           : null;
       const effectiveV5Entities =
-        v5Written.indexOf('entities') !== -1 && !isEntitiesPending()
-          ? undefined
-          : v5Slices.entities;
+        v5Written.indexOf('entities') !== -1 ? undefined : v5Slices.entities;
       // An older release (or an unverified quarantine write) may already
       // have marked v4 entities pending. In that case a warmed file cache
       // alone is not evidence that a retained legacy ID was safe to import.
