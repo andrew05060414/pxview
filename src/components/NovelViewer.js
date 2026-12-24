@@ -1487,7 +1487,13 @@ class NovelPage extends PureComponent {
     }
   }
 
-  handleScrollBeginDrag = () => {
+  handleScrollBeginDrag = (e) => {
+    const { contentOffset } = (e && e.nativeEvent) || {};
+    if (contentOffset) {
+      // Android leaves out a scroll event that follows another one closely. So
+      // the list can have moved since, but not by this finger.
+      this.scrollY = contentOffset.y;
+    }
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;
     this.hasMomentum = false;

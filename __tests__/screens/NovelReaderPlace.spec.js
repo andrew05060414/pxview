@@ -1258,6 +1258,26 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       },
     );
 
+    test('is not replaced by a touch after late commands, one of them unreported', async () => {
+      const { store, reader, list, runLateCommand } = await openShortPage(
+        800,
+        0.1,
+        [100, WINDOW.height],
+      );
+      await reader.drag(8);
+      await reader.run(300);
+      // Android leaves out the event of the second one.
+      await runLateCommand(10);
+      await runLateCommand(200);
+      await reader.run(300);
+      expect(list.scrollY).toBe(200);
+      await reader.drag(8);
+      await reader.run(300);
+      await emitAppState('background');
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    });
+
     if (os === 'ios') {
       test.each([
         ['at once', 800, 0],
