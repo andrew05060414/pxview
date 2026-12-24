@@ -181,8 +181,11 @@ async function getStoredStateV4(v4Config, onlyKeys = null) {
     .filter(passWhitelistBlacklist)
     .filter((key) => !onlyKeys || onlyKeys.indexOf(key) !== -1)
     .filter((key) => {
+      const storageKey = createStorageKey(key);
       const skipConfirmed = v4Config && v4Config.skipConfirmedKeys;
-      return !skipConfirmed || !isConfirmedLegacyKey(createStorageKey(key), skipConfirmed);
+      const forceRestore = v4Config && v4Config.forceRestoreKeys;
+      return (forceRestore && forceRestore.includes(storageKey)) ||
+        !skipConfirmed || !isConfirmedLegacyKey(storageKey, skipConfirmed);
     });
   const failedKeys = [];
   const transientFailedKeys = [];
@@ -1054,6 +1057,17 @@ export default function getStoredStateMigrateToFileSystemStorage(
         }
       }
       const v4Pending = previousPending.filter(isV4Key);
+      // A deferred unreceipted v5 mute ID may need an entity source that a
+      // previous cleanup confirmed but did not remove. The explicit pending
+      // entity key overrides that confirmation for this retry only, without
+      // reopening other confirmed history or settings.
+      const rawMuteItems = v5Slices.muteUsers && v5Slices.muteUsers.items;
+      const priorV5Written = (baseline && baseline[BASELINE_V5_WRITTEN]) || [];
+      const forcePendingEntities =
+        previousPending.includes(entitiesV4Key) &&
+        !priorV5Written.includes('muteUsers') &&
+        Array.isArray(rawMuteItems) &&
+        rawMuteItems.some((item) => item != null && typeof item !== 'object');
       const shouldScanUnconfirmedV4 =
         v4Pending.indexOf(v4Prefix) !== -1 ||
         previousConfirmed === null ||
@@ -1070,15 +1084,34 @@ export default function getStoredStateMigrateToFileSystemStorage(
             onlyKeys = uniqueSorted([...onlyKeys, ...ENTITY_GROUP]);
           }
         }
+        if (forcePendingEntities) {
+          // In an exact/prefix-confirmed retry, avoid reopening other
+          // confirmed members of ENTITY_GROUP expanded above.
+          skipConfirmedKeys = previousConfirmed || [];
+        }
         try {
-          const { state, failedKeys, succeededKeys } = await getStoredStateV4(
-            skipConfirmedKeys
-              ? { ...v4Config, skipConfirmedKeys }
-              : v4Config,
-            onlyKeys,
-          );
+          const { state, failedKeys, succeededKeys, allKeys } =
+            await getStoredStateV4(
+              skipConfirmedKeys
+                ? {
+                    ...v4Config,
+                    skipConfirmedKeys,
+                    ...(forcePendingEntities
+                      ? { forceRestoreKeys: [entitiesV4Key] }
+                      : {}),
+                  }
+                : v4Config,
+              onlyKeys,
+            );
+          knownV4Keys = allKeys || null;
           v4Slices = state || {};
-          recordV4Read(failedKeys, succeededKeys, v4Pending);
+          const attempted = forcePendingEntities
+            ? v4Pending.filter((key) =>
+                key === entitiesV4Key ||
+                !isConfirmedLegacyKey(key, skipConfirmedKeys),
+              )
+            : v4Pending;
+          recordV4Read(failedKeys, succeededKeys, attempted);
         } catch (_err) {
           failed.add(v4Prefix);
         }
@@ -1163,24 +1196,52 @@ export default function getStoredStateMigrateToFileSystemStorage(
       );
       v4Slices = filteredV4.state || {};
       const newlyWrittenV4History = filteredV4.newlyWritten || {};
-      // A v5 mute list can contain old numeric IDs that require the still
-      // pending v4 entities. Defer the whole slice (not just the missing IDs):
-      // a whole-slice replay receipt must not discard unresolved entries, and
-      // importing a partial list would let its saved entries replay on clear.
+      // A primitive old mute ID must resolve to the user with that ID in
+      // the eventual merged entities, not merely to a truthy cache entry.
+      // This also applies after a successful read: malformed data is not a
+      // confirmed migration. Defer the whole slice and retain its sources.
       const muteItems = v5Slices.muteUsers && v5Slices.muteUsers.items;
       if (
-        isEntitiesPending() &&
         v5Written.indexOf('muteUsers') === -1 &&
         Array.isArray(muteItems)
       ) {
         const users = mergeEntities(availableEntities, fileState.entities).users || {};
-        const hasUnresolvedId = muteItems.some((item) =>
-          item != null && typeof item !== 'object' && !users[item],
-        );
+        const validId = (id) =>
+          (typeof id === 'string' && id.length > 0) ||
+          (typeof id === 'number' && Number.isFinite(id));
+        const hasUnresolvedId = muteItems.some((item) => {
+          if (item == null || typeof item === 'object') return false;
+          const user = Object.prototype.hasOwnProperty.call(users, item)
+            ? users[item]
+            : null;
+          return !validId(item) || !user || !validId(user.id) ||
+            String(user.id) !== String(item);
+        });
         if (hasUnresolvedId) {
           delete v5Slices.muteUsers;
           v5Migrated = false;
           failed.add(v5Key);
+          // A v4 entity may still be needed after a malformed file cache
+          // is trimmed/repaired. Include previously confirmed but retained
+          // raw sources: the read scan can skip them, but they must not be
+          // deleted. An unknown key listing is not proof of absence.
+          if (!knownV4Keys) {
+            try {
+              knownV4Keys = await callStorageMethod(
+                v4Config.storage, 'getAllKeys',
+              );
+            } catch (_err) {
+              knownV4Keys = null;
+            }
+          }
+          if (
+            Object.prototype.hasOwnProperty.call(v4Slices, 'entities') ||
+            !Array.isArray(knownV4Keys) ||
+            knownV4Keys.includes(entitiesV4Key)
+          ) {
+            failed.add(entitiesV4Key);
+            succeeded.delete(entitiesV4Key);
+          }
         }
       }
       const combinedKeys = uniqueSorted([
