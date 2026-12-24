@@ -1243,6 +1243,40 @@ export default function getStoredStateMigrateToFileSystemStorage(
           trustFileEntities ? fileState.entities : undefined,
         ),
       );
+      const rawMuteEntities = mergeEntities(
+        availableEntities,
+        fileState.entities,
+      );
+      const rawV4Mute = normalizeMuteUsersSlice(
+        v4Slices.muteUsers,
+        rawMuteEntities,
+      );
+      const rawV5Mute = normalizeMuteUsersSlice(
+        v5Slices.muteUsers,
+        rawMuteEntities,
+      );
+      if (rawV4Mute.unresolved) {
+        delete v4Slices.muteUsers;
+        failed.add(`${v4Prefix}muteUsers`);
+        succeeded.delete(`${v4Prefix}muteUsers`);
+      } else if (rawV4Mute.slice) {
+        v4Slices.muteUsers = rawV4Mute.slice;
+      }
+      if (rawV5Mute.unresolved && v5Written.indexOf('muteUsers') === -1) {
+        delete v5Slices.muteUsers;
+        v5Migrated = false;
+        failed.add(v5Key);
+        if (
+          Object.prototype.hasOwnProperty.call(v4Slices, 'entities') ||
+          !Array.isArray(knownV4Keys) ||
+          knownV4Keys.includes(entitiesV4Key)
+        ) {
+          failed.add(entitiesV4Key);
+          succeeded.delete(entitiesV4Key);
+        }
+      } else if (rawV5Mute.slice && v5Written.indexOf('muteUsers') === -1) {
+        v5Slices.muteUsers = rawV5Mute.slice;
+      }
       const filteredV4 = filterOrphanV4HistorySlices(
         v4Slices,
         availableEntities,
@@ -1259,7 +1293,7 @@ export default function getStoredStateMigrateToFileSystemStorage(
       ) {
         const normalizedMute = normalizeMuteUsersSlice(
           v5Slices.muteUsers,
-          availableEntities,
+          mergeEntities(availableEntities, fileState.entities),
         );
         if (normalizedMute.unresolved) {
           delete v5Slices.muteUsers;
@@ -1632,7 +1666,29 @@ export default function getStoredStateMigrateToFileSystemStorage(
         initialV4HistoryWritten = filteredV4.newlyWritten;
       }
       if (hasRestorableState(v4State)) {
-        return finish('asyncstorage_v4', v4State);
+        const normalizedMute = normalizeMuteUsersSlice(
+          v4State.muteUsers,
+          v4State.entities,
+        );
+        if (normalizedMute.unresolved) {
+          const retainedV4State = { ...v4State };
+          delete retainedV4State.muteUsers;
+          failed.add(`${v4Prefix}muteUsers`);
+          succeeded.delete(`${v4Prefix}muteUsers`);
+          if (
+            Object.prototype.hasOwnProperty.call(v4State, 'entities') ||
+            !Array.isArray(knownV4Keys) ||
+            knownV4Keys.includes(entitiesV4Key)
+          ) {
+            failed.add(entitiesV4Key);
+            succeeded.delete(entitiesV4Key);
+          }
+          return finish('asyncstorage_v4', retainedV4State);
+        }
+        const normalizedV4State = normalizedMute.slice
+          ? { ...v4State, muteUsers: normalizedMute.slice }
+          : v4State;
+        return finish('asyncstorage_v4', normalizedV4State);
       }
     } catch (_err) {
       // Listing legacy keys failed: every v4 key stays pending.
