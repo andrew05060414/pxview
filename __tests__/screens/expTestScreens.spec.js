@@ -68,6 +68,8 @@ jest.mock('../../src/common/helpers/firebase', () => ({
 
 let Root;
 let RankingList;
+let NovelViewer;
+let NovelDetailContent;
 
 beforeAll(() => {
   // redux-persist's rehydrate timeout (15 s) must not keep Jest waiting
@@ -90,6 +92,8 @@ beforeAll(() => {
   require('../../src/screens/App/Root');
   RankingList = require('../../src/screens/Ranking/RankingList').default
     .WrappedComponent;
+  NovelViewer = require('../../src/components/NovelViewer').default;
+  NovelDetailContent = require('../../src/components/NovelDetailContent').default;
   Root = register.mock.calls.find(([name]) => name === 'PxViewR')[1]();
 }, 120000);
 
@@ -99,6 +103,7 @@ afterAll(() => {
 
 const openTestScreen = async (testScreen) => {
   let tree;
+  RNFetchBlob.fs.writeFile.mockClear();
   await act(async () => {
     tree = renderer.create(<Root test_screen={testScreen} />);
   });
@@ -111,21 +116,25 @@ const openTestScreen = async (testScreen) => {
 };
 
 const getShownScreen = () => {
-  const [path, routePath] = RNFetchBlob.fs.writeFile.mock.calls.at(-1);
+  const [path, routePath] = RNFetchBlob.fs.writeFile.mock.calls
+    .filter(([file]) => file.endsWith('/exp-shown-screen.txt'))
+    .at(-1);
   expect(path).toMatch(/\/exp-shown-screen\.txt$/);
-  return routePath.split('/')[0];
+  return routePath;
 };
 
 // keep in step with scripts/ios-launch-check.sh
 test.each([
   [undefined, 'Auth'],
-  ['home', 'Main'],
-  ['home_end', 'Main'],
-  ['trending', 'Main'],
-  ['my_page', 'Main'],
+  ['home', 'Main/Recommended'],
+  ['home_end', 'Main/Recommended'],
+  ['trending', 'Main/Trending'],
+  ['my_page', 'Main/MyPageTab'],
   ['search', 'SearchResult'],
   ['detail', 'Detail'],
   ['detail_end', 'Detail'],
+  ['novel_detail', 'NovelDetail'],
+  ['novel_reader', 'NovelReader'],
   ['ranking_end', 'Ranking'],
   ['ranking_dark', 'Ranking'],
   ['settings', 'Settings'],
@@ -142,6 +151,16 @@ test.each([
     if (routeName === 'Ranking') {
       // nothing has loaded this list before
       expect(tree.root.findByType(RankingList).props.items).toHaveLength(30);
+    }
+    if (routeName === 'NovelDetail') {
+      expect(tree.root.findByType(NovelDetailContent).props.item.title).toBe(
+        'Exp Test Novel',
+      );
+    }
+    if (routeName === 'NovelReader') {
+      const viewer = tree.root.findByType(NovelViewer);
+      expect(viewer.props.novelId).toBe(20001);
+      expect(JSON.stringify(viewer.props.items)).toContain('Paragraph 40.');
     }
     await act(async () => tree.unmount());
   },

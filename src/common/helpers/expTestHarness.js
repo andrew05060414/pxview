@@ -324,7 +324,7 @@ export const navigateToTestScreen = (navigation, target) => {
 
   switch (screen) {
     case 'home':
-      navigation.navigate(SCREENS.Main);
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.Recommended });
       break;
     case 'trending':
       navigation.navigate(SCREENS.Main, { screen: SCREENS.Trending });

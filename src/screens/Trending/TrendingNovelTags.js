@@ -3,6 +3,8 @@ import { useSelector, useDispatch } from 'react-redux';
 import TagList from '../../components/TagList';
 import SimpleTagList from '../../components/SimpleTagList';
 import SearchHistory from '../../components/SearchHistory';
+import { TopInsetView } from '../../components/FloatingTop';
+import { globalStyles } from '../../styles';
 import {
   clearTrendingNovelTags,
   fetchTrendingNovelTags,
@@ -11,25 +13,26 @@ import { getTrendingNovelTagsItems } from '../../common/selectors';
 import { SEARCH_TYPES } from '../../common/constants';
 import useScrollToTop from '../../common/hooks/useScrollToTop';
 
-const TrendingNovelTags = ({ onPressSearchHistoryItem }) => {
+const TrendingNovelTags = ({ onPressSearchHistoryItem, active = true }) => {
   const ref = useRef();
+  const inactiveRef = useRef(null);
   const dispatch = useDispatch();
   const trendingNovelTags = useSelector((state) => state.trendingNovelTags);
   const { isShowNovelImage, isShowTrendingNovelTag } = useSelector(
     (state) => state.trendingSearchSettings,
   );
   const items = useSelector(getTrendingNovelTagsItems);
-  useScrollToTop(ref);
+  useScrollToTop(active ? ref : inactiveRef);
 
   useEffect(() => {
     // A refresh resets `loaded` too, but has already sent its request.
-    if (!trendingNovelTags.loaded && !trendingNovelTags.loading) {
+    if (active && !trendingNovelTags.loaded && !trendingNovelTags.loading) {
       dispatch(clearTrendingNovelTags());
       dispatch(fetchTrendingNovelTags());
     }
     // Not on `loading`: a failed request must not send itself again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, trendingNovelTags.loaded]);
+  }, [dispatch, active, trendingNovelTags.loaded]);
 
   const handleOnRefresh = () => {
     dispatch(clearTrendingNovelTags());
@@ -37,7 +40,11 @@ const TrendingNovelTags = ({ onPressSearchHistoryItem }) => {
   };
 
   if (!isShowTrendingNovelTag) {
-    return <SearchHistory onPressItem={onPressSearchHistoryItem} />;
+    return (
+      <TopInsetView style={globalStyles.container}>
+        <SearchHistory onPressItem={onPressSearchHistoryItem} />
+      </TopInsetView>
+    );
   }
   const Comp = isShowNovelImage ? TagList : SimpleTagList;
   return (

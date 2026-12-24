@@ -7,28 +7,31 @@ import {
 } from '../../common/actions/recommendedUsers';
 import SimpleUserList from '../../components/SimpleUserList';
 import SearchHistory from '../../components/SearchHistory';
+import { TopInsetView } from '../../components/FloatingTop';
+import { globalStyles } from '../../styles';
 import { getRecommendedUsersItems } from '../../common/selectors';
 import useScrollToTop from '../../common/hooks/useScrollToTop';
 
-const TrendingRecommendedUsers = ({ onPressSearchHistoryItem }) => {
+const TrendingRecommendedUsers = ({ onPressSearchHistoryItem, active = true }) => {
   const ref = useRef();
+  const inactiveRef = useRef(null);
   const dispatch = useDispatch();
   const recommendedUsers = useSelector((state) => state.recommendedUsers);
   const { isShowRecommendedUser, isShowRecommendedUserWork } = useSelector(
     (state) => state.trendingSearchSettings,
   );
   const items = useSelector(getRecommendedUsersItems);
-  useScrollToTop(ref);
+  useScrollToTop(active ? ref : inactiveRef);
 
   useEffect(() => {
     // A refresh resets `loaded` too, but has already sent its request.
-    if (!recommendedUsers.loaded && !recommendedUsers.loading) {
+    if (active && !recommendedUsers.loaded && !recommendedUsers.loading) {
       dispatch(clearRecommendedUsers());
       dispatch(fetchRecommendedUsers());
     }
     // Not on `loading`: a failed request must not send itself again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, recommendedUsers.loaded]);
+  }, [dispatch, active, recommendedUsers.loaded]);
 
   const loadMoreItems = () => {
     if (!recommendedUsers.loading && recommendedUsers.nextUrl) {
@@ -42,7 +45,11 @@ const TrendingRecommendedUsers = ({ onPressSearchHistoryItem }) => {
   };
 
   if (!isShowRecommendedUser) {
-    return <SearchHistory onPressItem={onPressSearchHistoryItem} />;
+    return (
+      <TopInsetView style={globalStyles.container}>
+        <SearchHistory onPressItem={onPressSearchHistoryItem} />
+      </TopInsetView>
+    );
   }
 
   if (isShowRecommendedUserWork) {
@@ -50,7 +57,7 @@ const TrendingRecommendedUsers = ({ onPressSearchHistoryItem }) => {
       <UserList
         ref={ref}
         userList={{ ...recommendedUsers, items }}
-        loadMoreItems={loadMoreItems}
+        loadMoreItems={active ? loadMoreItems : undefined}
         onRefresh={handleOnRefresh}
       />
     );
@@ -59,7 +66,7 @@ const TrendingRecommendedUsers = ({ onPressSearchHistoryItem }) => {
     <SimpleUserList
       ref={ref}
       data={{ ...recommendedUsers, items }}
-      loadMoreItems={loadMoreItems}
+      loadMoreItems={active ? loadMoreItems : undefined}
       onRefresh={handleOnRefresh}
     />
   );
