@@ -2,12 +2,12 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import {
   Alert,
-  Button,
   NativeModules,
   Switch,
   Text,
   TextInput,
 } from 'react-native';
+import { Button } from 'react-native-paper';
 import en from '../../src/common/constants/strings/en.json';
 import { reporter } from '../../src/common/helpers/pxviewEvents';
 import EventSettings from '../../src/screens/MyPage/EventSettings';
@@ -74,7 +74,7 @@ test('says that events could not be delivered yet, and can drop them', async () 
   await act(async () =>
     tree.root
       .findAllByType(Button)
-      .find(({ props }) => props.title === '保存配置')
+      .find(({ props }) => props.children === '保存配置')
       .props.onPress(),
   );
   const [, , buttons] = alert.mock.calls[0];
@@ -119,7 +119,7 @@ test('says what to do about a saved http address of a public host', async () => 
   const hasText = (text) =>
     tree.root.findAllByType(Text).some(({ props }) => props.children === text);
   const button = (title) =>
-    tree.root.findAllByType(Button).find(({ props }) => props.title === title);
+    tree.root.findAllByType(Button).find(({ props }) => props.children === title);
   const enter = (label, value) =>
     act(() =>
       tree.root

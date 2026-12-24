@@ -1,17 +1,18 @@
 import React, { useState, useMemo } from 'react';
-import { StyleSheet, View, FlatList, ScrollView, Text } from 'react-native';
+import { StyleSheet, View, FlatList, Text } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   useTheme,
   Button,
   ProgressBar,
-  Chip,
   Subheading,
   Caption,
   Divider,
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
 import BottomInset from '../../../components/BottomInset';
+import { Card, GlassBackground } from '../../../components/GroupedList';
+import SegmentBar from '../../../components/SegmentBar';
 import { TopInsetView } from '../../../components/FloatingTop';
 import PXListItem from '../../../components/PXListItem';
 import EmptyStateView from '../../../components/EmptyStateView';
@@ -31,9 +32,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   headerCard: {
-    padding: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#ccc',
+    padding: 16,
+    paddingBottom: 8,
   },
   syncRow: {
     flexDirection: 'row',
@@ -43,12 +43,6 @@ const styles = StyleSheet.create({
   },
   progressContainer: {
     marginVertical: 6,
-  },
-  chipsScrollView: {
-    marginVertical: 6,
-  },
-  chip: {
-    marginRight: 8,
   },
   authorSub: {
     flexDirection: 'row',
@@ -149,98 +143,80 @@ const FollowingInsights = ({ navigation }) => {
     <TopInsetView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
-      <View
-        style={[
-          styles.headerCard,
-          { backgroundColor: theme.colors.surface || theme.colors.background },
-        ]}
-      >
-        <View style={styles.syncRow}>
-          <View style={{ flex: 1, marginRight: 8 }}>
-            <Subheading>
-              {i18n.followingInsightsTitle} ({authorList.length})
-            </Subheading>
-            {lastSyncedAt ? (
+      <GlassBackground />
+      <Card>
+        <View style={styles.headerCard}>
+          <View style={styles.syncRow}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Subheading>
+                {i18n.followingInsightsTitle} ({authorList.length})
+              </Subheading>
+              {lastSyncedAt ? (
+                <Caption>
+                  {i18n.followingInsightsLastSynced}:{' '}
+                  {new Date(lastSyncedAt).toLocaleString()}
+                </Caption>
+              ) : null}
+              {error ? (
+                <Caption style={{ color: theme.colors.error }}>
+                  {String(error)}
+                </Caption>
+              ) : null}
+            </View>
+            <Button
+              mode={syncing ? 'outlined' : 'contained'}
+              buttonColor={syncing ? undefined : globalStyleVariables.PRIMARY_COLOR}
+              textColor={syncing ? globalStyleVariables.PRIMARY_COLOR : '#fff'}
+              loading={syncing}
+              onPress={handleOnPressSync}
+            >
+              {syncing
+                ? i18n.followingInsightsCancel
+                : i18n.followingInsightsSync}
+            </Button>
+          </View>
+
+          {syncing && (
+            <View style={styles.progressContainer}>
+              <ProgressBar
+                indeterminate={progress.pagesDone === 0}
+                progress={0.5}
+                color={globalStyleVariables.PRIMARY_COLOR}
+              />
               <Caption>
-                {i18n.followingInsightsLastSynced}:{' '}
-                {new Date(lastSyncedAt).toLocaleString()}
+                {i18n.followingInsightsSyncing} ({progress.authorsSynced}{' '}
+                {i18n.user})
               </Caption>
-            ) : null}
-            {error ? (
-              <Caption style={{ color: theme.colors.error }}>
-                {String(error)}
-              </Caption>
-            ) : null}
-          </View>
-          <Button
-            mode={syncing ? 'outlined' : 'contained'}
-            buttonColor={syncing ? undefined : globalStyleVariables.PRIMARY_COLOR}
-            textColor={syncing ? globalStyleVariables.PRIMARY_COLOR : '#fff'}
-            loading={syncing}
-            onPress={handleOnPressSync}
-          >
-            {syncing
-              ? i18n.followingInsightsCancel
-              : i18n.followingInsightsSync}
-          </Button>
+            </View>
+          )}
         </View>
-
-        {syncing && (
-          <View style={styles.progressContainer}>
-            <ProgressBar
-              indeterminate={progress.pagesDone === 0}
-              progress={0.5}
-              color={globalStyleVariables.PRIMARY_COLOR}
-            />
-            <Caption>
-              {i18n.followingInsightsSyncing} ({progress.authorsSynced}{' '}
-              {i18n.user})
-            </Caption>
-          </View>
-        )}
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.chipsScrollView}
-        >
-          <Chip
-            selected={activeTab === 'all'}
-            style={styles.chip}
-            onPress={() => setActiveTab('all')}
-          >
-            {i18n.followingInsightsTabAll} ({sortedAll.length})
-          </Chip>
-          <Chip
-            selected={activeTab === 'active'}
-            style={styles.chip}
-            onPress={() => setActiveTab('active')}
-          >
-            {i18n.followingInsightsTabActive} ({buckets.active.length})
-          </Chip>
-          <Chip
-            selected={activeTab === 'stale3m'}
-            style={styles.chip}
-            onPress={() => setActiveTab('stale3m')}
-          >
-            {i18n.followingInsightsTabStale3m} ({buckets.stale3m.length})
-          </Chip>
-          <Chip
-            selected={activeTab === 'stale1y'}
-            style={styles.chip}
-            onPress={() => setActiveTab('stale1y')}
-          >
-            {i18n.followingInsightsTabStale1y} ({buckets.stale1y.length})
-          </Chip>
-          <Chip
-            selected={activeTab === 'unknown'}
-            style={styles.chip}
-            onPress={() => setActiveTab('unknown')}
-          >
-            {i18n.followingInsightsTabUnknown} ({buckets.unknown.length})
-          </Chip>
-        </ScrollView>
-      </View>
+      </Card>
+      <SegmentBar
+        items={[
+          {
+            key: 'all',
+            title: `${i18n.followingInsightsTabAll} (${sortedAll.length})`,
+          },
+          {
+            key: 'active',
+            title: `${i18n.followingInsightsTabActive} (${buckets.active.length})`,
+          },
+          {
+            key: 'stale3m',
+            title: `${i18n.followingInsightsTabStale3m} (${buckets.stale3m.length})`,
+          },
+          {
+            key: 'stale1y',
+            title: `${i18n.followingInsightsTabStale1y} (${buckets.stale1y.length})`,
+          },
+          {
+            key: 'unknown',
+            title: `${i18n.followingInsightsTabUnknown} (${buckets.unknown.length})`,
+          },
+        ]}
+        selected={activeTab}
+        onSelect={setActiveTab}
+      />
 
       {displayedAuthors.length === 0 ? (
         <EmptyStateView

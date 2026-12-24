@@ -86,6 +86,26 @@ export const Card = ({ children }) => {
   );
 };
 
+export const GlassBackground = () => {
+  const theme = useTheme();
+  const { primary } = theme.colors;
+  // glass only shows where there is some color behind it
+  if (!HAS_LIQUID_GLASS || !primary) {
+    return null;
+  }
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          experimental_backgroundImage: `linear-gradient(to bottom, ${primary}00 8%, ${primary}2e 32%, ${primary}00 100%)`,
+        },
+      ]}
+    />
+  );
+};
+
 // Rows that belong together, on one rounded card. It takes PXListItem rows and
 // puts the lines between them itself.
 export const ListGroup = ({ children }) => (
@@ -103,21 +123,10 @@ export const ListGroup = ({ children }) => (
 // A scrolling page of ListGroups.
 export const GroupedPage = ({ children, ...restProps }) => {
   const theme = useTheme();
-  const { background, primary } = theme.colors;
+  const { background } = theme.colors;
   return (
     <View style={[styles.page, { backgroundColor: background }]}>
-      {/* glass only shows where there is some color behind it */}
-      {HAS_LIQUID_GLASS && (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              experimental_backgroundImage: `linear-gradient(to bottom, ${primary}00 8%, ${primary}2e 32%, ${primary}00 100%)`,
-            },
-          ]}
-        />
-      )}
+      <GlassBackground />
       <TopInsetList>
         {/* eslint-disable-next-line react/jsx-props-no-spreading */}
         <ScrollView contentContainerStyle={styles.content} {...restProps}>
