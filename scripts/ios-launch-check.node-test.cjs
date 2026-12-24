@@ -143,7 +143,9 @@ case "$2" in
     case "$screen" in
       "$FAKE_STUCK") exit ;;
       login) route=Auth ;;
-      home) route=Main/Recommended ;;
+      home | home_end) route=Main/Recommended ;;
+      trending) route=Main/Trending ;;
+      my_page) route=Main/MyPageTab ;;
       search) route=SearchResult/Illusts ;;
       images_viewer) route=ImagesViewer ;;
       *) route="$(printf %s "$screen" | cut -c 1 | tr a-z A-Z)$(printf %s "$screen" | cut -c 2-)" ;;
@@ -159,11 +161,14 @@ const ARTIFACTS = [
   'backup.png',
   'detail.png',
   'home.png',
+  'home_end.png',
   'images_viewer.png',
   'login.png',
+  'my_page.png',
   'search.png',
   'settings.png',
   'summary.txt',
+  'trending.png',
 ];
 
 const hasSh = spawnSync('sh', ['-c', ':']).status === 0;
