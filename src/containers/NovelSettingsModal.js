@@ -24,7 +24,7 @@ const styles = StyleSheet.create({
   glassSheet: {
     marginHorizontal: 8,
     marginBottom: 24,
-    paddingBottom: 8,
+    padding: 10,
     borderRadius: 32,
     overflow: 'hidden',
   },
