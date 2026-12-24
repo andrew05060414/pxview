@@ -1,3 +1,6 @@
+jest.mock('react-native-offline', () => ({ reducer: (state = {}) => state }));
+jest.mock('../../src/common/helpers/i18n', () => ({ getLanguage: () => 'en' }));
+
 import entities from '../../src/common/reducers/entities';
 import rootReducer from '../../src/common/reducers';
 import { getEntityRequestContext, withEntityRequest } from '../../src/common/helpers/entityRequest';
