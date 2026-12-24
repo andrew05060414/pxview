@@ -1,13 +1,13 @@
 import React, { Component, useRef } from 'react';
 import { StyleSheet, View, ScrollView, Alert } from 'react-native';
 import { connect } from 'react-redux';
-import { useScrollToTop } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import { withTheme } from 'react-native-paper';
 // import CookieManager from 'react-native-cookies';
 import { connectLocalization } from '../../components/Localization';
 import UserCover from '../../components/UserCover';
+import BottomInset from '../../components/BottomInset';
 import PXListItem from '../../components/PXListItem';
 import * as authActionCreators from '../../common/actions/auth';
 import * as browsingHistoryIllustsActionCreators from '../../common/actions/browsingHistoryIllusts';
@@ -15,6 +15,7 @@ import * as browsingHistoryNovelsActionCreators from '../../common/actions/brows
 import * as searchHistoryActionCreators from '../../common/actions/searchHistory';
 import * as themeActionCreators from '../../common/actions/theme';
 import { SCREENS, THEME_TYPES } from '../../common/constants';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const styles = StyleSheet.create({
   container: {
@@ -245,6 +246,7 @@ class MyPage extends Component {
           {this.renderCover()}
           {this.renderList(menuList)}
           {this.renderList(menuList2)}
+          <BottomInset />
         </ScrollView>
       </SafeAreaView>
     );

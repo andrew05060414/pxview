@@ -1,6 +1,7 @@
 import React, { Component } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import BottomInset from './BottomInset';
+import { TopInsetList } from './FloatingTop';
 import Loader from './Loader';
 import ViewMoreButton from './ViewMoreButton';
 
@@ -209,18 +210,20 @@ class PagedFlatList extends Component {
     const { extraData, innerRef } = this.props;
     const { pausedUrl } = this.state;
     return (
-      <FlatList
-        // eslint-disable-next-line react/jsx-props-no-spreading
-        {...this.props}
-        ref={innerRef}
-        extraData={`${extraData}-${pausedUrl}`}
-        CellRendererComponent={this.renderCell}
-        ListFooterComponent={this.renderFooter}
-        onLayout={this.handleOnLayout}
-        onContentSizeChange={this.handleOnContentSizeChange}
-        onScroll={this.handleOnScroll}
-        onEndReached={this.handleOnEndReached}
-      />
+      <TopInsetList>
+        <FlatList
+          // eslint-disable-next-line react/jsx-props-no-spreading
+          {...this.props}
+          ref={innerRef}
+          extraData={`${extraData}-${pausedUrl}`}
+          CellRendererComponent={this.renderCell}
+          ListFooterComponent={this.renderFooter}
+          onLayout={this.handleOnLayout}
+          onContentSizeChange={this.handleOnContentSizeChange}
+          onScroll={this.handleOnScroll}
+          onEndReached={this.handleOnEndReached}
+        />
+      </TopInsetList>
     );
   }
 }

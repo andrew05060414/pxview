@@ -4,6 +4,7 @@ import { Dialog, Button } from 'react-native-paper';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import KeyboardAvoidingModal from './KeyboardAvoidingModal';
 import { connectLocalization } from './Localization';
+import GlassDialog from './GlassDialog';
 
 const ModalForm = ({ children, title, loading, onSubmit, onClose, i18n }) => (
   <KeyboardAvoidingModal
@@ -12,7 +13,7 @@ const ModalForm = ({ children, title, loading, onSubmit, onClose, i18n }) => (
     visible
     onRequestClose={onClose}
   >
-    <Dialog dismissable={false} visible onDismiss={onClose}>
+    <GlassDialog dismissable={false} visible onDismiss={onClose}>
       <Dialog.Title>{title}</Dialog.Title>
       <Dialog.Content>
         <View>{children}</View>
@@ -22,7 +23,7 @@ const ModalForm = ({ children, title, loading, onSubmit, onClose, i18n }) => (
         <Button onPress={onClose}>{i18n.cancel}</Button>
         <Button onPress={onSubmit}>{i18n.ok}</Button>
       </Dialog.Actions>
-    </Dialog>
+    </GlassDialog>
   </KeyboardAvoidingModal>
 );
 

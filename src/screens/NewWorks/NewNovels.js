@@ -1,9 +1,10 @@
 import React, { useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useNavigationState, useScrollToTop } from '@react-navigation/native';
+import { useNavigationState } from '@react-navigation/native';
 import NovelList from '../../components/NovelList';
 import { clearNewNovels, fetchNewNovels } from '../../common/actions/newNovels';
 import { getNewNovelsItems } from '../../common/selectors';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const NewNovels = (props) => {
   const { active, renderHeader } = props;

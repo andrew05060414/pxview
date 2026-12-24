@@ -4,6 +4,7 @@ import { connect } from 'react-redux';
 import { withTheme } from 'react-native-paper';
 import { connectLocalization } from '../../../components/Localization';
 import BottomInset from '../../../components/BottomInset';
+import { TopInsetList } from '../../../components/FloatingTop';
 import PXListItem from '../../../components/PXListItem';
 import PXListItemRemoveButton from '../../../components/PXListItemRemoveButton';
 import PXThumbnail from '../../../components/PXThumbnail';
@@ -54,12 +55,14 @@ class MuteUsersSettings extends Component {
         ]}
       >
         {items.length ? (
-          <FlatList
-            data={items}
-            keyExtractor={(item) => item.id.toString()}
-            renderItem={this.renderItem}
-            ListFooterComponent={BottomInset}
-          />
+          <TopInsetList>
+            <FlatList
+              data={items}
+              keyExtractor={(item) => item.id.toString()}
+              renderItem={this.renderItem}
+              ListFooterComponent={BottomInset}
+            />
+          </TopInsetList>
         ) : (
           <EmptyStateView
             iconName="user-times"

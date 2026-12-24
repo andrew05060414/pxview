@@ -8,6 +8,8 @@ import {
 import { withTheme } from 'react-native-paper';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import ScreenModal from './ScreenModal';
+import GlassView from './GlassView';
+import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
 import { globalStyleVariables } from '../styles';
 
 const styles = StyleSheet.create({
@@ -22,6 +24,19 @@ const styles = StyleSheet.create({
   },
   content: {
     flexShrink: 1,
+  },
+  containerOnGlass: {
+    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+  },
+  sheetOnGlass: {
+    marginHorizontal: 8,
+  },
+  glass: {
+    flexShrink: 1,
+    borderRadius: 32,
+    overflow: 'hidden',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
 });
 
@@ -90,12 +105,19 @@ class PXBottomSheet extends Component {
   render() {
     const { children, onCancel, theme } = this.props;
     const { animatedHeight, modalVisible } = this.state;
+    const bottomInset = this.context?.bottom || 0;
+    const content = (
+      <TouchableWithoutFeedback>
+        <View style={styles.content}>{children}</View>
+      </TouchableWithoutFeedback>
+    );
     return (
       <ScreenModal
         transparent
         visible={modalVisible}
         onRequestClose={this.handleOnCloseModal}
-        animationType="fade"
+        // glass that fades in with its parent can stay undrawn
+        animationType={HAS_LIQUID_GLASS ? 'none' : 'fade'}
         supportedOrientations={[
           'portrait',
           'portrait-upside-down',
@@ -105,21 +127,35 @@ class PXBottomSheet extends Component {
         ]}
       >
         <TouchableWithoutFeedback onPress={onCancel}>
-          <View style={styles.container}>
+          <View
+            style={[
+              styles.container,
+              HAS_LIQUID_GLASS && styles.containerOnGlass,
+            ]}
+          >
             <Animated.View
               style={[
-                styles.innerContainer,
-                {
-                  // A Modal draws under the navigation bar and home indicator
-                  paddingBottom: 8 + (this.context?.bottom || 0),
-                  maxHeight: animatedHeight,
-                  backgroundColor: theme.colors.background,
-                },
+                HAS_LIQUID_GLASS
+                  ? [
+                      styles.sheetOnGlass,
+                      { marginBottom: Math.max(8, bottomInset) },
+                    ]
+                  : [
+                      styles.innerContainer,
+                      {
+                        // A Modal draws under the navigation bar and home indicator
+                        paddingBottom: 8 + bottomInset,
+                        backgroundColor: theme.colors.background,
+                      },
+                    ],
+                { maxHeight: animatedHeight },
               ]}
             >
-              <TouchableWithoutFeedback>
-                <View style={styles.content}>{children}</View>
-              </TouchableWithoutFeedback>
+              {HAS_LIQUID_GLASS ? (
+                <GlassView style={styles.glass}>{content}</GlassView>
+              ) : (
+                content
+              )}
             </Animated.View>
           </View>
         </TouchableWithoutFeedback>

@@ -1,10 +1,11 @@
 import React, { Component } from 'react';
-import { StyleSheet, View, Platform } from 'react-native';
+import { StyleSheet, Platform } from 'react-native';
 import { connect } from 'react-redux';
 import SearchAutoCompleteResult from './SearchAutoCompleteResult';
 import SearchUsersAutoCompleteResult from './SearchUsersAutoCompleteResult';
 import { connectLocalization } from '../components/Localization';
 import Pills from '../components/Pills';
+import { TopInsetView } from '../components/FloatingTop';
 import * as searchAutoCompleteActionCreators from '../common/actions/searchAutoComplete';
 import * as searchUserAutoCompleteActionCreators from '../common/actions/searchUsersAutoComplete';
 import * as searchHistoryActionCreators from '../common/actions/searchHistory';
@@ -201,10 +202,10 @@ class Search extends Component {
 
   render() {
     return (
-      <View style={styles.container}>
+      <TopInsetView style={styles.container}>
         {this.renderHeader()}
         {this.renderContent()}
-      </View>
+      </TopInsetView>
     );
   }
 }

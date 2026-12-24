@@ -1,9 +1,14 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScrollView, StyleSheet } from 'react-native';
+import {
+  SafeAreaInsetsContext,
+  SafeAreaView,
+} from 'react-native-safe-area-context';
 import { SEARCH_TYPES } from '../../src/common/constants';
 
 jest.mock('react-redux', () => ({
+  useDispatch: () => () => {},
   connect: () => (Component) => Component,
 }));
 jest.mock('react-native-paper', () => ({
@@ -14,6 +19,7 @@ jest.mock('react-native-paper', () => ({
   Text: 'Text',
 }));
 jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({}),
   useScrollToTop: () => {},
 }));
@@ -87,5 +93,33 @@ describe('tab screens leave the bottom to the tab bar', () => {
     const Screen = load();
     const safeArea = render(<Screen />).findByType(SafeAreaView);
     expect(safeArea.props.edges).toEqual(['top', 'left', 'right']);
+  });
+
+  // iOS 26 draws a glass tab bar over them.
+  test.each([
+    ['my page', () => require('../../src/screens/MyPage/MyPage').default],
+    [
+      'ranking',
+      () => require('../../src/screens/Ranking/RankingPreview').default,
+    ],
+    ['tags', () => require('../../src/components/SimpleTagList').default],
+    ['tag pictures', () => require('../../src/components/TagList').default],
+  ])('%s can be scrolled clear of a glass tab bar', (_name, load) => {
+    const Screen = load();
+    const root = render(
+      <SafeAreaInsetsContext.Provider
+        value={{ top: 62, right: 0, bottom: 83, left: 0 }}
+      >
+        <Screen data={{ items: [], loaded: true }} />
+      </SafeAreaInsetsContext.Provider>,
+    );
+    const styles = root
+      .findAll(({ type }) => typeof type === 'string')
+      .map(({ props }) => StyleSheet.flatten(props.style) || {});
+    const { contentContainerStyle } = root.findByType(ScrollView).props;
+    expect(
+      styles.some(({ height }) => height === 83) ||
+        StyleSheet.flatten(contentContainerStyle)?.paddingBottom === 83,
+    ).toBe(true);
   });
 });

@@ -2,6 +2,7 @@ import React, { Component } from 'react';
 import { Dialog, Button, TextInput } from 'react-native-paper';
 import KeyboardAvoidingModal from './KeyboardAvoidingModal';
 import { connectLocalization } from './Localization';
+import GlassDialog from './GlassDialog';
 
 class TextInputDialog extends Component {
   constructor(props) {
@@ -31,7 +32,7 @@ class TextInputDialog extends Component {
         visible
         onRequestClose={onClose}
       >
-        <Dialog dismissable={false} visible onDismiss={onClose}>
+        <GlassDialog dismissable={false} visible onDismiss={onClose}>
           <Dialog.Title>{title}</Dialog.Title>
           <Dialog.Content>
             <TextInput
@@ -47,7 +48,7 @@ class TextInputDialog extends Component {
             <Button onPress={onClose}>{i18n.cancel}</Button>
             <Button onPress={this.handleOnSubmit}>{i18n.ok}</Button>
           </Dialog.Actions>
-        </Dialog>
+        </GlassDialog>
       </KeyboardAvoidingModal>
     );
   }

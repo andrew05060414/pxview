@@ -18,6 +18,8 @@ import withWindowWidth from '../../components/withWindowWidth';
 import NovelDetailContent from '../../components/NovelDetailContent';
 import PXFab from '../../components/PXFab';
 import PXHeader from '../../components/PXHeader';
+import HeaderTitleGlass from '../../components/HeaderTitleGlass';
+import FloatingTop from '../../components/FloatingTop';
 import PXViewPager from '../../components/PXViewPager';
 import DetailInfoModal from '../../components/DetailInfoModal';
 import PXBottomSheet from '../../components/PXBottomSheet';
@@ -55,16 +57,15 @@ const styles = StyleSheet.create({
   headerThumnailNameContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
   },
   image: {
     resizeMode: 'contain',
   },
   nameContainer: {
     flexDirection: 'column',
+    flexShrink: 1,
     marginLeft: 10,
-  },
-  headerText: {
-    color: '#fff',
   },
   headerRightContainer: {
     flexDirection: 'row',
@@ -325,6 +326,7 @@ class NovelDetail extends Component {
     const {
       navigation: { push },
       windowWidth,
+      theme,
     } = this.props;
     const resolvedWidth = windowWidth || globalStyleVariables.getWindowWidth();
     return (
@@ -334,31 +336,33 @@ class NovelDetail extends Component {
           Platform.OS === 'ios' && { maxWidth: resolvedWidth - 150 },
         ]}
       >
-        <PXTouchable
-          style={styles.headerThumnailNameContainer}
-          onPress={() => push(SCREENS.UserDetail, { userId: item.user.id })}
-        >
-          <PXThumbnail
-            uri={item.user.profile_image_urls.medium}
-            size={THUMBNAIL_SIZE}
-          />
-          <View style={styles.nameContainer}>
-            <Text
-              style={styles.headerText}
-              ellipsizeMode="tail"
-              numberOfLines={1}
-            >
-              {item.user.name}
-            </Text>
-            <Text
-              style={styles.headerText}
-              ellipsizeMode="tail"
-              numberOfLines={1}
-            >
-              {item.user.account}
-            </Text>
-          </View>
-        </PXTouchable>
+        <HeaderTitleGlass>
+          <PXTouchable
+            style={styles.headerThumnailNameContainer}
+            onPress={() => push(SCREENS.UserDetail, { userId: item.user.id })}
+          >
+            <PXThumbnail
+              uri={item.user.profile_image_urls.medium}
+              size={THUMBNAIL_SIZE}
+            />
+            <View style={styles.nameContainer}>
+              <Text
+                style={{ color: theme.colors.headerTint }}
+                ellipsizeMode="tail"
+                numberOfLines={1}
+              >
+                {item.user.name}
+              </Text>
+              <Text
+                style={{ color: theme.colors.headerTint }}
+                ellipsizeMode="tail"
+                numberOfLines={1}
+              >
+                {item.user.account}
+              </Text>
+            </View>
+          </PXTouchable>
+        </HeaderTitleGlass>
       </View>
     );
   };
@@ -386,23 +390,28 @@ class NovelDetail extends Component {
       : styles.content;
     return (
       <View key={item.id} style={contentStyle}>
-        <PXHeader
-          headerTitle={this.renderHeaderTitle(item)}
-          headerRight={this.renderHeaderRight(item)}
-          darkTheme
-          withShadow
-          showBackButton
-          onPressBackButton={this.handleOnPressHeaderBackButton}
-        />
-        <NovelDetailContent
-          item={item}
-          itemIndex={itemIndex}
-          currentIndex={index}
-          navigation={navigation}
-          route={route}
-          authUser={authUser}
-          onLongPressImage={this.handleOnLongPressImage}
-        />
+        <FloatingTop
+          bar={
+            <PXHeader
+              headerTitle={this.renderHeaderTitle(item)}
+              headerRight={this.renderHeaderRight(item)}
+              darkTheme
+              withShadow
+              showBackButton
+              onPressBackButton={this.handleOnPressHeaderBackButton}
+            />
+          }
+        >
+          <NovelDetailContent
+            item={item}
+            itemIndex={itemIndex}
+            currentIndex={index}
+            navigation={navigation}
+            route={route}
+            authUser={authUser}
+            onLongPressImage={this.handleOnLongPressImage}
+          />
+        </FloatingTop>
       </View>
     );
   };

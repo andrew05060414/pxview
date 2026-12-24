@@ -3,6 +3,7 @@ import { ScrollView, View, Alert, StyleSheet } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { Button, TextInput, useTheme } from 'react-native-paper';
 import BottomInset from '../../components/BottomInset';
+import { TopInsetList } from '../../components/FloatingTop';
 import { connectLocalization } from '../../components/Localization';
 import { setAiSettings } from '../../common/actions/aiSettings';
 import { isBackendUrlAllowed } from '../../common/helpers/backendUrl';
@@ -73,64 +74,66 @@ const AISettings = ({ i18n }) => {
   };
 
   return (
-    <ScrollView
-      automaticallyAdjustKeyboardInsets
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-    >
-      <TextInput
-        label={i18n.aiSettingsBaseUrl}
-        value={baseUrl}
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={styles.input}
-        onChangeText={setBaseUrl}
-      />
-      <TextInput
-        label={i18n.aiSettingsModel}
-        value={model}
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={styles.input}
-        onChangeText={setModel}
-      />
-      <TextInput
-        label={i18n.aiSettingsApiKey}
-        value={apiKey}
-        autoCapitalize="none"
-        autoCorrect={false}
-        secureTextEntry
-        style={styles.input}
-        onChangeText={setApiKey}
-      />
-      <TextInput
-        label={i18n.aiSettingsMaxBatchSize}
-        value={maxBatchSize}
-        keyboardType="numeric"
-        style={styles.input}
-        onChangeText={setMaxBatchSize}
-      />
-      <View style={styles.button}>
-        <Button
-          mode="contained"
-          buttonColor={globalStyleVariables.PRIMARY_COLOR}
-          onPress={handleOnPressTestConnection}
-          loading={isTesting}
-          disabled={isTesting}
-        >
-          {i18n.aiSettingsTestConnection}
-        </Button>
-      </View>
-      <View style={styles.button}>
-        <Button
-          mode="outlined"
-          textColor={globalStyleVariables.PRIMARY_COLOR}
-          onPress={handleOnPressSave}
-        >
-          {i18n.save}
-        </Button>
-      </View>
-      <BottomInset />
-    </ScrollView>
+    <TopInsetList>
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      >
+        <TextInput
+          label={i18n.aiSettingsBaseUrl}
+          value={baseUrl}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={styles.input}
+          onChangeText={setBaseUrl}
+        />
+        <TextInput
+          label={i18n.aiSettingsModel}
+          value={model}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={styles.input}
+          onChangeText={setModel}
+        />
+        <TextInput
+          label={i18n.aiSettingsApiKey}
+          value={apiKey}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+          style={styles.input}
+          onChangeText={setApiKey}
+        />
+        <TextInput
+          label={i18n.aiSettingsMaxBatchSize}
+          value={maxBatchSize}
+          keyboardType="numeric"
+          style={styles.input}
+          onChangeText={setMaxBatchSize}
+        />
+        <View style={styles.button}>
+          <Button
+            mode="contained"
+            buttonColor={globalStyleVariables.PRIMARY_COLOR}
+            onPress={handleOnPressTestConnection}
+            loading={isTesting}
+            disabled={isTesting}
+          >
+            {i18n.aiSettingsTestConnection}
+          </Button>
+        </View>
+        <View style={styles.button}>
+          <Button
+            mode="outlined"
+            textColor={globalStyleVariables.PRIMARY_COLOR}
+            onPress={handleOnPressSave}
+          >
+            {i18n.save}
+          </Button>
+        </View>
+        <BottomInset />
+      </ScrollView>
+    </TopInsetList>
   );
 };
 

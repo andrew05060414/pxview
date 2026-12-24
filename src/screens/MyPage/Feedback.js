@@ -16,10 +16,9 @@ import {
 import { withTheme, TextInput } from 'react-native-paper';
 import DeviceInfo from 'react-native-device-info';
 import * as RNLocalize from 'react-native-localize';
-import Icon from 'react-native-vector-icons/FontAwesome';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import { connectLocalization } from '../../components/Localization';
-import PXTouchable from '../../components/PXTouchable';
+import HeaderSubmitButton from '../../components/HeaderSubmitButton';
 import * as errorActionCreators from '../../common/actions/error';
 
 const styles = StyleSheet.create({
@@ -67,14 +66,10 @@ class Feedback extends Component {
     const { feedback } = this.state;
     setOptions({
       headerRight: () => (
-        <PXTouchable onPress={this.handleOnSubmitFeedback} disabled={!feedback}>
-          <Icon
-            name="pencil"
-            style={{ padding: 10 }}
-            size={20}
-            color={feedback ? '#fff' : 'gray'}
-          />
-        </PXTouchable>
+        <HeaderSubmitButton
+          onPress={this.handleOnSubmitFeedback}
+          disabled={!feedback}
+        />
       ),
     });
   };

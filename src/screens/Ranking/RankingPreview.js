@@ -1,12 +1,14 @@
 import React, { useState, useRef } from 'react';
 import { FlatList, StyleSheet, RefreshControl } from 'react-native';
-import { useNavigation, useScrollToTop } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import { Button, useTheme } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import BottomInset from '../../components/BottomInset';
 import RankingHorizontalList from './RankingHorizontalList';
 import NovelRankingPreview from './NovelRankingPreview';
 import { useLocalization } from '../../components/Localization';
 import { RANKING_TYPES, RANKING_FOR_UI, SCREENS } from '../../common/constants';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const styles = StyleSheet.create({
   container: {
@@ -63,12 +65,15 @@ const RankingPreview = () => {
         ref={ref}
         ListHeaderComponent={renderHeader()}
         ListFooterComponent={
-          <NovelRankingPreview
-            rankingMode={RANKING_FOR_UI.DAILY_NOVEL}
-            navigation={navigation}
-            refreshing={refreshing}
-            theme={theme}
-          />
+          <>
+            <NovelRankingPreview
+              rankingMode={RANKING_FOR_UI.DAILY_NOVEL}
+              navigation={navigation}
+              refreshing={refreshing}
+              theme={theme}
+            />
+            <BottomInset />
+          </>
         }
         refreshControl={
           <RefreshControl

@@ -10,6 +10,7 @@ import {
 } from '../common/constants';
 import * as modalActionCreators from '../common/actions/modal';
 import * as saveImageSettingsActionCreators from '../common/actions/saveImageSettings';
+import GlassDialog from '../components/GlassDialog';
 
 const styles = StyleSheet.create({
   dropdownContainer: {
@@ -140,16 +141,13 @@ class SaveImageFileNameModal extends Component {
 
   render() {
     const { i18n } = this.props;
-    const {
-      selectedFileNameUserFolder,
-      selectedFileNameWork,
-    } = this.state;
+    const { selectedFileNameUserFolder, selectedFileNameWork } = this.state;
     // iOS lets the app only add photos, not sort them into albums
     const canCreateFolder = Platform.OS !== 'ios';
     const isCreateFolderForUser =
       canCreateFolder && this.state.isCreateFolderForUser;
     return (
-      <Dialog dismissable visible onDismiss={this.handleOnModalClose}>
+      <GlassDialog dismissable visible onDismiss={this.handleOnModalClose}>
         <Dialog.Title>{i18n.saveImageFileName}</Dialog.Title>
         <Dialog.Content>
           <View>
@@ -193,7 +191,7 @@ class SaveImageFileNameModal extends Component {
           <Button onPress={this.handleOnModalClose}>{i18n.cancel}</Button>
           <Button onPress={this.handleOnPressOkButton}>{i18n.ok}</Button>
         </Dialog.Actions>
-      </Dialog>
+      </GlassDialog>
     );
   }
 }

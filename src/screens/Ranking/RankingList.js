@@ -18,7 +18,8 @@ class RankingList extends Component {
       fetchRanking,
       clearRanking,
     } = this.props;
-    if (!ranking || !ranking.items || reload) {
+    // The page before has usually loaded the first list.
+    if (!ranking || (!ranking.loaded && !ranking.loading) || reload) {
       clearRanking(rankingMode);
       fetchRanking(rankingMode, options);
     }

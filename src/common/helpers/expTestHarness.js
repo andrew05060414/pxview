@@ -1,7 +1,14 @@
+import { FlatList } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import BootSplash from 'react-native-bootsplash';
 import RNFetchBlob from 'react-native-blob-util';
-import { SCREENS, SEARCH_TYPES } from '../constants';
+import {
+  RANKING_TYPES,
+  SCREENS,
+  SEARCH_TYPES,
+  THEME_TYPES,
+} from '../constants';
+import { setTheme } from '../actions/theme';
 import pixiv from './apiClient';
 import {
   AUTH_LOGIN,
@@ -20,6 +27,41 @@ export const isExpBuild = () => {
 
 export const MOCK_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADIAQMAAACXljzdAAAABlBMVEUhe7LysTQ6xPRhAAAAR0lEQVR42u3WsQ3AMAgEQCQP4JGyukfKAJZs5ZMyG/hoeHH0UJW61lN3ckteRQgh58nbRmY9eX7bhBBynrgLhBDiTySEkB/Zh1+6xIhIhJUAAAAASUVORK5CYII=';
+
+// "novel_detail" and "novel_reader" open this one.
+const mockNovel = {
+  id: 20001,
+  title: 'Exp Test Novel',
+  caption: 'A mock novel for exp screen testing without Pixiv.',
+  restrict: 0,
+  x_restrict: 0,
+  image_urls: {
+    square_medium: MOCK_PNG,
+    medium: MOCK_PNG,
+    large: MOCK_PNG,
+  },
+  user: {
+    id: 99999,
+    name: 'Exp Artist',
+    account: 'exp_artist',
+    profile_image_urls: { medium: MOCK_PNG },
+    is_followed: false,
+  },
+  tags: [{ name: 'ExpBuild', translated_name: null }],
+  create_date: '2026-10-01T12:00:00+09:00',
+  text_length: 4200,
+  page_count: 1,
+  series: {},
+  total_view: 980,
+  total_bookmarks: 120,
+  is_bookmarked: false,
+  visible: true,
+};
+
+const MOCK_NOVEL_TEXT = Array.from(
+  { length: 40 },
+  (_, i) => `Paragraph ${i + 1}. The reader needs enough text to fill a page.`,
+).join('\n\n');
 
 export const mockIllust = {
   id: 10001,
@@ -116,17 +158,69 @@ export const mockBookmarkItems = [
   },
 ];
 
+// Enough to scroll below the tab bar.
+const mockFeed = Array.from({ length: 30 }, (_, i) => ({
+  ...mockIllust,
+  id: mockIllust.id + i,
+  title: `Exp Artwork ${i + 1}`,
+}));
+
+// There are no touches in ios-launch-check.sh, and only a list that was
+// scrolled has content behind the bars at the top.
+const openListsAtEnd = () => {
+  FlatList.prototype.componentDidMount = function componentDidMount() {
+    if (!this.props.horizontal) {
+      // FlatList itself does not count the room below the floating bars.
+      setTimeout(
+        () => this.getScrollResponder()?.scrollToEnd({ animated: false }),
+        2000,
+      );
+    }
+  };
+};
+
+// "home_end" is the screen "home" at the end of its list, "home_dark" the same
+// screen in the dark theme.
+const parseTestScreen = (target) => {
+  const [, screen, variant] = /^(.*?)(?:_(end|dark))?$/.exec(
+    String(target).toLowerCase(),
+  );
+  return { screen, variant };
+};
+
 let isMockSetup = false;
 
 export const setupExpMockEnvironment = (store, screenTarget) => {
   if (!isExpBuild()) return;
   if (isMockSetup) return;
   isMockSetup = true;
+  const { variant } = parseTestScreen(screenTarget);
+  if (variant === 'end') {
+    openListsAtEnd();
+  }
 
   if (store) {
-    store.dispatch({
-      type: AUTH_LOGIN.SUCCESS,
-      payload: { user: mockUser, timestamp: Date.now() },
+    const logMockUserIn = () =>
+      store.dispatch({
+        type: AUTH_LOGIN.SUCCESS,
+        payload: { user: mockUser, timestamp: Date.now() },
+      });
+    const setMockTheme = () =>
+      store.dispatch(
+        setTheme(variant === 'dark' ? THEME_TYPES.DARK : THEME_TYPES.LIGHT),
+      );
+    logMockUserIn();
+    setMockTheme();
+    // The saved state, which is read later, replaces the user and the theme.
+    const unsubscribe = store.subscribe(() => {
+      const { _persist: persist, auth } = store.getState();
+      if (persist?.rehydrated) {
+        unsubscribe();
+        setMockTheme();
+        if (!auth.user) {
+          logMockUserIn();
+        }
+      }
     });
     store.dispatch({
       type: AUTH_REHYDRATE.SUCCESS,
@@ -160,20 +254,33 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
   }
 
   if (pixiv) {
+    // The mock user has no token, and a refused refresh logs out.
+    pixiv.refreshAccessToken = () => new Promise(() => {});
     pixiv.illustDetail = async () => ({ illust: mockIllust });
+    pixiv.novelDetail = async () => ({ novel: mockNovel });
+    pixiv.requestUrl = async () => ({
+      error: false,
+      body: { id: String(mockNovel.id), content: MOCK_NOVEL_TEXT },
+    });
     pixiv.illustRecommended = async () => ({
-      illusts: [mockIllust, { ...mockIllust, id: 10002, title: 'Exp Artwork 2' }],
+      illusts: mockFeed,
       next_url: null,
     });
     pixiv.searchIllust = async () => ({
-      illusts: [mockIllust, { ...mockIllust, id: 10003, title: 'Exp Search Result' }],
+      illusts: [
+        mockIllust,
+        { ...mockIllust, id: 10003, title: 'Exp Search Result' },
+      ],
       next_url: null,
     });
     pixiv.trendingTagsIllust = async () => ({
-      trend_tags: [{ tag: 'ExpTest', illust: mockIllust }],
+      trend_tags: mockFeed.map((illust, i) => ({
+        tag: `ExpTest${i + 1}`,
+        illust,
+      })),
     });
     pixiv.illustRanking = async () => ({
-      illusts: [mockIllust],
+      illusts: mockFeed,
       next_url: null,
     });
     pixiv.userBookmarksIllust = async () => ({
@@ -213,11 +320,17 @@ export const parseTestTarget = (props, url) => {
 
 export const navigateToTestScreen = (navigation, target) => {
   if (!navigation || !target) return;
-  const screen = String(target).toLowerCase();
+  const { screen } = parseTestScreen(target);
 
   switch (screen) {
     case 'home':
       navigation.navigate(SCREENS.Main);
+      break;
+    case 'trending':
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.Trending });
+      break;
+    case 'my_page':
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.MyPageTab });
       break;
     case 'search':
       navigation.navigate(SCREENS.SearchResult, {
@@ -230,6 +343,21 @@ export const navigateToTestScreen = (navigation, target) => {
         illustId: mockIllust.id,
         items: [mockIllust],
         index: 0,
+      });
+      break;
+    case 'novel_detail':
+      navigation.navigate(SCREENS.NovelDetail, {
+        novelId: mockNovel.id,
+        items: [mockNovel],
+        index: 0,
+      });
+      break;
+    case 'novel_reader':
+      navigation.navigate(SCREENS.NovelReader, { novelId: mockNovel.id });
+      break;
+    case 'ranking':
+      navigation.navigate(SCREENS.Ranking, {
+        rankingType: RANKING_TYPES.ILLUST,
       });
       break;
     case 'settings':

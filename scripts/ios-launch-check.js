@@ -24,6 +24,8 @@ const byScore = (score) => (a, b) => {
 // - the runtime of the SDK that built the app, else the newest one
 // - the newest iPhone it supports, first those with a Dynamic Island, where a
 //   wrong layout below the status bar shows
+// - an iPhone without a number only when no runtime has another one: simctl
+//   takes no screenshot of the two displays of an iPhone Duo
 const pickSimulator = ({ runtimes = [] }, sdkVersion, wantedDevice) => {
   const candidates = runtimes
     .filter(
@@ -43,13 +45,16 @@ const pickSimulator = ({ runtimes = [] }, sdkVersion, wantedDevice) => {
     const hasDynamicIsland = number >= 15 || (number === '14' && model);
     return [hasDynamicIsland ? 1 : 0, Number(number), model ? 1 : 0];
   };
-  for (const runtime of candidates) {
-    const [device] = (runtime.supportedDeviceTypes || [])
-      .filter(({ name }) =>
-        wantedDevice ? name === wantedDevice : name.startsWith('iPhone'),
-      )
-      .sort(byScore(deviceScore));
-    if (device) return `${device.identifier} ${runtime.identifier}`;
+  const choices = wantedDevice
+    ? [(name) => name === wantedDevice]
+    : [(name) => /^iPhone \d/.test(name), (name) => name.startsWith('iPhone')];
+  for (const isWanted of choices) {
+    for (const runtime of candidates) {
+      const [device] = (runtime.supportedDeviceTypes || [])
+        .filter(({ name }) => isWanted(name))
+        .sort(byScore(deviceScore));
+      if (device) return `${device.identifier} ${runtime.identifier}`;
+    }
   }
   return null;
 };

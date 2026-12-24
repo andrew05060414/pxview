@@ -3,8 +3,9 @@ import { View } from 'react-native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
-// Height of the navigation bar or home indicator that is drawn over the end of
-// the screen. Inside the bottom tabs the tab bar already keeps clear of it.
+// Height of the navigation bar, home indicator or glass tab bar that is drawn
+// over the end of the screen. A tab bar that is not glass takes its own space
+// and already keeps clear of the others.
 export const useBottomInset = () => {
   const insets = useContext(SafeAreaInsetsContext);
   const tabBarHeight = useContext(BottomTabBarHeightContext);

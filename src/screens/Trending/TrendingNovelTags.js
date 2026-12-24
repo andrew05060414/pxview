@@ -1,6 +1,5 @@
 import React, { useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useScrollToTop } from '@react-navigation/native';
 import TagList from '../../components/TagList';
 import SimpleTagList from '../../components/SimpleTagList';
 import SearchHistory from '../../components/SearchHistory';
@@ -10,6 +9,7 @@ import {
 } from '../../common/actions/trendingNovelTags';
 import { getTrendingNovelTagsItems } from '../../common/selectors';
 import { SEARCH_TYPES } from '../../common/constants';
+import useScrollToTop from '../../common/hooks/useScrollToTop';
 
 const TrendingNovelTags = ({ onPressSearchHistoryItem }) => {
   const ref = useRef();

@@ -8,6 +8,7 @@ import SearchNovelsResult from '../../containers/SearchNovelsResult';
 import SearchUsersResult from '../../containers/SearchUsersResult';
 import { connectLocalization } from '../../components/Localization';
 import PXSearchBar from '../../components/PXSearchBar';
+import FloatingTop from '../../components/FloatingTop';
 import HeaderFilterButton from '../../components/HeaderFilterButton';
 import HeaderEncyclopediaButton from '../../components/HeaderEncyclopediaButton';
 import * as searchAutoCompleteActionCreators from '../../common/actions/searchAutoComplete';
@@ -246,39 +247,44 @@ class SearchResultTabs extends Component {
     return (
       <AndroidBackHandler onBackPress={this.handleOnPressHardwareBackButton}>
         <View style={styles.container}>
-          <PXSearchBar
-            showBackButton
-            word={newWord}
-            searchType={searchType}
-            onFocus={this.handleOnFocusSearchBar}
-            onChangeText={this.handleOnChangeSearchText}
-            onPressBackButton={this.handleOnPressBackButton}
-            onSubmitSearch={this.handleOnSubmitSearch}
-            headerRight={
-              !isFocusSearchBar && searchType !== SEARCH_TYPES.USER ? (
-                <View style={{ flexDirection: 'row' }}>
-                  <HeaderEncyclopediaButton
-                    onPress={this.handleOnPressViewEncyclopedia}
-                  />
-                  <HeaderFilterButton
-                    onPress={this.handleOnPressShowFilterModal}
-                  />
-                </View>
-              ) : null
-            }
-          />
-          <View style={styles.content}>
-            {this.renderContent()}
-            {isFocusSearchBar && (
-              <Search
+          <FloatingTop
+            bar={
+              <PXSearchBar
+                showBackButton
                 word={newWord}
-                navigation={navigation}
                 searchType={searchType}
+                onFocus={this.handleOnFocusSearchBar}
+                onChangeText={this.handleOnChangeSearchText}
+                onPressBackButton={this.handleOnPressBackButton}
                 onSubmitSearch={this.handleOnSubmitSearch}
-                onChangePill={this.handleOnChangePill}
+                headerRight={
+                  !isFocusSearchBar && searchType !== SEARCH_TYPES.USER ? (
+                    <View style={{ flexDirection: 'row' }}>
+                      <HeaderEncyclopediaButton
+                        onPress={this.handleOnPressViewEncyclopedia}
+                      />
+                      <HeaderFilterButton
+                        onPress={this.handleOnPressShowFilterModal}
+                      />
+                    </View>
+                  ) : null
+                }
               />
-            )}
-          </View>
+            }
+          >
+            <View style={styles.content}>
+              {this.renderContent()}
+              {isFocusSearchBar && (
+                <Search
+                  word={newWord}
+                  navigation={navigation}
+                  searchType={searchType}
+                  onSubmitSearch={this.handleOnSubmitSearch}
+                  onChangePill={this.handleOnChangePill}
+                />
+              )}
+            </View>
+          </FloatingTop>
         </View>
       </AndroidBackHandler>
     );

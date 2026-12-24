@@ -12,6 +12,7 @@ import moment from 'moment';
 import { useLocalization } from '../../components/Localization';
 import EventSettings from './EventSettings';
 import BottomInset from '../../components/BottomInset';
+import { TopInsetList } from '../../components/FloatingTop';
 import PXListItem from '../../components/PXListItem';
 import { globalStyles } from '../../styles';
 import { parseAndValidateBackup } from '../../common/helpers/backupParser';
@@ -201,30 +202,32 @@ const Backup = () => {
   };
 
   return (
-    <ScrollView
-      automaticallyAdjustKeyboardInsets
-      style={[
-        globalStyles.container,
-        { backgroundColor: theme.colors.background },
-      ]}
-    >
-      <PXListItem
-        title={i18n.backupData}
-        description={i18n.backupDataDescription}
-        onPress={handleOnPressBackup}
-      />
-      <PXListItem
-        title={i18n.backupRestoreData}
-        onPress={handleOnPressRestore}
-      />
-      <PXListItem
-        title={i18n.backupRestoreFromFile}
-        description={i18n.backupRestoreFromFileDescription}
-        onPress={handleOnPressRestoreFromFile}
-      />
-      <EventSettings />
-      <BottomInset />
-    </ScrollView>
+    <TopInsetList>
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        style={[
+          globalStyles.container,
+          { backgroundColor: theme.colors.background },
+        ]}
+      >
+        <PXListItem
+          title={i18n.backupData}
+          description={i18n.backupDataDescription}
+          onPress={handleOnPressBackup}
+        />
+        <PXListItem
+          title={i18n.backupRestoreData}
+          onPress={handleOnPressRestore}
+        />
+        <PXListItem
+          title={i18n.backupRestoreFromFile}
+          description={i18n.backupRestoreFromFileDescription}
+          onPress={handleOnPressRestoreFromFile}
+        />
+        <EventSettings />
+        <BottomInset />
+      </ScrollView>
+    </TopInsetList>
   );
 };
 

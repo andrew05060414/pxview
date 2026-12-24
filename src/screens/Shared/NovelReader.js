@@ -6,8 +6,11 @@ import { bindActionCreators } from 'redux';
 import { withTheme, Button } from 'react-native-paper';
 import NovelViewer from '../../components/NovelViewer';
 import PXHeader from '../../components/PXHeader';
+import { TopFade } from '../../components/FloatingTop';
+import HAS_LIQUID_GLASS from '../../common/helpers/liquidGlass';
 import HeaderTextTitle from '../../components/HeaderTextTitle';
 import HeaderSettingsButton from '../../components/HeaderSettingsButton';
+import GlassFab from '../../components/GlassFab';
 import BookmarkNovelButton from '../../components/BookmarkNovelButton';
 import Loader from '../../components/Loader';
 import EmptyStateView from '../../components/EmptyStateView';
@@ -292,25 +295,37 @@ class NovelReader extends Component {
         <BookmarkNovelButton
           item={novelItem}
           size={24}
-          render={({ onPress, onLongPress, renderButton }) => (
-            <Pressable
-              testID="novel-reader-floating-bookmark-button"
-              accessibilityRole="button"
-              accessibilityLabel={label}
-              accessibilityState={{ selected: isBookmarked }}
-              onPress={onPress}
-              onLongPress={onLongPress}
-              style={({ pressed }) => [
-                styles.floatingBookmarkButton,
-                pressed && styles.floatingBookmarkButtonPressed,
-              ]}
-            >
-              {/* The inner icon touchable (20px hitSlop, no feedback) would
+          render={({ onPress, onLongPress, renderButton }) =>
+            HAS_LIQUID_GLASS ? (
+              <GlassFab
+                testID="novel-reader-floating-bookmark-button"
+                accessibilityLabel={label}
+                accessibilityState={{ selected: isBookmarked }}
+                onPress={onPress}
+                onLongPress={onLongPress}
+              >
+                {renderButton()}
+              </GlassFab>
+            ) : (
+              <Pressable
+                testID="novel-reader-floating-bookmark-button"
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ selected: isBookmarked }}
+                onPress={onPress}
+                onLongPress={onLongPress}
+                style={({ pressed }) => [
+                  styles.floatingBookmarkButton,
+                  pressed && styles.floatingBookmarkButtonPressed,
+                ]}
+              >
+                {/* The inner icon touchable (20px hitSlop, no feedback) would
                   swallow every tap on the disc; make the Pressable the single
                   target. Its onPress routes through the icon's own handler. */}
-              <View pointerEvents="none">{renderButton()}</View>
-            </Pressable>
-          )}
+                <View pointerEvents="none">{renderButton()}</View>
+              </Pressable>
+            )
+          }
         />
       </View>
     );
@@ -329,11 +344,11 @@ class NovelReader extends Component {
     const { index, openPosition, showHeader } = this.state;
     const hasCachedText = Boolean(novelText && novelText.text);
     const isLoading =
-      (!hasCachedText && (!novelText || !novelText.loaded || novelText.loading)) ||
+      (!hasCachedText &&
+        (!novelText || !novelText.loaded || novelText.loading)) ||
       (parsedNovelText && index === null);
     const isErrorOrEmpty =
-      !isLoading &&
-      (!parsedNovelText || !parsedNovelText.length);
+      !isLoading && (!parsedNovelText || !parsedNovelText.length);
     const isHeaderVisible = showHeader || isLoading || isErrorOrEmpty;
 
     return (
@@ -379,6 +394,7 @@ class NovelReader extends Component {
         )}
         {isHeaderVisible && (
           <View style={styles.floatingHeader}>
+            {HAS_LIQUID_GLASS && <TopFade />}
             <PXHeader
               darkTheme
               withShadow

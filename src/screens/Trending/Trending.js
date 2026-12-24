@@ -1,12 +1,14 @@
 import React, { Component } from 'react';
 import { StyleSheet, View, Keyboard } from 'react-native';
 import { connect } from 'react-redux';
+import { TabView } from 'react-native-tab-view';
 import { AndroidBackHandler } from 'react-navigation-backhandler';
 import TrendingIllustTags from './TrendingIllustTags';
 import TrendingNovelTags from './TrendingNovelTags';
 import TrendingRecommendUsers from './TrendingRecommendedUsers';
 import Search from '../../containers/Search';
 import PXSearchBar from '../../components/PXSearchBar';
+import FloatingTop from '../../components/FloatingTop';
 import Pills from '../../components/Pills';
 import { connectLocalization } from '../../components/Localization';
 import { SEARCH_TYPES, SCREENS } from '../../common/constants';
@@ -23,6 +25,8 @@ const styles = StyleSheet.create({
     padding: 10,
   },
 });
+
+const ROUTES = [{ key: 'illust' }, { key: 'novel' }, { key: 'user' }];
 
 class Trending extends Component {
   constructor(props) {
@@ -122,22 +126,21 @@ class Trending extends Component {
     );
   };
 
-  renderContent = () => {
-    const { index } = this.state;
-    switch (index) {
-      case 0:
+  renderScene = ({ route }) => {
+    switch (route.key) {
+      case 'illust':
         return (
           <TrendingIllustTags
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
           />
         );
-      case 1:
+      case 'novel':
         return (
           <TrendingNovelTags
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
           />
         );
-      case 2:
+      case 'user':
         return (
           <TrendingRecommendUsers
             onPressSearchHistoryItem={this.handleOnPressSearchHistoryItem}
@@ -166,31 +169,44 @@ class Trending extends Component {
     return (
       <AndroidBackHandler onBackPress={this.handleOnPressBackButton}>
         <View style={styles.container}>
-          <PXSearchBar
-            showSearchBar
-            word={word}
-            showBackButton={showBackButton}
-            // showMenuButton={!config.navigation.tab && !isFocusSearchBar}
-            searchType={searchType}
-            onFocus={this.handleOnFocusSearchBar}
-            onChangeText={this.handleOnChangeSearchText}
-            onPressBackButton={this.handleOnPressBackButton}
-            onSubmitSearch={this.handleOnSubmitSearch}
-            withShadow={false}
-          />
-          <View style={styles.content}>
-            {this.renderHeader()}
-            {this.renderContent()}
-            {isFocusSearchBar && (
-              <Search
-                word={word}
-                navigation={navigation}
-                searchType={searchType}
-                onSubmitSearch={this.handleOnSubmitSearch}
-                onChangePill={this.handleOnChangePill}
+          <FloatingTop
+            bar={
+              <>
+                <PXSearchBar
+                  showSearchBar
+                  word={word}
+                  showBackButton={showBackButton}
+                  // showMenuButton={!config.navigation.tab && !isFocusSearchBar}
+                  searchType={searchType}
+                  onFocus={this.handleOnFocusSearchBar}
+                  onChangeText={this.handleOnChangeSearchText}
+                  onPressBackButton={this.handleOnPressBackButton}
+                  onSubmitSearch={this.handleOnSubmitSearch}
+                  withShadow={false}
+                />
+                {!isFocusSearchBar && this.renderHeader()}
+              </>
+            }
+          >
+            <View style={styles.content}>
+              <TabView
+                navigationState={{ index, routes: ROUTES }}
+                renderScene={this.renderScene}
+                renderTabBar={() => null}
+                onIndexChange={this.handleOnChangePill}
+                lazy
               />
-            )}
-          </View>
+              {isFocusSearchBar && (
+                <Search
+                  word={word}
+                  navigation={navigation}
+                  searchType={searchType}
+                  onSubmitSearch={this.handleOnSubmitSearch}
+                  onChangePill={this.handleOnChangePill}
+                />
+              )}
+            </View>
+          </FloatingTop>
         </View>
       </AndroidBackHandler>
     );

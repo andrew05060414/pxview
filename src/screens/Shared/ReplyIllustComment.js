@@ -3,11 +3,10 @@ import { View, StyleSheet, Keyboard } from 'react-native';
 import { connect } from 'react-redux';
 import { withTheme, Text, TextInput } from 'react-native-paper';
 import { CommonActions } from '@react-navigation/native';
-import Icon from 'react-native-vector-icons/FontAwesome';
 import OverlaySpinner from 'react-native-loading-spinner-overlay';
 import { connectLocalization } from '../../components/Localization';
 import PXThumbnail from '../../components/PXThumbnail';
-import PXTouchable from '../../components/PXTouchable';
+import HeaderSubmitButton from '../../components/HeaderSubmitButton';
 import * as addIllustCommentActionCreators from '../../common/actions/addIllustComment';
 import { globalStyles, globalStyleVariables } from '../../styles';
 
@@ -93,14 +92,10 @@ class ReplyIllustComment extends Component {
     const { comment } = this.state;
     setOptions({
       headerRight: () => (
-        <PXTouchable onPress={this.handleOnSubmitComment} disabled={!comment}>
-          <Icon
-            name="pencil"
-            style={{ padding: 10 }}
-            size={20}
-            color={comment ? '#fff' : 'gray'}
-          />
-        </PXTouchable>
+        <HeaderSubmitButton
+          onPress={this.handleOnSubmitComment}
+          disabled={!comment}
+        />
       ),
     });
   };

@@ -13,6 +13,7 @@ import {
 } from 'react-native-paper';
 import { useLocalization } from '../../../components/Localization';
 import BottomInset from '../../../components/BottomInset';
+import { TopInsetView } from '../../../components/FloatingTop';
 import CollectionExportSection from '../../../components/CollectionExportSection';
 import CollectionSearchSection from './CollectionSearchSection';
 import CollectionGroupingSection from './CollectionGroupingSection';
@@ -192,7 +193,7 @@ const CollectionStats = ({ navigation }) => {
   };
 
   return (
-    <View
+    <TopInsetView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <ScrollView
@@ -503,7 +504,7 @@ const CollectionStats = ({ navigation }) => {
           <BottomInset />
         </ScrollView>
       )}
-    </View>
+    </TopInsetView>
   );
 };
 

@@ -17,7 +17,17 @@ import * as novelSettingsActionCreators from '../common/actions/novelSettings';
 import * as readingSettingsActionCreators from '../common/actions/readingSettings';
 import { globalStyleVariables } from '../styles/index';
 
+import GlassView from '../components/GlassView';
+import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
+
 const styles = StyleSheet.create({
+  glassSheet: {
+    marginHorizontal: 8,
+    marginBottom: 24,
+    padding: 10,
+    borderRadius: 32,
+    overflow: 'hidden',
+  },
   container: {
     flex: 1,
     justifyContent: 'center',
@@ -87,8 +97,7 @@ export class NovelSettingsModal extends Component {
       setReadingSettings,
     } = this.props;
     setReadingSettings({
-      sliderPercentageSide:
-        sliderPercentageSide === 'left' ? 'right' : 'left',
+      sliderPercentageSide: sliderPercentageSide === 'left' ? 'right' : 'left',
     });
   };
 
@@ -106,9 +115,10 @@ export class NovelSettingsModal extends Component {
       i18n,
       theme,
     } = this.props;
+    const Sheet = HAS_LIQUID_GLASS ? GlassView : View;
     return (
       <Modal
-        animationType="fade"
+        animationType={HAS_LIQUID_GLASS ? 'none' : 'fade'}
         transparent
         visible
         onRequestClose={this.handleOnModalClose}
@@ -116,11 +126,19 @@ export class NovelSettingsModal extends Component {
         <TouchableWithoutFeedback onPress={this.handleOnModalClose}>
           <View style={styles.container}>
             <TouchableWithoutFeedback>
-              <View style={{ backgroundColor: theme.colors.background }}>
+              <Sheet
+                style={
+                  HAS_LIQUID_GLASS
+                    ? styles.glassSheet
+                    : { backgroundColor: theme.colors.background }
+                }
+              >
                 <View
                   style={[
                     styles.titleContainer,
-                    { backgroundColor: theme.colors.modalTitleBackground },
+                    !HAS_LIQUID_GLASS && {
+                      backgroundColor: theme.colors.modalTitleBackground,
+                    },
                   ]}
                 >
                   <Text style={styles.title}>{i18n.novelSettings}</Text>
@@ -179,7 +197,7 @@ export class NovelSettingsModal extends Component {
                     </Text>
                   </TouchableOpacity>
                 </View>
-              </View>
+              </Sheet>
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
@@ -216,4 +234,3 @@ export default withTheme(
     )(NovelSettingsModal),
   ),
 );
-

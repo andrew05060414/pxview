@@ -12,6 +12,20 @@ $RNFirebaseDisableSPM = true
 $RNFirebaseAsStaticFramework = true
 use_frameworks! :linkage => :static
 
+# react-native-pager-view 8 moves its pages down by the height of the status bar
+# or header that it reaches behind. 9.0.11 fixes that with this argument, but 9
+# replaces ViewPager2 on Android, see v6UpgradeRegressions.test.js.
+pager_view = File.join(__dir__, '../node_modules/react-native-pager-view/ios/PagerViewProvider.swift')
+pager_view_source = File.read(pager_view)
+unless pager_view_source.include?('ignoreSafeArea: true')
+  fixed_source = pager_view_source.sub(
+    "rootView: PagerView(props: props, delegate: delegate)\n",
+    "rootView: PagerView(props: props, delegate: delegate),\n      ignoreSafeArea: true\n",
+  )
+  raise "Cannot fix the safe area of #{pager_view}" if fixed_source == pager_view_source
+  File.write(pager_view, fixed_source)
+end
+
 target 'PxViewR' do
   config = use_native_modules!
 

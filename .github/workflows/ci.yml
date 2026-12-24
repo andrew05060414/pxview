@@ -157,7 +157,8 @@ jobs:
     name: iOS Simulator Build
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-15
+    # iOS draws the app in Liquid Glass because of the SDK of Xcode 26 or later.
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - name: Checkout
