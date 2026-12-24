@@ -58,7 +58,18 @@ const watch = (name, props = {}, onEvent = () => {}) =>
         const max = Math.round(contentSize.height - layoutMeasurement.height);
         log(`  ${name}.${event} y=${at(e)} max=${max}`);
         if (props[event]) props[event](e);
-        if (event === 'onScrollEndDrag' && isHeld && Platform.OS === 'android') {
+        if (event === 'onScrollBeginDrag' && isHeld && isInDrag) {
+          setTimeout(() => {
+            log('# release400 during the drag');
+            release(400);
+          }, 200);
+        }
+        if (
+          event === 'onScrollEndDrag' &&
+          isHeld &&
+          !isInDrag &&
+          Platform.OS === 'android'
+        ) {
           setTimeout(() => {
             log('# release64');
             release(64);
@@ -87,6 +98,7 @@ const runtime = require('react/jsx-runtime');
 // Holds every scroll command back, in order, until they are released.
 const { scrollTo } = Commands;
 let isHeld = false;
+let isInDrag = false;
 let held = [];
 Commands.scrollTo = (ref, x, y, animated) => {
   if (isHeld) {
@@ -273,7 +285,11 @@ const Fences = () => {
   const box = useRef();
   const afterCommit = useRef(null);
   const got = useRef([]);
-  const [{ id, height }, setBox] = useState({ id: 0, height: 1000 });
+  const [{ id, height, size }, setBox] = useState({
+    id: 0,
+    height: 1000,
+    size: 100,
+  });
   useLayoutEffect(() => {
     const run = afterCommit.current;
     afterCommit.current = null;
@@ -332,7 +348,29 @@ const Fences = () => {
           });
         },
       };
-      for (let round = 0; round < 6; round += 1) {
+      // Does Android keep a command until the view is laid out again, and does
+      // a newer command to where the view is replace it?
+      const keep = async (name, isReplaced) => {
+        commit({ id: Math.random(), height: 0 }, null);
+        await wait(500);
+        got.current = [];
+        move(64);
+        await wait(300);
+        commit({ height: 1000 }, null);
+        await wait(500);
+        got.current.push('content');
+        if (isReplaced) move(0);
+        await wait(300);
+        commit({ size: 90 }, null);
+        await wait(500);
+        got.current.push('resized');
+        commit({ size: 100 }, null);
+        await wait(300);
+        log(`  RESULT ${name}: ${got.current.join(' ')}`);
+      };
+      await keep('kept', false);
+      await keep('replaced', true);
+      for (let round = 0; round < 5; round += 1) {
         for (const name of Object.keys(steps)) {
           commit({ id: Math.random(), height: 1000 }, null);
           await wait(500);
@@ -356,7 +394,7 @@ const Fences = () => {
       <ScrollView
         key={id}
         ref={box}
-        style={{ height: 100, flexGrow: 0, backgroundColor: '#cde' }}
+        style={{ height: size, flexGrow: 0, backgroundColor: '#cde' }}
         onScroll={(e) => got.current.push(`y${Math.round(at(e))}`)}
       >
         <View style={{ height, width: 50, backgroundColor: '#edc' }} />
@@ -371,6 +409,9 @@ const SCENES = {
   long: () => <Bare name="long" />,
   // No command to go to the saved place arrives until it is released.
   readerShort: () => (
+    <Reader items={[makeText(1100)]} position={{ block: 0, offset: 0.1 }} />
+  ),
+  readerShortAgain: () => (
     <Reader items={[makeText(1100)]} position={{ block: 0, offset: 0.1 }} />
   ),
   readerLong: () => (
@@ -435,6 +476,24 @@ const Probe = () => {
         isHeld = true;
         setScene('readerShort');
         setTimeout(() => log('# swipe 2'), 6500);
+        setTimeout(() => {
+          log('# readerShort, untouched');
+          held = [];
+          isHeld = true;
+          setScene('readerShortAgain');
+          setTimeout(() => {
+            log('# release0');
+            release(0);
+          }, 8500);
+        }, 20000);
+        setTimeout(() => {
+          log('# readerShort, command during the drag');
+          held = [];
+          isHeld = true;
+          isInDrag = true;
+          setScene('readerShort');
+          setTimeout(() => log('# swipe 3'), 6500);
+        }, 32000);
       }, 13500);
     };
     setTimeout(next, 1000);
@@ -459,7 +518,8 @@ const Probe = () => {
                 name={name}
                 onPress={() => {
                   held = [];
-                  isHeld = /^reader(Short|Long)$/.test(name);
+                  isHeld = /^reader(Short|Long)/.test(name);
+                  isInDrag = false;
                   setScene(name);
                 }}
               />
@@ -474,6 +534,12 @@ const Probe = () => {
             <Button name="release" onPress={() => release()} />
             <Button name="release64" onPress={() => release(64)} />
             <Button name="release0" onPress={() => release(0)} />
+            <Button
+              name="inDrag"
+              onPress={() => {
+                isInDrag = true;
+              }}
+            />
           </View>
         </View>
       </PaperProvider>

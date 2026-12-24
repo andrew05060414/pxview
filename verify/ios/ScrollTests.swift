@@ -125,6 +125,31 @@ final class ScrollTests: XCTestCase {
     press("fences", wait: 58)
   }
 
+  // Nobody touches the text: the reader tries once more by itself.
+  func testReaderUntouched() {
+    press("readerShort", wait: 8.5)
+    press("release0", wait: 2)
+    shot("untouched")
+  }
+
+  func testReaderCommandInDrag() {
+    openReader("readerShort")
+    press("inDrag", wait: 0.3)
+    drag(0.6, 0.5, wait: 2)
+  }
+
+  func testReaderLandscape() {
+    press("readerPages", wait: 3)
+    XCUIDevice.shared.orientation = .landscapeLeft
+    Thread.sleep(forTimeInterval: 2)
+    drag(0.5, 0.1)
+    drag(0.5, 0.1)
+    shot("reader landscape")
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: 200, dy: 5)).tap()
+    Thread.sleep(forTimeInterval: 1.5)
+  }
+
   func testReaderPages() {
     press("readerPages", wait: 3)
     drag(0.7, 0.1)
