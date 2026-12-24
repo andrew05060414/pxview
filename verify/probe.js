@@ -108,8 +108,18 @@ let held = [];
 let isAnswerHeld = false;
 let readerList = null;
 let answers = [];
-const holdAnswer = () => {
+// As if the UI thread was busy: the reader tries again meanwhile.
+let busy = null;
+const holdAnswer = (busyFor = 0) => {
   isAnswerHeld = true;
+  busy = busyFor ? [] : null;
+  if (busyFor) {
+    setTimeout(() => {
+      log(`  ${busy.length} commands run now`);
+      busy.splice(0).forEach((args) => scrollTo(...args));
+      busy = null;
+    }, busyFor);
+  }
   readerList = null;
   answers = [];
 };
@@ -123,7 +133,11 @@ Commands.scrollTo = (ref, x, y, animated) => {
     readerList = readerList || ref;
     if (ref === readerList) {
       log(`  reader command ${y}`);
-      scrollTo(ref, x, y, animated);
+      if (busy) {
+        busy.push([ref, x, y, animated]);
+      } else {
+        scrollTo(ref, x, y, animated);
+      }
     } else {
       log('  reader asks');
       answers.push([ref, x, y, animated]);
@@ -537,7 +551,7 @@ const Probe = () => {
             setTimeout(() => log('# swipe 5'), 4000);
           }, 25000);
           setTimeout(() => {
-            holdAnswer();
+            holdAnswer(1500);
             log('# readerLong, answer during the fling');
             setScene('readerLongAgain');
             setTimeout(() => log('# swipe 6'), 4000);
