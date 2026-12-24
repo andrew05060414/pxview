@@ -3,6 +3,7 @@ import {
   BOOKMARK_ILLUST,
   BOOKMARK_NOVEL,
   FOLLOW_USER,
+  AUTH_LOGIN,
   AUTH_LOGOUT,
 } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
@@ -20,7 +21,22 @@ export const eventMiddleware =
   ({ getState }) => {
     const pending = new Map();
     return (next) => (action) => {
-      if (action.type === AUTH_LOGOUT.SUCCESS) pending.clear();
+      // The middleware runs before the root reducer's session guard. Do not
+      // turn an old account's result into an event for the new session.
+      const requestEpoch = action.meta?.entityRequest?.epoch;
+      if (
+        requestEpoch !== undefined &&
+        requestEpoch !== (getState().entities?.flagSync?.epoch ?? 0)
+      ) {
+        return next(action);
+      }
+      if (
+        action.type === AUTH_LOGOUT.SUCCESS ||
+        (action.type === AUTH_LOGIN.SUCCESS &&
+          action.payload.user.id !== getState().auth?.user?.id)
+      ) {
+        pending.clear();
+      }
       const match = actions.find(([types]) =>
         [types.REQUEST, types.SUCCESS, types.FAILURE].includes(action.type),
       );

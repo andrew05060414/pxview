@@ -1,18 +1,37 @@
 import { DeviceEventEmitter } from 'react-native';
-import { apply, put } from 'redux-saga/effects';
+import { apply, put, select } from 'redux-saga/effects';
 import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
+import {
+  getEntityRequestContext,
+  withEntityRequest,
+} from '../helpers/entityRequest';
 
 // Quick taps can leave several requests open for one item, so the entities
 // reducer has to know which of them an answer belongs to.
-export const answerTo = (request, answer) => ({
-  ...answer,
-  meta: { request },
-});
+export const answerTo = (request, answer, entityRequest) =>
+  withEntityRequest(entityRequest, { ...answer, meta: { request } });
 
-export function* handleFlagFailure(request, failure, err, message) {
-  yield put(answerTo(request, failure));
-  yield put(addError(err));
+function* isCurrentRequest(entityRequest) {
+  const current = yield select(getEntityRequestContext);
+  return current.epoch === entityRequest.epoch;
+}
+
+export function* handleFlagFailure(
+  request,
+  entityRequest,
+  failure,
+  err,
+  message,
+) {
+  if (!(yield* isCurrentRequest(entityRequest))) {
+    return;
+  }
+  yield put(answerTo(request, failure, entityRequest));
+  yield put(withEntityRequest(entityRequest, addError(err)));
+  if (!(yield* isCurrentRequest(entityRequest))) {
+    return;
+  }
   yield apply(DeviceEventEmitter, DeviceEventEmitter.emit, [
     'showToast',
     message,
@@ -44,15 +63,28 @@ function* isAlreadyRemoved(err, fetchDetail, id) {
  */
 export function* handleRemovalFailure(
   request,
+  entityRequest,
   failure,
   err,
   message,
   fetchDetail,
   id,
 ) {
-  if (yield* isAlreadyRemoved(err, fetchDetail, id)) {
-    yield put({ ...failure, meta: { request, saved: false } });
+  if (!(yield* isCurrentRequest(entityRequest))) {
     return;
   }
-  yield* handleFlagFailure(request, failure, err, message);
+  const alreadyRemoved = yield* isAlreadyRemoved(err, fetchDetail, id);
+  if (!(yield* isCurrentRequest(entityRequest))) {
+    return;
+  }
+  if (alreadyRemoved) {
+    yield put(
+      withEntityRequest(entityRequest, {
+        ...failure,
+        meta: { request, saved: false },
+      }),
+    );
+    return;
+  }
+  yield* handleFlagFailure(request, entityRequest, failure, err, message);
 }

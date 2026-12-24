@@ -1,5 +1,6 @@
 import { normalize } from 'normalizr';
-import { all, apply, call, delay, put } from 'redux-saga/effects';
+import qs from 'qs';
+import { all, apply, call, delay, select } from 'redux-saga/effects';
 import { fetchRankingSuccess, fetchRankingFailure } from '../actions/ranking';
 import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
@@ -10,13 +11,8 @@ import {
   RANKING_TYPES,
 } from '../constants';
 import Schemas from '../constants/schemas';
-import {
-  NOVEL_LANGUAGE_UNKNOWN,
-  detectNovelTextLanguage,
-  extractNovelData,
-  extractNovelText,
-  getNovelLanguageFromMetadata,
-} from '../helpers/novelRankingLanguage';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 function mapRankingMode(rankingMode) {
@@ -93,7 +89,111 @@ function getRankingType(rankingMode) {
   }
 }
 
+const WEB_RANKING_MODES = {
+  [RANKING_FOR_UI.DAILY_MALE_NOVEL]: 'male',
+  [RANKING_FOR_UI.DAILY_FEMALE_NOVEL]: 'female',
+};
+// The website ranks 100 novels, 18 on a page, and refuses a page after these.
+const WEB_RANKING_SIZE = 100;
+const WEB_RANKING_LAST_PAGE = 6;
+const APP_RANKING_PAGE_SIZE = 30;
+const NOVEL_DETAIL_BATCH_SIZE = 4;
+const NOVEL_DETAIL_BATCH_DELAY_MS = 700;
+
+// Any error fails the page, which can be loaded again: Pixiv's answers do not
+// tell for sure that a novel is gone, and the website already leaves out those
+// that are.
+function* fetchRankedNovel(id) {
+  const { novel } = yield apply(pixiv, pixiv.novelDetail, [id]);
+  if (String(novel.id) !== id) {
+    throw new Error(`Pixiv answered with another novel than ${id}`);
+  }
+  return novel;
+}
+
+// The website only tells ids and ranks. The app API knows the novels, with the
+// likes of the user. Its ranking of that day is asked first, for the same ranks:
+// at most four requests for a page. Novels it does not have there are asked for
+// one by one.
+function* fetchRankedNovels(ranking, appMode, date) {
+  const offsets = [
+    ...new Set(
+      ranking.map(
+        ({ rank }) =>
+          Math.floor((rank - 1) / APP_RANKING_PAGE_SIZE) *
+          APP_RANKING_PAGE_SIZE,
+      ),
+    ),
+  ];
+  const responses = yield all(
+    offsets.map((offset) =>
+      apply(pixiv, pixiv.novelRanking, [{ mode: appMode, offset, date }]),
+    ),
+  );
+  const novels = new Map(
+    responses.flatMap((response) =>
+      response.novels.map((novel) => [String(novel.id), novel]),
+    ),
+  );
+  const ids = ranking.map(({ novelId }) => String(novelId));
+  const missingIds = ids.filter((id) => !novels.has(id));
+  for (let i = 0; i < missingIds.length; i += NOVEL_DETAIL_BATCH_SIZE) {
+    if (i > 0) {
+      yield delay(NOVEL_DETAIL_BATCH_DELAY_MS);
+    }
+    const batch = missingIds.slice(i, i + NOVEL_DETAIL_BATCH_SIZE);
+    const found = yield all(batch.map((id) => call(fetchRankedNovel, id)));
+    batch.forEach((id, index) => novels.set(id, found[index]));
+  }
+  return ids.map((id) => novels.get(id));
+}
+
+const isWebRanking = ({ ranking, rankingDate }) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(rankingDate) &&
+  Array.isArray(ranking) &&
+  ranking.every(
+    ({ novelId, rank }) =>
+      /^\d+$/.test(novelId) &&
+      Number.isInteger(rank) &&
+      rank >= 1 &&
+      rank <= WEB_RANKING_SIZE,
+  );
+
+// Its next_url is no url but the page and the day of the ranking, so that a new
+// ranking does not continue the one of the day before.
+function* fetchNovelRankingByLanguage(rankingMode, language, nextUrl) {
+  const { page = 1, date } = qs.parse(nextUrl);
+  const body = yield apply(pixiv, pixiv.novelRankingByLanguage, [
+    {
+      mode: WEB_RANKING_MODES[rankingMode],
+      workLang: language.toLowerCase(),
+      page: Number(page),
+      date,
+    },
+  ]);
+  if (!isWebRanking(body) || (date && body.rankingDate !== date)) {
+    throw new Error('Pixiv answered with an unexpected ranking');
+  }
+  const { ranking, rankingDate } = body;
+  const novels = yield call(
+    fetchRankedNovels,
+    ranking,
+    mapRankingMode(rankingMode),
+    rankingDate,
+  );
+  const nextPage = Number(page) + 1;
+  // A page can have less than 18 novels without being the last one.
+  const hasNextPage = ranking.length > 0 && nextPage <= WEB_RANKING_LAST_PAGE;
+  return {
+    novels,
+    next_url: hasNextPage
+      ? qs.stringify({ page: nextPage, date: rankingDate })
+      : null,
+  };
+}
+
 export function* handleFetchRanking(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { rankingMode, options, nextUrl } = action.payload;
   const { language, ...apiOptions } = options || {};
   try {
@@ -104,7 +204,14 @@ export function* handleFetchRanking(action) {
       finalOptions.mode = mode;
     }
     let response;
-    if (nextUrl) {
+    if (language && language !== NOVEL_RANKING_LANGUAGES.ALL) {
+      response = yield call(
+        fetchNovelRankingByLanguage,
+        rankingMode,
+        language,
+        nextUrl,
+      );
+    } else if (nextUrl) {
       response = yield apply(pixiv, pixiv.requestUrl, [nextUrl]);
     } else if (rankingType === RANKING_TYPES.NOVEL) {
       response = yield apply(pixiv, pixiv.novelRanking, [finalOptions]);
@@ -113,19 +220,18 @@ export function* handleFetchRanking(action) {
     }
     let normalized;
     if (rankingType === RANKING_TYPES.NOVEL) {
-      let novels = response.novels.filter((novel) => novel.visible && novel.id);
-      if (language === NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE) {
-        // eslint-disable-next-line no-use-before-define
-        novels = yield call(filterSimplifiedChineseNovels, novels);
-      }
-      normalized = normalize(novels, Schemas.NOVEL_ARRAY);
+      normalized = normalize(
+        response.novels.filter((novel) => novel.visible && novel.id),
+        Schemas.NOVEL_ARRAY,
+      );
     } else {
       normalized = normalize(
         response.illusts.filter((illust) => illust.visible && illust.id),
         Schemas.ILLUST_ARRAY,
       );
     }
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchRankingSuccess(
         normalized.entities,
         normalized.result,
@@ -134,56 +240,9 @@ export function* handleFetchRanking(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchRankingFailure(rankingMode));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchRankingFailure(rankingMode));
+    yield putEntityResponse(entityRequest, addError(err));
   }
-}
-
-export function* getNovelRankingLanguage(novel) {
-  const metadataLanguage = getNovelLanguageFromMetadata(novel);
-  if (metadataLanguage) {
-    return metadataLanguage;
-  }
-
-  try {
-    const rawResponse = yield apply(pixiv, pixiv.novelWebview, [
-      novel.id,
-      true,
-    ]);
-    const webviewNovel = extractNovelData(rawResponse, novel.id);
-    const webviewMetadataLanguage = getNovelLanguageFromMetadata(webviewNovel);
-    if (webviewMetadataLanguage) {
-      return webviewMetadataLanguage;
-    }
-    return detectNovelTextLanguage(extractNovelText(rawResponse, novel.id));
-  } catch (err) {
-    return NOVEL_LANGUAGE_UNKNOWN;
-  }
-}
-
-const LANGUAGE_LOOKUP_BATCH_SIZE = 4;
-const LANGUAGE_LOOKUP_BATCH_DELAY_MS = 700;
-
-export function* filterSimplifiedChineseNovels(novels) {
-  const languages = [];
-  for (
-    let offset = 0;
-    offset < novels.length;
-    offset += LANGUAGE_LOOKUP_BATCH_SIZE
-  ) {
-    const batch = novels.slice(offset, offset + LANGUAGE_LOOKUP_BATCH_SIZE);
-    const batchLanguages = yield all(
-      batch.map((novel) => call(getNovelRankingLanguage, novel)),
-    );
-    languages.push(...batchLanguages);
-    if (offset + LANGUAGE_LOOKUP_BATCH_SIZE < novels.length) {
-      yield delay(LANGUAGE_LOOKUP_BATCH_DELAY_MS);
-    }
-  }
-  return novels.filter(
-    (novel, index) =>
-      languages[index] === NOVEL_RANKING_LANGUAGES.SIMPLIFIED_CHINESE,
-  );
 }
 
 export function* watchFetchRanking() {

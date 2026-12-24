@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchUserNovelsSuccess,
   fetchUserNovelsFailure,
@@ -8,9 +8,12 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { USER_NOVELS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserNovels(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { userId, nextUrl } = action.payload;
   try {
     let response;
@@ -23,7 +26,8 @@ export function* handleFetchUserNovels(action) {
       response.novels.filter((novel) => novel.visible && novel.id),
       Schemas.NOVEL_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchUserNovelsSuccess(
         normalized.entities,
         normalized.result,
@@ -32,8 +36,8 @@ export function* handleFetchUserNovels(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchUserNovelsFailure(userId));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchUserNovelsFailure(userId));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

@@ -146,6 +146,8 @@ test.each([
   ['ranking_end', 'Ranking'],
   ['ranking_dark', 'Ranking'],
   ['settings', 'Settings'],
+  ['settings_dark', 'Settings'],
+  ['search_settings', 'TrendingSearchSettings'],
   ['images_viewer', 'ImagesViewer'],
   ['backup', 'Backup'],
   ['collection_export', 'CollectionStats'],

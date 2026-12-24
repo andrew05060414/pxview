@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { takeEvery, apply, put } from 'redux-saga/effects';
+import { takeEvery, apply, select } from 'redux-saga/effects';
 import {
   fetchTrendingIllustTagsSuccess,
   fetchTrendingIllustTagsFailure,
@@ -8,18 +8,22 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { TRENDING_ILLUST_TAGS } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 
 export function* handleFetchTrendingIllustTags(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { options } = action.payload;
   try {
     const response = yield apply(pixiv, pixiv.trendingTagsIllust, [options]);
     const normalized = normalize(response.trend_tags, Schemas.ILLUST_TAG_ARRAY);
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchTrendingIllustTagsSuccess(normalized.entities, normalized.result),
     );
   } catch (err) {
-    yield put(fetchTrendingIllustTagsFailure());
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchTrendingIllustTagsFailure());
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

@@ -1,5 +1,8 @@
 import { NOVEL_RANKING_SETTINGS } from '../constants/actionTypes';
-import { NOVEL_RANKING_LANGUAGES } from '../constants';
+import {
+  NOVEL_RANKING_LANGUAGES,
+  NOVEL_RANKING_LANGUAGE_NAMES,
+} from '../constants';
 
 const initState = {
   // null means that the user has not chosen a preference. The UI resolves it
@@ -7,7 +10,11 @@ const initState = {
   language: null,
 };
 
-const validLanguages = [null, ...Object.values(NOVEL_RANKING_LANGUAGES)];
+const validLanguages = [
+  null,
+  ...Object.values(NOVEL_RANKING_LANGUAGES),
+  ...Object.keys(NOVEL_RANKING_LANGUAGE_NAMES),
+];
 
 export const getPreferredNovelRankingLanguage = (state) =>
   state.novelRankingSettings.language ??

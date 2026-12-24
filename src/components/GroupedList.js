@@ -1,0 +1,130 @@
+import React, { Children, cloneElement, Fragment } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { Divider, Switch, useTheme } from 'react-native-paper';
+import Ionicons from 'react-native-vector-icons/Ionicons';
+import BottomInset from './BottomInset';
+import GlassView from './GlassView';
+import { TopInsetList } from './FloatingTop';
+import HAS_LIQUID_GLASS from '../common/helpers/liquidGlass';
+
+const styles = StyleSheet.create({
+  page: {
+    flex: 1,
+  },
+  content: {
+    paddingBottom: 16,
+  },
+  card: {
+    marginTop: 16,
+    marginHorizontal: 16,
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
+  // Without glass the card is a plain surface that lifts off the page.
+  solidCard: {
+    elevation: 1,
+  },
+  divider: {
+    marginLeft: 16,
+  },
+  icon: {
+    alignSelf: 'center',
+    marginLeft: 8,
+  },
+  switch: {
+    alignSelf: 'center',
+  },
+  chevron: {
+    alignSelf: 'center',
+    opacity: 0.35,
+  },
+});
+
+// For the "left" of a PXListItem.
+export const rowIcon =
+  (name) =>
+  ({ color, style }) =>
+    (
+      <Ionicons
+        name={name}
+        size={22}
+        color={color}
+        style={[style, styles.icon]}
+      />
+    );
+
+// For the "right" of a PXListItem that opens another page.
+export const rowChevron = ({ color, style }) => (
+  <Ionicons
+    name="chevron-forward"
+    size={18}
+    color={color}
+    style={[style, styles.chevron]}
+  />
+);
+
+// For the "right" of a PXListItem that turns something on and off.
+export const rowSwitch = (value, onValueChange) => () =>
+  <Switch style={styles.switch} value={value} onValueChange={onValueChange} />;
+
+export const Card = ({ children }) => {
+  const theme = useTheme();
+  if (HAS_LIQUID_GLASS) {
+    return <GlassView style={styles.card}>{children}</GlassView>;
+  }
+  return (
+    <View
+      style={[
+        styles.card,
+        styles.solidCard,
+        // the dark theme of paper has the same color for page and surface
+        { backgroundColor: theme.dark ? '#1f1f1f' : '#ffffff' },
+      ]}
+    >
+      {children}
+    </View>
+  );
+};
+
+// Rows that belong together, on one rounded card. It takes PXListItem rows and
+// puts the lines between them itself.
+export const ListGroup = ({ children }) => (
+  <Card>
+    {/* toArray drops the rows switched off with "condition && <row />" */}
+    {Children.toArray(children).map((row, index) => (
+      <Fragment key={row.key}>
+        {index > 0 && <Divider style={styles.divider} />}
+        {cloneElement(row, { withDivider: false })}
+      </Fragment>
+    ))}
+  </Card>
+);
+
+// A scrolling page of ListGroups.
+export const GroupedPage = ({ children, ...restProps }) => {
+  const theme = useTheme();
+  const { background, primary } = theme.colors;
+  return (
+    <View style={[styles.page, { backgroundColor: background }]}>
+      {/* glass only shows where there is some color behind it */}
+      {HAS_LIQUID_GLASS && (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              experimental_backgroundImage: `linear-gradient(to bottom, ${primary}00 8%, ${primary}2e 32%, ${primary}00 100%)`,
+            },
+          ]}
+        />
+      )}
+      <TopInsetList>
+        {/* eslint-disable-next-line react/jsx-props-no-spreading */}
+        <ScrollView contentContainerStyle={styles.content} {...restProps}>
+          {children}
+          <BottomInset />
+        </ScrollView>
+      </TopInsetList>
+    </View>
+  );
+};

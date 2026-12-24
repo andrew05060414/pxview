@@ -286,6 +286,8 @@ check images_viewer ImagesViewer "$TEST_BUNDLE_ID" -test_screen images_viewer
 check ranking_end Ranking "$TEST_BUNDLE_ID" -test_screen ranking_end
 check ranking_dark Ranking "$TEST_BUNDLE_ID" -test_screen ranking_dark
 check settings Settings "$TEST_BUNDLE_ID" -test_screen settings
+check settings_dark Settings "$TEST_BUNDLE_ID" -test_screen settings_dark
+check search_settings TrendingSearchSettings "$TEST_BUNDLE_ID" -test_screen search_settings
 check backup Backup "$TEST_BUNDLE_ID" -test_screen backup
 
 # e.g. a crash while the next screen was started

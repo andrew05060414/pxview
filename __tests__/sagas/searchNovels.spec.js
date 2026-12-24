@@ -1,5 +1,6 @@
 import { apply, put, select } from 'redux-saga/effects';
 import pixiv from '../../src/common/helpers/apiClient';
+import { getEntityRequestContext } from '../../src/common/helpers/entityRequest';
 import { getAuthUser } from '../../src/common/selectors';
 import { handleFetchSearchNovels } from '../../src/common/sagas/searchNovels';
 
@@ -24,7 +25,8 @@ describe('handleFetchSearchNovels', () => {
       },
     };
     const generator = handleFetchSearchNovels(action);
-    expect(generator.next().value).toEqual(select(getAuthUser));
+    expect(generator.next().value).toEqual(select(getEntityRequestContext));
+    expect(generator.next({ epoch: 0, revision: 0 }).value).toEqual(select(getAuthUser));
     const searchArgs = [
       'vocaloid',
       { search_target: 'partial_match_for_tags' },
@@ -48,6 +50,7 @@ describe('handleFetchSearchNovels', () => {
     expect(generator.next(regularResponse).value).toEqual(
       put({
         type: 'PIXIV/SEARCH_NOVELS_SUCCESS',
+        meta: { entityRequest: { epoch: 0, revision: 0 } },
         payload: expect.objectContaining({
           navigationStateKey: 'search-1',
           items: [1, 2],
@@ -70,7 +73,8 @@ describe('handleFetchSearchNovels', () => {
       },
     };
     const generator = handleFetchSearchNovels(action);
-    expect(generator.next().value).toEqual(select(getAuthUser));
+    expect(generator.next().value).toEqual(select(getEntityRequestContext));
+    expect(generator.next({ epoch: 0, revision: 0 }).value).toEqual(select(getAuthUser));
     expect(generator.next({ is_premium: true }).value).toEqual(
       apply(pixiv, pixiv.searchNovel, [
         'vocaloid',
@@ -80,6 +84,7 @@ describe('handleFetchSearchNovels', () => {
     expect(generator.next({ novels: [novel(1)] }).value).toEqual(
       put({
         type: 'PIXIV/SEARCH_NOVELS_SUCCESS',
+        meta: { entityRequest: { epoch: 0, revision: 0 } },
         payload: expect.objectContaining({
           items: [1],
         }),
@@ -102,7 +107,8 @@ describe('handleFetchSearchNovels', () => {
       },
     };
     const generator = handleFetchSearchNovels(action);
-    expect(generator.next().value).toEqual(select(getAuthUser));
+    expect(generator.next().value).toEqual(select(getEntityRequestContext));
+    expect(generator.next({ epoch: 0, revision: 0 }).value).toEqual(select(getAuthUser));
     expect(generator.next({ is_premium: false }).value).toEqual(
       apply(pixiv, pixiv.searchNovel, [
         'vocaloid 小説100users入り -R-18 -グロ',
@@ -112,6 +118,7 @@ describe('handleFetchSearchNovels', () => {
     expect(generator.next({ novels: [novel(1)] }).value).toEqual(
       put({
         type: 'PIXIV/SEARCH_NOVELS_SUCCESS',
+        meta: { entityRequest: { epoch: 0, revision: 0 } },
         payload: expect.objectContaining({
           items: [1],
         }),

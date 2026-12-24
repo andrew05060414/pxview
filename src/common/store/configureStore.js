@@ -47,6 +47,9 @@ const emptyOtherEntityTypes = (entities) => {
     return entities;
   }
   return Object.keys(entities).reduce((prev, type) => {
+    if (type === 'flagSync') {
+      return prev;
+    }
     prev[type] = PERSISTED_ENTITY_TYPES.includes(type) ? entities[type] : {};
     return prev;
   }, {});
@@ -369,7 +372,11 @@ const verifyPersistedRoot = async (
       }
     } else if (
       expectedState &&
-      JSON.stringify(readBackState[key]) !== JSON.stringify(expectedState[key])
+      JSON.stringify(readBackState[key]) !== JSON.stringify(
+        key === 'entities'
+          ? { ...expectedState[key], flagSync: undefined }
+          : expectedState[key],
+      )
     ) {
       allVerified = false;
       continue;

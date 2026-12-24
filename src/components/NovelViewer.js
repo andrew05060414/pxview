@@ -9,6 +9,7 @@ import {
   Platform,
   Animated,
   AppState,
+  ScrollView,
 } from 'react-native';
 import HtmlView from 'react-native-htmlview';
 import { decodeHTML } from 'entities';
@@ -33,6 +34,11 @@ import {
   limitPosition,
 } from '../common/helpers/novelReadingPosition';
 import { MODAL_TYPES } from '../common/constants';
+
+// The offsets of the ScrollCommandFence. So many that none is used again while
+// an old event with it can still arrive.
+const FENCE_STEP = 10;
+const FENCE_HEIGHT = 100000;
 
 const styles = StyleSheet.create({
   container: {
@@ -66,6 +72,16 @@ const styles = StyleSheet.create({
   percentPillText: {
     color: '#fff',
     fontSize: 11,
+  },
+  fence: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    opacity: 0,
+  },
+  fenceContent: {
+    width: 1,
+    height: FENCE_HEIGHT,
   },
   scrollIndicatorTrack: {
     position: 'absolute',
@@ -464,8 +480,6 @@ const ANCHOR_RETRY_DELAY = 80;
 // About as long as RESTORE_TIME_LIMIT. The UI thread of a slow Android device
 // can be that far behind while it mounts many blocks.
 const ANCHOR_MAX_RETRIES = 61;
-// How long after the reader took over a command can still arrive.
-const LATE_COMMAND_TIME = 2000;
 
 export const estimateBlockHeight = (
   block,
@@ -513,6 +527,66 @@ class NovelHtmlChunk extends PureComponent {
         textComponentProps={textComponentProps}
         TextComponent={TextComponent}
       />
+    );
+  }
+}
+
+// Tells when all scroll commands sent so far have run and their scroll events
+// have arrived. It scrolls a view of its own, which goes through the same queues,
+// and waits for the scroll event. It does so twice, as one event can be early:
+// - A scroll event that waits for JS is replaced by the next one of its view, in
+//   its old place, ahead of the events that other views sent in between.
+// - Android runs all commands before it mounts views. One that needs a new view
+//   or its layout runs after that, and so after newer commands.
+// Once the last event of this view has arrived none is left to be replaced, and
+// the next command waits for that mount as well.
+class ScrollCommandFence extends PureComponent {
+  scrollRef = React.createRef();
+
+  offset = 0;
+
+  waiting = [];
+
+  confirming = [];
+
+  afterCommands(callback) {
+    this.waiting.push(callback);
+    this.scroll();
+  }
+
+  scroll() {
+    this.offset = (this.offset + FENCE_STEP) % FENCE_HEIGHT;
+    this.scrollRef.current?.scrollTo({ y: this.offset, animated: false });
+  }
+
+  handleScroll = ({ nativeEvent: { contentOffset } }) => {
+    // Android rounds to pixels.
+    if (Math.abs(contentOffset.y - this.offset) > ANCHOR_TOLERANCE) {
+      return;
+    }
+    const confirmed = this.confirming;
+    this.confirming = this.waiting;
+    this.waiting = [];
+    if (this.confirming.length) {
+      this.scroll();
+    }
+    confirmed.forEach((callback) => callback());
+  };
+
+  render() {
+    return (
+      <ScrollView
+        ref={this.scrollRef}
+        style={styles.fence}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        // A tap on the status bar is for the text.
+        scrollsToTop={false}
+        onScroll={this.handleScroll}
+      >
+        <View style={styles.fenceContent} />
+      </ScrollView>
     );
   }
 }
@@ -823,7 +897,6 @@ class NovelPage extends PureComponent {
     if (openPosition && openPosition !== prevProps.openPosition) {
       this.anchor = limitPosition(openPosition, this.getBlockCount());
       this.reportedPosition = this.anchor;
-      this.restoreOffsets.clear();
       this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
       this.partRead = null;
       this.queueAnchorUpdate();
@@ -947,14 +1020,26 @@ class NovelPage extends PureComponent {
     this.isAnchorReached = isTopOfPage(this.anchor);
     // From RESTORE_TIME_LIMIT on, not all blocks have to be measured.
     this.isRestoreTimeUp = false;
-    this.restoreOffsets = new Set();
     this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
     this.restoreTarget = null;
-    this.lateCommandsUntil = 0;
+    // Whether the try after all others have run is still to come.
+    this.hasLastTry = true;
+    // Set while commands to go to the anchor can still arrive. `isAsked` once the
+    // answer that all have run is on its way, `isAtPlace` from when the text got
+    // there until the reader chooses another place.
+    this.openCommands = null;
+    // Whether the reader took over while they could.
+    this.areCommandsLate = false;
+    // Whether Android can still keep one of them for a later layout.
+    this.isCommandKept = false;
+    // Whether the next scroll event can still tell of one of them.
+    this.isScrollUnclear = false;
     // How far the reader has scrolled since taking over from a list that had not
     // reached this place, as a part of getReadingDistance(). Null once it did, or
     // the reader chose another one.
     this.partRead = this.isAnchorReached ? null : 0;
+    // Whether the text has been at the saved place, or the reader chose it.
+    this.isPlaceSeen = this.isAnchorReached;
     this.isDragging = false;
     this.hasMomentum = false;
     // The offset that the list was told to scroll to, until a scroll event
@@ -1132,10 +1217,14 @@ class NovelPage extends PureComponent {
       // Another layout is worth trying again, the same one reported twice is not.
       this.restoreTarget = target;
       this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
+      this.hasLastTry = true;
     }
     if (!retries || (restoring && !this.restoreTriesLeft)) {
       // The list has not confirmed this place; revealing the text is enough.
       this.showText();
+      if (restoring && this.openCommands && !this.openCommands.isAsked) {
+        this.confirmCommands();
+      }
       return;
     }
     // Android can run this before it has the layout that asked for it, and then
@@ -1144,9 +1233,9 @@ class NovelPage extends PureComponent {
     // offset again, so every other try is a pixel off.
     this.requestedScrollY = retries % 2 ? scrollY : Math.abs(scrollY - 1);
     if (restoring) {
-      this.restoreOffsets.add(this.requestedScrollY);
       this.restoreTriesLeft -= 1;
     }
+    this.openCommands = { isAsked: false };
     list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
     this.anchorTimer = setTimeout(
       this.keepAnchor,
@@ -1158,13 +1247,66 @@ class NovelPage extends PureComponent {
   handleAnchorReached() {
     // Already true for a place that the reader scrolled to.
     if (!this.isAnchorReached) {
-      this.restoreOffsets.clear();
       this.partRead = null;
+      this.isPlaceSeen = true;
     }
     this.isAnchorReached = true;
+    if (this.openCommands && !this.openCommands.isAsked) {
+      // One of the earlier tries can still arrive.
+      this.confirmCommands();
+    }
     this.showText();
     if (!this.listCheckTimer) {
       this.listCheckTimer = setTimeout(this.checkList, LIST_CHECK_DELAY);
+    }
+  }
+
+  confirmCommands() {
+    const { openCommands } = this;
+    openCommands.isAsked = true;
+    this.props.afterScrollCommands(() => {
+      if (this.openCommands !== openCommands) {
+        // There are newer ones.
+        return;
+      }
+      this.openCommands = null;
+      if (!this.isAnchorReached && this.partRead !== null && this.hasLastTry) {
+        // The content is there now, so another one gets to the place, and
+        // replaces one that Android may have kept.
+        this.hasLastTry = false;
+        this.restoreTriesLeft = 1;
+        this.queueAnchorUpdate();
+      }
+      if (
+        Platform.OS === 'android' &&
+        this.areCommandsLate &&
+        // Commands run in order. So once the text is at the place, the others
+        // only lead there again, and that is still the saved place.
+        !openCommands.isAtPlace &&
+        (this.isDragging || this.hasMomentum)
+      ) {
+        // Android does not tell whether one of them moved the text during this
+        // gesture. It can also leave out that event, and then the next one has
+        // the new offset. The rest of the gesture counts.
+        this.partRead = 0;
+        this.isScrollUnclear = true;
+      }
+      this.areCommandsLate = false;
+    });
+  }
+
+  // Android keeps a command that came before the content until the list is laid
+  // out again, which can be much later. That is now. Until then the text is left
+  // alone, as another command could be late as well.
+  handleKeptCommand() {
+    this.isCommandKept = false;
+    if (this.anchor) {
+      // Goes to the place again, although the list is there.
+      this.requestedScrollY = this.scrollY;
+    } else {
+      this.areCommandsLate = true;
+      this.openCommands = { isAsked: false };
+      this.confirmCommands();
     }
   }
 
@@ -1231,7 +1373,16 @@ class NovelPage extends PureComponent {
     }
     if (!this.isAnchorReached && this.partRead !== null) {
       this.partRead = 0;
-      this.lateCommandsUntil = Date.now() + LATE_COMMAND_TIME;
+    }
+    if (this.openCommands) {
+      this.areCommandsLate = true;
+      this.isCommandKept = Platform.OS === 'android';
+      if (!this.isMoving()) {
+        // It was one of them, not the reader.
+        this.partRead = 0;
+      }
+      // Also asks again if an answer got lost.
+      this.confirmCommands();
     }
     this.releasedAnchor = this.isAnchorReached ? this.anchor : null;
     this.releasedScrollY = scrollY;
@@ -1311,13 +1462,21 @@ class NovelPage extends PureComponent {
   }
 
   reportPosition() {
-    if (this.isSavedPlaceKept()) {
+    if (
+      this.isSavedPlaceKept() ||
+      // Only the end of the drag tells whether a command moved the text.
+      (this.areCommandsLate && this.isDragging)
+    ) {
       return;
     }
     const { onPositionChange, sceneIndex } = this.props;
     const position = this.getCurrentPosition();
     if (position && position !== this.reportedPosition) {
       this.reportedPosition = position;
+      this.isPlaceSeen = true;
+      if (this.openCommands) {
+        this.openCommands.isAtPlace = false;
+      }
       if (onPositionChange) {
         onPositionChange(sceneIndex, position);
       }
@@ -1366,22 +1525,26 @@ class NovelPage extends PureComponent {
         Math.abs(this.scrollY - this.requestedScrollY) <= ANCHOR_TOLERANCE
       ) {
         this.requestedScrollY = null;
+        if (this.openCommands) {
+          this.openCommands.isAtPlace = true;
+        }
+      } else if (this.isScrollUnclear) {
+        this.partRead = 0;
       } else if (
         distance !== 0 &&
         this.isAnchorReached &&
-        Date.now() < this.lateCommandsUntil &&
+        this.areCommandsLate &&
         // A command moves the list at once, without momentum.
-        !this.isMoving() &&
-        Array.from(this.restoreOffsets).some(
-          (y) => Math.abs(contentOffset.y - y) <= ANCHOR_TOLERANCE,
-        )
+        !this.isMoving()
       ) {
-        // A superseded native command can land less than a screen away. It
-        // moved the view, not the bookmark; reading on can choose a new place.
+        // A superseded native command can land anywhere: it is limited to the
+        // height that the content had at that time. It moved the view, not the
+        // bookmark; reading on can choose a new place.
         this.partRead = 0;
       } else {
         this.trackReading(distance);
       }
+      this.isScrollUnclear = false;
     }
   }
 
@@ -1430,7 +1593,14 @@ class NovelPage extends PureComponent {
     }
   }
 
-  handleScrollBeginDrag = () => {
+  handleScrollBeginDrag = (e) => {
+    const { contentOffset } = (e && e.nativeEvent) || {};
+    if (contentOffset) {
+      // Android leaves out a scroll event that follows another one closely. So
+      // the list can have moved since, but not by this finger.
+      this.scrollY = contentOffset.y;
+      this.isScrollUnclear = false;
+    }
     this.setScrollIndicatorDragging(true);
     this.isDragging = true;
     this.hasMomentum = false;
@@ -1452,6 +1622,12 @@ class NovelPage extends PureComponent {
 
   // iOS also sends this after a scroll without a finger.
   handleMomentumScrollEnd = (e) => {
+    if (this.isDragging && this.areCommandsLate) {
+      // The finger is still down, so a command moved the text.
+      this.readScrollY(e);
+      this.partRead = 0;
+      return;
+    }
     this.setScrollIndicatorDragging(false);
     this.readScrollY(e);
     this.isDragging = false;
@@ -1459,6 +1635,27 @@ class NovelPage extends PureComponent {
     if (!this.anchor && !this.isModalDragging) {
       this.handleScrollSettled();
     }
+  };
+
+  // Only iOS sends this, and only after a tap on the status bar. So the reader
+  // did scroll there, even if it looked like a late command until now: this comes
+  // half a second or more after the last scroll event.
+  handleScrollToTop = (e) => {
+    this.handleScroll(e);
+    // A command can stop the list on its way, which sends this as well.
+    if (
+      this.scrollY > ANCHOR_TOLERANCE ||
+      !this.isAnchorReached ||
+      this.isMoving()
+    ) {
+      return;
+    }
+    if (this.isSavedPlaceKept()) {
+      this.partRead = this.isPlaceSeen
+        ? null
+        : (this.scrollY - this.releasedScrollY) / this.getReadingDistance();
+    }
+    this.handleScrollSettled();
   };
 
   handleContentSizeChange = (_w, h) => {
@@ -1471,6 +1668,9 @@ class NovelPage extends PureComponent {
 
   handleLayout = (e) => {
     this.containerHeight = e.nativeEvent.layout.height;
+    if (this.isCommandKept) {
+      this.handleKeptCommand();
+    }
     this.queueAnchorUpdate();
     if (!this.isModalDragging) {
       this.syncPercentPill();
@@ -1854,6 +2054,7 @@ class NovelPage extends PureComponent {
           onScrollEndDrag={this.handleScrollEndDrag}
           onMomentumScrollBegin={this.handleMomentumScrollBegin}
           onMomentumScrollEnd={this.handleMomentumScrollEnd}
+          onScrollToTop={this.handleScrollToTop}
           onContentSizeChange={this.handleContentSizeChange}
           onLayout={this.handleLayout}
           onTouchStart={this.handleTouchStart}
@@ -1893,6 +2094,8 @@ class NovelPage extends PureComponent {
 }
 
 class NovelViewer extends Component {
+  fenceRef = React.createRef();
+
   constructor(props) {
     super(props);
     const { items, index } = props;
@@ -2163,6 +2366,7 @@ class NovelViewer extends Component {
             : null
         }
         onPositionChange={onPositionChange}
+        afterScrollCommands={this.afterScrollCommands}
         fontSize={fontSize}
         lineHeight={lineHeight}
         debugInfo={debugInfo}
@@ -2180,6 +2384,9 @@ class NovelViewer extends Component {
       />
     );
   };
+
+  afterScrollCommands = (callback) =>
+    this.fenceRef.current?.afterCommands(callback);
 
   getRenderScene = () => {
     const {
@@ -2220,13 +2427,16 @@ class NovelViewer extends Component {
   render() {
     const { onIndexChange } = this.props;
     return (
-      <PXTabView
-        navigationState={this.state}
-        renderTabBar={this.renderTabBar}
-        renderScene={this.getRenderScene()}
-        onIndexChange={onIndexChange}
-        lazyPreloadDistance={1}
-      />
+      <>
+        <PXTabView
+          navigationState={this.state}
+          renderTabBar={this.renderTabBar}
+          renderScene={this.getRenderScene()}
+          onIndexChange={onIndexChange}
+          lazyPreloadDistance={1}
+        />
+        <ScrollCommandFence ref={this.fenceRef} />
+      </>
     );
   }
 }

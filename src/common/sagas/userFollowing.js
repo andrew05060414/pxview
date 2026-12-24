@@ -1,5 +1,5 @@
 import { normalize } from 'normalizr';
-import { apply, put } from 'redux-saga/effects';
+import { apply, select } from 'redux-saga/effects';
 import {
   fetchUserFollowingSuccess,
   fetchUserFollowingFailure,
@@ -8,10 +8,13 @@ import { addError } from '../actions/error';
 import pixiv from '../helpers/apiClient';
 import { USER_FOLLOWING } from '../constants/actionTypes';
 import Schemas from '../constants/schemas';
+import { getEntityRequestContext } from '../helpers/entityRequest';
+import putEntityResponse from './entityResponse';
 import { FOLLOWING_TYPES } from '../constants';
 import takeLatestPerList from './takeLatestPerList';
 
 export function* handleFetchUserFollowing(action) {
+  const entityRequest = yield select(getEntityRequestContext);
   const { userId, followingType, nextUrl } = action.payload;
   try {
     let response;
@@ -36,7 +39,8 @@ export function* handleFetchUserFollowing(action) {
       transformedResult.user_previews,
       Schemas.USER_PREVIEW_ARRAY,
     );
-    yield put(
+    yield putEntityResponse(
+      entityRequest,
       fetchUserFollowingSuccess(
         normalized.entities,
         normalized.result,
@@ -46,8 +50,8 @@ export function* handleFetchUserFollowing(action) {
       ),
     );
   } catch (err) {
-    yield put(fetchUserFollowingFailure(userId, followingType));
-    yield put(addError(err));
+    yield putEntityResponse(entityRequest, fetchUserFollowingFailure(userId, followingType));
+    yield putEntityResponse(entityRequest, addError(err));
   }
 }
 

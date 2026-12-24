@@ -164,6 +164,8 @@ case "$2" in
       images_viewer) route=ImagesViewer ;;
       detail | detail_end) route=Detail ;;
       ranking_end | ranking_dark) route=Ranking ;;
+      settings_dark) route=Settings ;;
+      search_settings) route=TrendingSearchSettings ;;
       *) route="$(printf %s "$screen" | cut -c 1 | tr a-z A-Z)$(printf %s "$screen" | cut -c 2-)" ;;
     esac
     [ "$screen" = app ] || printf %s "$route" >"$shown_screen"
@@ -187,7 +189,9 @@ const ARTIFACTS = [
   'ranking_dark.png',
   'ranking_end.png',
   'search.png',
+  'search_settings.png',
   'settings.png',
+  'settings_dark.png',
   'summary.txt',
   'trending.png',
 ];

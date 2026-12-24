@@ -53,7 +53,8 @@ import {
 import { unbookmarkNovel } from '../../src/common/actions/bookmarkNovel';
 import { unfollowUser } from '../../src/common/actions/followUser';
 import { openModal } from '../../src/common/actions/modal';
-import { fetchNewIllusts } from '../../src/common/actions/newIllusts';
+import { fetchNewIllusts, fetchNewIllustsSuccess } from '../../src/common/actions/newIllusts';
+import { getEntityRequestContext, withEntityRequest } from '../../src/common/helpers/entityRequest';
 import { MODAL_TYPES } from '../../src/common/constants';
 import {
   fetchWalkthroughIllusts,
@@ -180,6 +181,11 @@ describe('account state in the root reducer', () => {
       payload: { entities: loaded(flag) },
     });
     const after = (...actions) => actions.reduce(rootReducer, initial);
+    const expected = (flag, epoch) => ({
+      ...initial.entities,
+      ...loaded(flag),
+      flagSync: { epoch, revision: 0, confirmed: {} },
+    });
     // Before the last user was remembered.
     const loggedOutByOlderVersion = () => {
       const state = after(login(1), load(true), logout());
@@ -188,26 +194,39 @@ describe('account state in the root reducer', () => {
     };
 
     it.each([
-      ['again after a logout', [logout(), login(1)]],
-      ['again after a second logout', [logout(), logout(), login(1)]],
-      ['after editing the account', [login(1)]],
-    ])('are kept for the same user logging in %s', (_name, actions) => {
+      ['again after a logout', [logout(), login(1)], 3],
+      ['again after a second logout', [logout(), logout(), login(1)], 4],
+      ['after editing the account', [login(1)], 1],
+    ])('are kept for the same user logging in %s', (_name, actions, epoch) => {
       const { entities } = after(login(1), load(true), ...actions);
-      expect(entities).toEqual({ ...initial.entities, ...loaded(true) });
+      expect(entities).toEqual(expected(true, epoch));
     });
 
     it.each([
-      ['after a logout', [logout(), login(2)]],
-      ['without a logout', [login(2)]],
-      ['and the first one after that', [logout(), login(2), logout(), login(1)]],
-    ])('are dropped for another user logging in %s', (_name, actions) => {
+      ['after a logout', [logout(), login(2)], 3],
+      ['without a logout', [login(2)], 2],
+      ['and the first one after that', [logout(), login(2), logout(), login(1)], 5],
+    ])('are dropped for another user logging in %s', (_name, actions, epoch) => {
       const { entities } = after(login(1), load(true), ...actions);
-      expect(entities).toEqual({ ...initial.entities, ...loaded(false) });
+      expect(entities).toEqual(expected(false, epoch));
+    });
+
+    it('drops an actual old list action across a direct account switch', () => {
+      const before = after(login(1), load(true));
+      const request = getEntityRequestContext(before);
+      const switched = rootReducer(before, login(2));
+      const late = withEntityRequest(
+        request,
+        fetchNewIllustsSuccess(loaded(true), [1], null),
+      );
+      expect(rootReducer(switched, late)).toBe(switched);
+      expect(switched.newIllusts).toEqual(initial.newIllusts);
+      expect(switched.entities).toEqual(expected(false, 2));
     });
 
     it('are dropped when it is not known whose they are', () => {
       const { entities } = rootReducer(loggedOutByOlderVersion(), login(1));
-      expect(entities).toEqual({ ...initial.entities, ...loaded(false) });
+      expect(entities).toEqual(expected(false, 3));
     });
 
     it('go back to what Pixiv is known to hold when a request is cut off', () => {
@@ -220,7 +239,7 @@ describe('account state in the root reducer', () => {
       expect(open.entities.novels[2].is_bookmarked).toBe(false);
       expect(open.entities.userProfiles[3].user.is_followed).toBe(false);
       const { entities } = rootReducer(open, logout());
-      expect(entities).toEqual({ ...initial.entities, ...loaded(true) });
+      expect(entities).toEqual(expected(true, 2));
     });
 
     it('come back after a refused unlike, also when the works of the login screen arrive late', () => {
@@ -232,7 +251,7 @@ describe('account state in the root reducer', () => {
         fetchWalkthroughIllustsSuccess(loaded(false), [1]),
         { ...unbookmarkIllustFailure(1), meta: { request } },
       );
-      expect(entities).toEqual({ ...initial.entities, ...loaded(true) });
+      expect(entities).toEqual(expected(true, 1));
     });
   });
 });

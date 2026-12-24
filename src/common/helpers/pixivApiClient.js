@@ -62,6 +62,9 @@ async function requestJson(url, options = {}) {
     method,
     headers: options.headers || {},
   };
+  if (options.credentials) {
+    fetchOptions.credentials = options.credentials;
+  }
   if (options.data !== undefined && method !== 'GET' && method !== 'HEAD') {
     fetchOptions.body = options.data;
   }
@@ -1059,6 +1062,40 @@ class PixivApi {
       )
     );
     return this.requestUrl(`/v1/novel/ranking?${queryString}`);
+  }
+
+  // The app API cannot filter a ranking by language, the mobile website can. It
+  // answers with { rankingDate, ranking: [{ novelId, rank }] } to anybody, so
+  // neither the token nor cookies are sent.
+  // eslint-disable-next-line class-methods-use-this
+  async novelRankingByLanguage({ mode, workLang, page = 1, date }) {
+    const queryString = qs.stringify({ mode, work_lang: workLang, page, date });
+    const options = {
+      credentials: 'omit',
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+        Referer: `https://www.pixiv.net/novel/ranking.php?mode=${mode}`,
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    };
+    let response;
+    try {
+      response = await callApi(
+        `https://www.pixiv.net/touch/ajax/ranking/novel?${queryString}`,
+        options,
+      );
+    } catch (err) {
+      // The website may refuse with a whole HTML page, which is no message.
+      throw options.failedStatus
+        ? new Error(`Pixiv answered with status ${options.failedStatus}`)
+        : err;
+    }
+    if (response.error !== false || !response.body) {
+      throw new Error('Pixiv answered with no ranking');
+    }
+    return response.body;
   }
 
   novelBookmarkDetail(id, options) {

@@ -1,92 +1,43 @@
 import React, { Component } from 'react';
-import {
-  StyleSheet,
-  View,
-  ScrollView,
-  Alert,
-  DeviceEventEmitter,
-  Linking,
-} from 'react-native';
+import { Alert, DeviceEventEmitter, Linking } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme } from 'react-native-paper';
 import RNFetchBlob from 'react-native-blob-util';
 import { connectLocalization } from '../../components/Localization';
-import BottomInset from '../../components/BottomInset';
-import { TopInsetList } from '../../components/FloatingTop';
+import {
+  GroupedPage,
+  ListGroup,
+  rowChevron,
+  rowIcon,
+} from '../../components/GroupedList';
 import PXListItem from '../../components/PXListItem';
 import * as modalActionCreators from '../../common/actions/modal';
 import { SCREENS, MODAL_TYPES } from '../../common/constants';
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-});
-
-const settingsList = [
-  {
-    id: 'accountSettings',
-    title: 'accountSettings',
-  },
-  {
-    id: 'readingSettings',
-    title: 'readingSettings',
-  },
-  {
-    id: 'saveImageSettings',
-    title: 'saveImageSettings',
-  },
-  {
-    id: 'initialScreenSettings',
-    title: 'initialScreenSettings',
-  },
-  {
-    id: 'likeButtonSettings',
-    title: 'likeButtonSettings',
-  },
-  {
-    id: 'trendingSearchSettings',
-    title: 'trendingSearchSettings',
-  },
-  {
-    id: 'tagHighlightSettings',
-    title: 'tagHighlightSettings',
-  },
-  {
-    id: 'muteSettings',
-    title: 'muteSettings',
-  },
-  {
-    id: 'aiSettings',
-    title: 'aiSettings',
-  },
-  {
-    id: 'lang',
-    title: 'lang',
-  },
-  {
-    id: 'backup',
-    title: 'backup',
-  },
-  {
-    id: 'cacheClear',
-    title: 'cacheClear',
-  },
-];
-
-const otherList = [
-  {
-    id: 'donations',
-    title: 'donations',
-  },
-  {
-    id: 'privacyPolicy',
-    title: 'privacyPolicy',
-  },
-  {
-    id: 'about',
-    title: 'about',
-  },
+// One card for each group. A row with a chevron opens another page.
+const settingsGroups = [
+  [{ id: 'accountSettings', icon: 'person-circle-outline', opensPage: true }],
+  [
+    { id: 'readingSettings', icon: 'book-outline', opensPage: true },
+    { id: 'saveImageSettings', icon: 'download-outline', opensPage: true },
+    { id: 'initialScreenSettings', icon: 'phone-portrait-outline' },
+    { id: 'likeButtonSettings', icon: 'heart-outline', opensPage: true },
+    { id: 'lang', icon: 'language-outline' },
+  ],
+  [
+    { id: 'trendingSearchSettings', icon: 'search-outline', opensPage: true },
+    { id: 'tagHighlightSettings', icon: 'pricetag-outline', opensPage: true },
+    { id: 'muteSettings', icon: 'volume-mute-outline', opensPage: true },
+    { id: 'aiSettings', icon: 'sparkles-outline', opensPage: true },
+  ],
+  [
+    { id: 'backup', icon: 'cloud-upload-outline', opensPage: true },
+    { id: 'cacheClear', icon: 'trash-outline' },
+  ],
+  [
+    { id: 'donations', icon: 'gift-outline', opensPage: true },
+    { id: 'privacyPolicy', icon: 'shield-checkmark-outline', opensPage: true },
+    { id: 'about', icon: 'information-circle-outline', opensPage: true },
+  ],
 ];
 
 class Settings extends Component {
@@ -246,11 +197,11 @@ class Settings extends Component {
     } catch (err) {}
   };
 
-  renderList = (list) => {
+  renderGroup = (group) => {
     const { i18n, initialScreenId, lang } = this.props;
     return (
-      <View>
-        {list.map((item) => {
+      <ListGroup key={group[0].id}>
+        {group.map((item) => {
           let description;
           if (item.id === 'initialScreenSettings') {
             description = this.mapScreenName(initialScreenId);
@@ -260,43 +211,29 @@ class Settings extends Component {
           return (
             <PXListItem
               key={item.id}
-              title={i18n[item.title]}
+              title={i18n[item.id]}
               description={description}
+              left={rowIcon(item.icon)}
+              right={item.opensPage ? rowChevron : undefined}
               onPress={() => this.handleOnPressListItem(item)}
             />
           );
         })}
-      </View>
+      </ListGroup>
     );
   };
 
   render() {
-    const { theme } = this.props;
-    return (
-      <TopInsetList>
-        <ScrollView
-          style={[
-            styles.container,
-            { backgroundColor: theme.colors.background },
-          ]}
-        >
-          {this.renderList(settingsList)}
-          {this.renderList(otherList)}
-          <BottomInset />
-        </ScrollView>
-      </TopInsetList>
-    );
+    return <GroupedPage>{settingsGroups.map(this.renderGroup)}</GroupedPage>;
   }
 }
 
-export default withTheme(
-  connectLocalization(
-    connect(
-      (state) => ({
-        initialScreenId: state.initialScreenSettings.routeName,
-        lang: state.i18n.lang,
-      }),
-      modalActionCreators,
-    )(Settings),
-  ),
+export default connectLocalization(
+  connect(
+    (state) => ({
+      initialScreenId: state.initialScreenSettings.routeName,
+      lang: state.i18n.lang,
+    }),
+    modalActionCreators,
+  )(Settings),
 );

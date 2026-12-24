@@ -40,6 +40,35 @@ export const RANKING_TYPES = {
 export const NOVEL_RANKING_LANGUAGES = {
   ALL: 'all',
   SIMPLIFIED_CHINESE: 'zh-CN',
+  OTHER: 'other',
+};
+
+// The other languages of the filter on Pixiv's website, in its order and with
+// its names. The keys are the values of its `work_lang` parameter.
+export const NOVEL_RANKING_LANGUAGE_NAMES = {
+  ja: '日本語',
+  en: 'English',
+  ko: '한국어',
+  'zh-tw': '繁體中文',
+  id: 'Bahasa Indonesia',
+  da: 'Dansk',
+  de: 'Deutsch',
+  es: 'Español',
+  'es-419': 'Español (Latinoamérica)',
+  tl: 'Filipino',
+  fr: 'Français',
+  hr: 'Hrvatski',
+  it: 'Italiano',
+  ms: 'Bahasa Melayu',
+  nl: 'Nederlands',
+  pl: 'Polski',
+  'pt-br': 'Português (Brasil)',
+  'pt-pt': 'Português (Portugal)',
+  vi: 'Tiếng Việt',
+  tr: 'Türkçe',
+  ru: 'Русский',
+  ar: 'العربية',
+  th: 'ไทย',
 };
 
 // map values for ranking api option
