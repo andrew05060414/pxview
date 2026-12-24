@@ -1707,4 +1707,42 @@ describe('number and size of the saves', () => {
     expect(savedSlice('entities').novelComments).toEqual({});
     expect(savedSlice('entities').novels).toEqual({ 5: { id: 5, user: 6 } });
   });
+
+  test.each([
+    ['mismatched user id', { id: 888 }],
+    ['missing user id', { name: 'broken' }],
+  ])(
+    'initial v5 fallback defers malformed mute source and keeps legacy keys (%s)',
+    async (_name, legacyUser) => {
+      const oldRoot = JSON.stringify({
+        muteUsers: JSON.stringify({ items: [999] }),
+        searchHistory: JSON.stringify({ items: ['from-v5'] }),
+        _persist: JSON.stringify({ version: 1, rehydrated: true }),
+      });
+      const entityKey = 'reduxPersist:entities';
+      const raw = new Map([
+        ['persist:root', oldRoot],
+        [entityKey, JSON.stringify({
+          users: { 999: legacyUser }, illusts: {}, novels: {},
+        })],
+      ]);
+      const legacyStorage = {
+        getItem: async (key) => raw.get(key) ?? null,
+        getAllKeys: async () => Array.from(raw.keys()),
+        removeMany: async (keys) => keys.forEach((key) => raw.delete(key)),
+      };
+
+      const app = await launch({ legacyStorage });
+
+      expect(app.store.getState().muteUsers.items).toEqual([]);
+      expect(history(app)).toEqual(['from-v5']);
+      expect(raw.get('persist:root')).toBe(oldRoot);
+      expect(raw.get(entityKey)).toBe(
+        JSON.stringify({
+          users: { 999: legacyUser }, illusts: {}, novels: {},
+        }),
+      );
+    },
+  );
+
 });
