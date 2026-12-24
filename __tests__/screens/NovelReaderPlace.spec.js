@@ -66,6 +66,13 @@ class Device {
   // For how many frames the UI thread still mounts blocks. Commands and newer
   // layouts wait, but JS goes on.
   busyFrames = 0;
+  // The scroll view that only tells when the commands sent before it have run,
+  // and the time from which on they have.
+  replies = [];
+  repliesFrom = 0;
+  // Events that JS had no time for yet.
+  events = [];
+  isJsBusy = false;
   now = 0;
 
   constructor(tree) {
@@ -90,6 +97,7 @@ class Device {
         sent: new Map(),
         commands: [],
         pendingY: null,
+        stuckY: null,
         lastEventAt: -Infinity,
       });
     }
@@ -181,6 +189,41 @@ class Device {
     };
   }
 
+  // As in EventQueue.cpp of React Native: a scroll event takes the place of the
+  // last event of the same view if that was one too, and so gets ahead of the
+  // events that other views sent in between.
+  emit(view, props, name, event) {
+    const last = this.events.filter((other) => other.view === view).pop();
+    if (name === 'onScroll' && last && last.name === name) {
+      last.event = event;
+    } else {
+      this.events.push({ view, props, name, event });
+    }
+    if (!this.isJsBusy) {
+      this.deliver();
+    }
+  }
+
+  deliver() {
+    this.events
+      .splice(0)
+      .forEach(({ props, name, event }) => props[name](event));
+  }
+
+  // Runs the oldest scrolls of the view that only tells when they have run.
+  reply(count) {
+    this.replies.splice(0, count).forEach(({ view, y: offset }) => {
+      const { height } = StyleSheet.flatten(view.props.children.props.style);
+      const y = Math.min(offset, height - 1);
+      const event = { nativeEvent: { contentOffset: { x: 0, y } } };
+      this.emit(view, view.props, 'onScroll', event);
+      if (Platform.OS === 'ios') {
+        const props = { onMomentumScrollEnd: () => {}, ...view.props };
+        this.emit(view, props, 'onMomentumScrollEnd', event);
+      }
+    });
+  }
+
   scrollNative(page, list, y, isCommand = false) {
     const max = Math.max(0, list.contentHeight - list.containerHeight);
     const scrollY = Math.min(Math.max(y, 0), max);
@@ -190,20 +233,21 @@ class Device {
     list.scrollY = scrollY;
     const { props } = page.findByType('RCTScrollView');
     if (Platform.OS === 'ios' && isCommand) {
-      props.onScroll(this.getEvent(list));
-      props.onMomentumScrollEnd(this.getEvent(list));
+      this.emit(list, props, 'onScroll', this.getEvent(list));
+      this.emit(list, props, 'onMomentumScrollEnd', this.getEvent(list));
       return;
     }
     // Android and iOS leave out events that follow another one closely.
     if (this.now - list.lastEventAt > props.scrollEventThrottle) {
       list.lastEventAt = this.now;
-      props.onScroll(this.getEvent(list));
+      this.emit(list, props, 'onScroll', this.getEvent(list));
     }
   }
 
   runCommands(page) {
     const list = this.getList(page);
     list.commands.splice(0).forEach((y) => {
+      list.stuckY = null;
       if (Platform.OS === 'android' && !list.contentHeight) {
         list.pendingY = y;
       } else {
@@ -216,7 +260,14 @@ class Device {
     const list = this.getList(page);
     list.rows = layout.rows;
     list.contentHeight = layout.contentHeight;
-    list.containerHeight = Dimensions.get('window').height;
+    const { height } = Dimensions.get('window');
+    if (list.stuckY !== null && list.containerHeight !== height) {
+      // Android lays the list out before its content. So a command that came
+      // before the content waits until the list gets another size.
+      list.pendingY = list.stuckY;
+      list.stuckY = null;
+    }
+    list.containerHeight = height;
     // Limits the offset to a content that became shorter.
     this.scrollNative(page, list, list.pendingY || list.scrollY);
     list.pendingY = null;
@@ -231,7 +282,12 @@ class Device {
       );
     const mountPages = () =>
       pages.forEach((page, i) => this.mount(page, layouts[i]));
-    const runCommands = () => pages.forEach((page) => this.runCommands(page));
+    const runCommands = () => {
+      pages.forEach((page) => this.runCommands(page));
+      if (this.now >= this.repliesFrom) {
+        this.reply(this.replies.length);
+      }
+    };
     // On Android JS can answer a layout before it is mounted, and the commands
     // of the answer then run first.
     let steps =
@@ -289,7 +345,13 @@ class Device {
 }
 
 ScrollView.prototype.scrollTo = function scrollTo({ y }) {
-  current.device.lists.get(this).commands.push(y);
+  const { device } = current;
+  const list = device.lists.get(this);
+  if (list) {
+    list.commands.push(y);
+  } else {
+    device.replies.push({ view: this, y });
+  }
 };
 
 // --- App ---
@@ -397,6 +459,7 @@ const openReader = (store) => {
       }).length,
     beginDrag: () => send(getPage(), 'onScrollBeginDrag'),
     move: (dy, steps) => move(getPage(), dy, steps),
+    endDrag: () => send(getPage(), 'onScrollEndDrag'),
     drag: async (dy) => {
       const page = getPage();
       await send(page, 'onScrollBeginDrag');
@@ -411,6 +474,14 @@ const openReader = (store) => {
       await send(page, 'onMomentumScrollBegin');
       await move(page, (dy * 3) / 4, 20);
       await send(page, 'onMomentumScrollEnd');
+    },
+    // iOS sends no drag and no momentum for this, and tells only half a second
+    // after the list stopped what it was. A command stops it halfway.
+    tapStatusBar: async (stopAt = 0) => {
+      const page = getPage();
+      await move(page, stopAt - device.getList(page).scrollY, 20);
+      await run(stopAt ? 0 : 500);
+      await send(page, 'onScrollToTop');
     },
     tap: () =>
       act(async () => {
@@ -926,6 +997,153 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     expect(store.saves).toEqual([]);
   });
 
+  // The list is told several times until it tells that it is there.
+  test.each([
+    ['at once', 64, false],
+    ['at once', 0, false],
+    ['after a touch', 64, true],
+    ['after a touch', 0, true],
+  ])(
+    'stays saved when an earlier command arrives %s and ends at %i',
+    async (_name, y, isTouched) => {
+      const place = { page: 0, block: 0, offset: 0.2 };
+      const store = makeStore({
+        text: makeText(800),
+        progress: { [NOVEL_ID]: place },
+      });
+      const reader = openReader(store);
+      const { device } = reader;
+      device.repliesFrom = Infinity;
+      // Long enough for several tries.
+      device.busyFrames = 20;
+      await reader.run(1000);
+      expect(reader.getPlace().offset).toBeCloseTo(0.2, 2);
+      expect(device.replies.length).toBeGreaterThan(0);
+      if (isTouched) {
+        await reader.drag(100);
+        await reader.run(300);
+        expectSaved(store, reader.getPlace());
+      }
+      const saved = getSaved(store);
+      const page = reader.getPage();
+      await act(async () =>
+        device.scrollNative(page, device.getList(page), y, true),
+      );
+      await reader.run(300);
+      expect(device.getList(page).scrollY).toBe(y);
+      await emitAppState('background');
+      expect(getSaved(store)).toEqual(saved);
+      await reader.close();
+      expect(getSaved(store)).toEqual(saved);
+    },
+  );
+
+  // The answer that no older command is left can come during the first gesture.
+  test.each([
+    ['a drag', 'one command', 'drag', 300, 0],
+    ['a fling', 'one command', 'fling', 400, 0],
+    // The UI thread is still busy with the text, so JS tries again.
+    ['a drag', 'several commands', 'drag', 300, 20],
+    ['a fling', 'several commands', 'fling', 400, 20],
+  ])(
+    'is replaced by %s of less than a screen right after %s led to it',
+    async (_name, _commands, gesture, distance, busyFrames) => {
+      const store = makeStore({
+        text: LONG_PAGE,
+        progress: { [NOVEL_ID]: { page: 0, block: 8, offset: 0.4 } },
+      });
+      const reader = openReader(store);
+      const { device } = reader;
+      device.repliesFrom = Infinity;
+      device.busyFrames = busyFrames;
+      await reader.run(1000);
+      const { scrollY } = device.getList(reader.getPage());
+      expect(reader.getPlace().block).toBe(8);
+      device.repliesFrom = device.now + 2 * FRAME;
+      await reader[gesture](distance);
+      await reader.run(300);
+      expect(device.replies).toHaveLength(0);
+      expect(device.getList(reader.getPage()).scrollY).toBeCloseTo(
+        scrollY + distance,
+        1,
+      );
+      expect(store.saves).toHaveLength(1);
+      expectSaved(store, reader.getPlace());
+      await reader.close();
+    },
+  );
+
+  test('is not replaced by a late command to the old one during the next drag', async () => {
+    const store = makeStore({
+      text: LONG_PAGE,
+      progress: { [NOVEL_ID]: { page: 0, block: 8, offset: 0.4 } },
+    });
+    const reader = openReader(store);
+    const { device } = reader;
+    device.repliesFrom = Infinity;
+    device.busyFrames = 20;
+    await reader.run(1000);
+    const list = device.getList(reader.getPage());
+    const { scrollY } = list;
+    await reader.drag(300);
+    await reader.run(300);
+    expect(store.saves).toHaveLength(1);
+    const saved = getSaved(store);
+
+    await reader.beginDrag();
+    await reader.move(-8);
+    await act(async () =>
+      device.scrollNative(reader.getPage(), list, scrollY, true),
+    );
+    device.repliesFrom = 0;
+    await reader.move(-8);
+    await reader.endDrag();
+    await reader.run(300);
+    await emitAppState('background');
+    expect(device.replies).toHaveLength(0);
+    expect(list.scrollY).toBeCloseTo(scrollY - 8, 1);
+    expect(getSaved(store)).toEqual(saved);
+    await reader.close();
+  });
+
+  test('is not replaced by a command that a mouse wheel got ahead of', async () => {
+    const store = makeStore({
+      text: `[uploadedimage:1]${LONG_PAGE}`,
+      progress: { [NOVEL_ID]: { page: 0, block: 4, offset: 0.4 } },
+    });
+    const reader = openReader(store);
+    const { device } = reader;
+    device.imageHeights = { 1: 20 };
+    await reader.run(1000);
+    const page = reader.getPage();
+    const list = device.getList(page);
+    const scrollNative = device.scrollNative.bind(device);
+    const commands = [];
+    device.repliesFrom = Infinity;
+    device.scrollNative = (...args) =>
+      args[3] ? commands.push(args[2]) : scrollNative(...args);
+    device.imageHeights = { 1: 200 };
+    for (let i = 0; i < 4 && !commands.length; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await reader.run(FRAME);
+    }
+    expect(commands).toHaveLength(1);
+    const [y] = commands;
+    await act(async () => scrollNative(page, list, y));
+    device.scrollNative = scrollNative;
+    await reader.run(300);
+    await reader.drag(300);
+    await reader.run(300);
+    expect(store.saves).toHaveLength(1);
+    const saved = getSaved(store);
+    await act(async () => scrollNative(page, list, y, true));
+    await reader.run(300);
+    await emitAppState('background');
+    expect(list.scrollY).toBeCloseTo(y, 1);
+    expect(getSaved(store)).toEqual(saved);
+    await reader.close();
+  });
+
   describe('that the list was told to scroll to in vain', () => {
     const progress = { [NOVEL_ID]: { page: 0, block: 25, offset: 0.4 } };
     const SHOWN = RESTORE_TIME_LIMIT + 100;
@@ -941,6 +1159,8 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       const { device } = reader;
       const scrollNative = device.scrollNative.bind(device);
       const commands = [];
+      // runLateCommand() runs one that was sent before the reader took over.
+      device.repliesFrom = ms + 2000;
       // Android runs a command that came before the content later on.
       device.scrollNative = (page, list, y, isCommand) =>
         isCommand || list.pendingY
@@ -950,14 +1170,15 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       expect(commands.length).toBeGreaterThan(40);
       expect(reader.isLoading()).toBe(false);
       expect(reader.getPlace()).toMatchObject({ block: 0, offset: 0 });
+      const lastCommandY = commands[commands.length - 1];
       return {
         store,
         reader,
         obeyFromNowOn: () => {
           device.scrollNative = scrollNative;
         },
-        lastCommandY: commands[commands.length - 1],
-        runLateCommand: (y = commands[commands.length - 1]) =>
+        lastCommandY,
+        runLateCommand: (y = lastCommandY) =>
           act(async () => {
             const page = reader.getPage();
             scrollNative(page, device.getList(page), y, true);
@@ -1138,6 +1359,23 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       await reader.close();
     });
 
+    test('is reached by one more try when all others have run', async () => {
+      const { store, reader, obeyFromNowOn } = await openInVain();
+      const { device } = reader;
+      const list = device.getList(reader.getPage());
+      // Android still keeps one of them.
+      list.stuckY = os === 'android' ? 9000 : null;
+      obeyFromNowOn();
+      await reader.run(2100);
+      await expectOpenedAtPlace(reader);
+      const { scrollY } = list;
+      await setWindow({ height: WINDOW.height - 50 });
+      await reader.run(300);
+      expect(list.scrollY).toBeCloseTo(scrollY, 1);
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    });
+
     test.each(['the window gets taller', 'a picture above gets its size'])(
       'is looked for again after the last try when %s',
       async (kind) => {
@@ -1202,6 +1440,389 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
         }
       },
     );
+
+    // Native limits a command to the height that the content had at that time.
+    test.each([64, 0])(
+      'is not replaced by a late command that ends at %i instead',
+      async (y) => {
+        const { store, reader, list, runLateCommand } = await openShortPage(
+          800,
+          0.1,
+          [100, WINDOW.height],
+        );
+        await reader.drag(200);
+        await reader.run(300);
+        const chosen = reader.getPlace();
+        expectSaved(store, chosen);
+        const saves = store.saves.length;
+        await runLateCommand(y);
+        await reader.run(300);
+        expect(list.scrollY).toBe(y);
+        await emitAppState('background');
+        expect(store.saves).toHaveLength(saves);
+        expectSaved(store, chosen);
+        // All commands have run by then, so this is the reader.
+        await reader.run(2000);
+        await reader.drag(240);
+        await reader.run(300);
+        expectSaved(store, reader.getPlace());
+        await reader.close();
+      },
+    );
+
+    test('is not replaced by a touch after late commands, one of them unreported', async () => {
+      const { store, reader, list, runLateCommand } = await openShortPage(
+        800,
+        0.1,
+        [100, WINDOW.height],
+      );
+      await reader.drag(8);
+      await reader.run(300);
+      // Android leaves out the event of the second one.
+      await runLateCommand(10);
+      await runLateCommand(200);
+      await reader.run(300);
+      expect(list.scrollY).toBe(200);
+      await reader.drag(8);
+      await reader.run(300);
+      await emitAppState('background');
+      await reader.close();
+      expect(store.saves).toEqual([]);
+    });
+
+    if (os === 'ios') {
+      test('is not replaced when a late command stops the way to the top', async () => {
+        const { store, reader, runLateCommand } = await openShortPage(
+          800,
+          0.1,
+          [100, WINDOW.height],
+        );
+        await reader.drag(300);
+        await reader.run(300);
+        const chosen = reader.getPlace();
+        expectSaved(store, chosen);
+        await reader.tapStatusBar(156);
+        await runLateCommand(150);
+        await reader.run(300);
+        await emitAppState('background');
+        await reader.close();
+        expect(store.saves).toHaveLength(1);
+        expectSaved(store, chosen);
+      });
+
+      test.each([
+        ['at once', 800, 0, null],
+        ['later on', 800, 3000, null],
+        ['after a late command', 800, 0, 64],
+        ['at once', 60000, 0, null],
+        ['later on', 60000, 3000, null],
+      ])(
+        'is replaced by the top after a tap on the status bar %s (%i characters)',
+        async (_name, length, delay, lateY) => {
+          const { store, reader, runLateCommand } = await openInVain(GIVEN_UP, {
+            text: makeText(length),
+            place: { page: 0, block: 0, offset: 0.1 },
+          });
+          for (let i = 0; i < 10; i += 1) {
+            // eslint-disable-next-line no-await-in-loop
+            await reader.drag(400);
+          }
+          await reader.run(300);
+          expectSaved(store, reader.getPlace());
+          expect(getSaved(store).offset).toBeGreaterThan(0);
+          await reader.run(delay);
+          if (lateY) {
+            await runLateCommand(lateY);
+            await reader.run(300);
+          }
+          await reader.tapStatusBar();
+          await reader.run(300);
+          expect(reader.getPlace()).toMatchObject({ block: 0, offset: 0 });
+          expectSaved(store, reader.getPlace());
+          await reader.close();
+        },
+      );
+    }
+
+    describe('and the reader chose another one', () => {
+      // Replies only come when a test lets them.
+      const openAndChoose = async () => {
+        const opened = await openShortPage(800, 0.1, [100, WINDOW.height]);
+        const { store, reader, runLateCommand } = opened;
+        const { device } = reader;
+        device.repliesFrom = Infinity;
+        const choose = async () => {
+          await reader.drag(400);
+          await reader.run(300);
+          expectSaved(store, reader.getPlace());
+        };
+        await choose();
+        return {
+          ...opened,
+          device,
+          choose,
+          // The list is mounted again, and does not get to the place either.
+          chooseAgain: async (fontSize) => {
+            await setSettings(store, { fontSize });
+            await reader.run(300);
+            await choose();
+          },
+          reply: (count) => act(async () => device.reply(count)),
+          replyToAll: () =>
+            act(async () => {
+              while (device.replies.length) {
+                device.reply(1);
+              }
+            }),
+          expectKept: async (y = 64) => {
+            const saves = store.saves.length;
+            const saved = getSaved(store);
+            await runLateCommand(y);
+            await reader.run(300);
+            expect(device.getList(reader.getPage()).scrollY).toBe(y);
+            await emitAppState('background');
+            expect(store.saves).toHaveLength(saves);
+            expect(getSaved(store)).toEqual(saved);
+          },
+          // Without a finger, as with a mouse wheel.
+          expectScrollSaved: async () => {
+            await reader.move(400, 1);
+            await reader.run(300);
+            const saves = store.saves.length;
+            await reader.move(-60, 1);
+            await reader.run(300);
+            expect(store.saves).toHaveLength(saves + 1);
+            expectSaved(store, reader.getPlace());
+          },
+        };
+      };
+
+      test('a reply that got ahead of a late command does not count', async () => {
+        const { store, reader, device, chooseAgain, runLateCommand, ...rest } =
+          await openAndChoose();
+        await chooseAgain(17);
+        const saves = store.saves.length;
+        const saved = getSaved(store);
+        await rest.reply(device.replies.length - 2);
+        device.isJsBusy = true;
+        await rest.reply(1);
+        await runLateCommand(64);
+        await rest.reply(1);
+        device.isJsBusy = false;
+        // On Android the second reply took the place of the first one. iOS also
+        // sends the end of a momentum, which keeps them apart.
+        expect(device.events.map(({ name }) => name)).toEqual(
+          os === 'android'
+            ? ['onScroll', 'onScroll']
+            : Array(3).fill(['onScroll', 'onMomentumScrollEnd']).flat(),
+        );
+        await act(async () => device.deliver());
+        await reader.run(300);
+        await emitAppState('background');
+        expect(store.saves).toHaveLength(saves);
+        expect(getSaved(store)).toEqual(saved);
+        await rest.replyToAll();
+        await rest.expectScrollSaved();
+        await reader.close();
+      });
+
+      // Android runs all commands before it mounts anything, and those that need
+      // the layout only after that. So the reply can come first.
+      test('a command that waited for the layout is late as well', async () => {
+        const { reader, reply, replyToAll, expectKept, expectScrollSaved } =
+          await openAndChoose();
+        await reply(1);
+        await expectKept();
+        await replyToAll();
+        await expectScrollSaved();
+        await reader.close();
+      });
+
+      test('the replies for an earlier list do not count for this one', async () => {
+        const { reader, chooseAgain, reply, ...rest } = await openAndChoose();
+        await reply(1);
+        await chooseAgain(17);
+        await reply(2);
+        await rest.expectKept();
+        await rest.replyToAll();
+        await rest.expectScrollSaved();
+        await reader.close();
+      });
+
+      test('a very old reply does not count', async () => {
+        const { reader, device, chooseAgain, reply, expectKept } =
+          await openAndChoose();
+        for (let i = 0; i < 10; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await chooseAgain(i % 2 ? 16 : 17);
+        }
+        const count = device.replies.length - 1;
+        expect(count).toBeGreaterThanOrEqual(10);
+        for (let i = 0; i < count; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await reply(1);
+          // eslint-disable-next-line no-await-in-loop
+          await expectKept(64 + i);
+        }
+        await reader.close();
+      });
+
+      // On iOS every command also sends the end of a momentum. Android sends
+      // nothing else, but its answer comes while the finger is still down.
+      test.each([
+        [64, 'at once'],
+        [200, 'at once'],
+        // Android leaves out the event of a command right after another one.
+        ...(os === 'android' ? [[100, 'with the next scroll']] : []),
+      ])(
+        'a command that moves the text to %i under the finger, reported %s, does not count',
+        async (y, report) => {
+          const { store, reader, device, replyToAll, runLateCommand } =
+            await openAndChoose();
+          const { length } = store.saves;
+          const saved = getSaved(store);
+          const list = device.getList(reader.getPage());
+          await reader.beginDrag();
+          await reader.move(-8);
+          list.lastEventAt = report === 'at once' ? -Infinity : device.now;
+          await runLateCommand(y);
+          if (os === 'android') {
+            await replyToAll();
+          }
+          await reader.move(8);
+          // Not even if the app goes away during the drag.
+          await emitAppState('background');
+          await reader.move(8);
+          await reader.endDrag();
+          await reader.run(300);
+          await emitAppState('background');
+          expect(list.scrollY).toBeCloseTo(y + 16, 1);
+          expect(store.saves).toHaveLength(length);
+          expect(getSaved(store)).toEqual(saved);
+          // The finger still decides.
+          await reader.drag(400);
+          await reader.drag(-400);
+          await reader.run(300);
+          expect(store.saves.length).toBeGreaterThan(length);
+          expectSaved(store, reader.getPlace());
+          await reader.close();
+        },
+      );
+
+      test('no command follows that could move the text later on', async () => {
+        const { store, reader, device, obeyFromNowOn, replyToAll } =
+          await openAndChoose();
+        const list = device.getList(reader.getPage());
+        obeyFromNowOn();
+        const sent = [];
+        const { push } = list.commands;
+        list.commands.push = (y) => {
+          sent.push(y);
+          return push.call(list.commands, y);
+        };
+        await replyToAll();
+        for (let i = 0; i < 3; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await reader.drag(-60);
+          // eslint-disable-next-line no-await-in-loop
+          await reader.run(300);
+          expectSaved(store, reader.getPlace());
+        }
+        expect(sent).toEqual([]);
+        await reader.close();
+      });
+
+      if (os === 'android') {
+        test('a command that still waits for a layout is dropped', async () => {
+          const { store, reader, device, obeyFromNowOn, replyToAll } =
+            await openAndChoose();
+          const list = device.getList(reader.getPage());
+          list.stuckY = 64;
+          obeyFromNowOn();
+          await replyToAll();
+          await reader.run(300);
+          const { scrollY } = list;
+          const saved = getSaved(store);
+          await setWindow({ height: WINDOW.height - 50 });
+          await reader.run(300);
+          await emitAppState('background');
+          // Every other try is a pixel off.
+          expect(Math.abs(list.scrollY - scrollY)).toBeLessThan(2);
+          expect(getSaved(store)).toEqual(saved);
+          await reader.close();
+        });
+
+        test('a command that runs with a new layout during a drag does not count', async () => {
+          const { store, reader, device, obeyFromNowOn, replyToAll } =
+            await openAndChoose();
+          const list = device.getList(reader.getPage());
+          list.stuckY = 64;
+          obeyFromNowOn();
+          await replyToAll();
+          const saves = store.saves.length;
+          device.repliesFrom = 0;
+          await reader.beginDrag();
+          await reader.move(-8);
+          await setWindow({ height: WINDOW.height - 50 });
+          await reader.move(-8);
+          await reader.endDrag();
+          await reader.run(300);
+          await emitAppState('background');
+          expect(list.scrollY).toBeLessThan(65);
+          expect(store.saves).toHaveLength(saves);
+          await reader.close();
+        });
+      }
+
+      test('a scroll without a finger counts again after a lost reply', async () => {
+        const { reader, device, replyToAll, expectKept, expectScrollSaved } =
+          await openAndChoose();
+        device.replies = [];
+        await reader.run(10000);
+        // Scrolling asks again.
+        await expectKept();
+        await replyToAll();
+        await expectScrollSaved();
+        await reader.close();
+      });
+
+      test('replies never run out', async () => {
+        const { reader, device, replyToAll } = await openAndChoose();
+        await replyToAll();
+        const { afterScrollCommands } = reader.getPage().props;
+        const onDone = jest.fn();
+        for (let i = 0; i < 11000; i += 1) {
+          afterScrollCommands(onDone);
+          device.reply(1);
+          device.reply(1);
+        }
+        expect(onDone).toHaveBeenCalledTimes(11000);
+        await reader.close();
+      });
+
+      test('gestures count even if no reply ever comes', async () => {
+        const { store, reader, device, choose, chooseAgain, ...rest } =
+          await openAndChoose();
+        device.replies = [];
+        await reader.run(10000);
+        await rest.expectKept();
+        await choose();
+        await reader.fling(-100);
+        await reader.run(300);
+        expectSaved(store, reader.getPlace());
+        if (os === 'ios') {
+          await reader.tapStatusBar();
+          await reader.run(300);
+          expect(reader.getPlace()).toMatchObject({ block: 0, offset: 0 });
+          expectSaved(store, reader.getPlace());
+        }
+        // The next question also answers the lost one.
+        await chooseAgain(17);
+        await rest.replyToAll();
+        await rest.expectScrollSaved();
+        await reader.close();
+      });
+    });
 
     // The old target is then the end of the page, where reading ends as well.
     test('is replaced by the end of the page, scrolled to with a mouse wheel', async () => {
@@ -1301,6 +1922,46 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
         expect(store.saves).toEqual([]);
       },
     );
+
+    test('the slider still gets to a block that was never rendered', async () => {
+      const { store, reader, obeyFromNowOn } = await openInVain(SHOWN, {
+        text: makeText(300000),
+      });
+      const { device } = reader;
+      const { instance } = reader.getPage();
+      const at = (pageY) => ({ nativeEvent: { pageY } });
+      device.repliesFrom = Infinity;
+      obeyFromNowOn();
+      const { scrollTo } = ScrollView.prototype;
+      const sent = [];
+      const spy = jest
+        .spyOn(ScrollView.prototype, 'scrollTo')
+        .mockImplementation(function record(options) {
+          if (device.lists.has(this)) {
+            sent.push(options.y);
+          }
+          scrollTo.call(this, options);
+        });
+      await act(async () => instance.openModal());
+      await act(async () => instance.handleModalGrant(at(100)));
+      sent.length = 0;
+      await act(async () => instance.handleModalMove(at(400)));
+      await act(async () => instance.handleModalRelease());
+      expect(store.saves).toHaveLength(1);
+      const { block } = getSaved(store);
+      expect(instance.blockLayouts[block]).toBeUndefined();
+      await act(async () => {
+        while (device.replies.length) {
+          device.reply(1);
+        }
+      });
+      expect(sent).not.toContain(0);
+      await reader.run(3000);
+      spy.mockRestore();
+      expectSaved(store, reader.getPlace());
+      expect(store.saves).toHaveLength(1);
+      await reader.close();
+    });
 
     test.each(['slider', 'page link'])(
       'is replaced at once by the %s',
