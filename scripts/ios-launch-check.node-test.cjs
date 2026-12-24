@@ -367,7 +367,10 @@ describe('ios-launch-check.sh', { skip: !hasSh, concurrency: 4 }, () => {
     assert.match(summary, /Selected simulator SDK: 18\.5/);
     assert.match(summary, /Built app SDK: iphonesimulator18\.5 \(build 22F76\)/);
     assert.match(summary, /Simulator runtime: com\.apple\.CoreSimulator\.SimRuntime\.iOS-18-5/);
-    assert.match(summary, /home_end: last item 10030 visible; scrollY=1200 .*safeLimit=716/);
+    assert.match(
+      summary,
+      /home_end: last item 10030 visible; scrollY=1200, glass=true, safeBottom=84, cellBottom=705, safeLimit=716\n/,
+    );
     assert.match(calls, /-test_screen home_end@[a-z0-9]+/);
     assert.match(summary, /Real app: the process stayed alive, .*not checked/);
     assert.match(
