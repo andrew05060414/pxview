@@ -9,6 +9,14 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('react-native-pkce-challenge', () => jest.fn());
 
+// Observe a rejection immediately, before awaiting any other asynchronous
+// work. The returned promise always fulfills; assertions happen afterward.
+const outcome = (promise) =>
+  promise.then(
+    (value) => ({ value }),
+    (error) => ({ error }),
+  );
+
 describe('PKCE attempt ownership', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -27,22 +35,39 @@ describe('PKCE attempt ownership', () => {
     await PKCE.generatePKCE();
     const first = await PKCE.getPKCE('a');
     await PKCE.generatePKCE();
-    await expect(PKCE.getPKCE('a')).rejects.toThrow();
+    expect((await outcome(PKCE.getPKCE('a'))).error).toBeInstanceOf(Error);
     expect(first.codeVerifier).toBe('v1');
     expect((await PKCE.getPKCE('b')).codeVerifier).toBe('v2');
   });
 
   it('does not restore a read that completes after clear', async () => {
     let finishRead;
-    AsyncStorage.getItem.mockImplementationOnce(() => new Promise((resolve) => {
-      finishRead = resolve;
-    }));
-    const reading = PKCE.getPKCE();
-    await Promise.resolve();
+    let signalReadStarted;
+    const readStarted = new Promise((resolve) => {
+      signalReadStarted = resolve;
+    });
+    AsyncStorage.getItem.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRead = resolve;
+          signalReadStarted();
+        }),
+    );
+
+    const reading = outcome(PKCE.getPKCE());
+    // Wait for the mock to enter the pending disk read, rather than assuming
+    // the async implementation runs after exactly one microtask.
+    expect(
+      await Promise.race([
+        readStarted.then(() => 'started'),
+        reading.then(() => 'settled prematurely'),
+      ]),
+    ).toBe('started');
     await PKCE.clearPKCE();
     finishRead(JSON.stringify({ codeChallenge: 'a', codeVerifier: 'v1' }));
-    await expect(reading).rejects.toThrow();
-    await expect(PKCE.getPKCE()).rejects.toThrow();
+    expect((await reading).error).toBeInstanceOf(Error);
+    expect(PKCE.pkce).toBeNull();
+    expect((await outcome(PKCE.getPKCE())).error).toBeInstanceOf(Error);
   });
 
   it('uses persisted existing data only for a cold code-only callback', async () => {
@@ -53,9 +78,9 @@ describe('PKCE attempt ownership', () => {
   });
 
   it('does not generate a replacement for missing or failed storage', async () => {
-    await expect(PKCE.getPKCE()).rejects.toThrow();
+    expect((await outcome(PKCE.getPKCE())).error).toBeInstanceOf(Error);
     AsyncStorage.getItem.mockRejectedValueOnce(new Error('synthetic storage failure'));
-    await expect(PKCE.getPKCE()).rejects.toThrow();
+    expect((await outcome(PKCE.getPKCE())).error).toBeInstanceOf(Error);
     expect(pkceChallenge).not.toHaveBeenCalled();
   });
 });
