@@ -1024,7 +1024,8 @@ class NovelPage extends PureComponent {
     this.restoreTarget = null;
     // Whether the try after all others have run is still to come.
     this.hasLastTry = true;
-    // Set while commands to go to the anchor can still arrive.
+    // Set while commands to go to the anchor can still arrive. `isSingle` if it
+    // is only one, `isAsked` once the answer that all have run is on its way.
     this.openCommands = null;
     // Whether the reader took over while they could.
     this.areCommandsLate = false;
@@ -1233,7 +1234,7 @@ class NovelPage extends PureComponent {
     if (restoring) {
       this.restoreTriesLeft -= 1;
     }
-    this.openCommands = { isAsked: false };
+    this.openCommands = { isAsked: false, isSingle: !this.openCommands };
     list.scrollToOffset({ offset: this.requestedScrollY, animated: false });
     this.anchorTimer = setTimeout(
       this.keepAnchor,
@@ -1268,7 +1269,7 @@ class NovelPage extends PureComponent {
         return;
       }
       this.openCommands = null;
-      if (!this.isAnchorReached && this.hasLastTry) {
+      if (!this.isAnchorReached && this.partRead !== null && this.hasLastTry) {
         // The content is there now, so another one gets to the place, and
         // replaces one that Android may have kept.
         this.hasLastTry = false;
@@ -1278,7 +1279,6 @@ class NovelPage extends PureComponent {
       if (
         Platform.OS === 'android' &&
         this.areCommandsLate &&
-        !openCommands.isInPlace &&
         (this.isDragging || this.hasMomentum)
       ) {
         // Android does not tell whether one of them moved the text during this
@@ -1288,22 +1288,20 @@ class NovelPage extends PureComponent {
         this.isScrollUnclear = true;
       }
       this.areCommandsLate = false;
-      this.dropKeptCommand();
     });
   }
 
   // Android keeps a command that came before the content until the list is laid
-  // out again, which can be much later. Any newer command replaces it, also one
-  // that moves nothing.
-  dropKeptCommand() {
-    if (this.isCommandKept && !this.openCommands && !this.isMoving()) {
-      this.isCommandKept = false;
-      // This one can be late as well.
-      this.openCommands = { isAsked: false, isInPlace: true };
-      this.listRef.current?.scrollToOffset({
-        offset: this.scrollY,
-        animated: false,
-      });
+  // out again, which can be much later. That is now. Until then the text is left
+  // alone, as another command could be late as well.
+  handleKeptCommand() {
+    this.isCommandKept = false;
+    if (this.anchor) {
+      // Goes to the place again, although the list is there.
+      this.requestedScrollY = this.scrollY;
+    } else {
+      this.areCommandsLate = true;
+      this.openCommands = { isAsked: false };
       this.confirmCommands();
     }
   }
@@ -1374,8 +1372,7 @@ class NovelPage extends PureComponent {
     }
     if (this.openCommands) {
       this.areCommandsLate = true;
-      this.isCommandKept =
-        Platform.OS === 'android' && !this.openCommands.isInPlace;
+      this.isCommandKept = Platform.OS === 'android';
       if (!this.isMoving()) {
         // It was one of them, not the reader.
         this.partRead = 0;
@@ -1497,7 +1494,6 @@ class NovelPage extends PureComponent {
     clearTimeout(this.settleTimer);
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
-    this.dropKeptCommand();
     this.queueAnchorUpdate();
   };
 
@@ -1522,6 +1518,10 @@ class NovelPage extends PureComponent {
         Math.abs(this.scrollY - this.requestedScrollY) <= ANCHOR_TOLERANCE
       ) {
         this.requestedScrollY = null;
+        if (this.openCommands && this.openCommands.isSingle) {
+          // There was no other one, so none is left that could be late.
+          this.openCommands = null;
+        }
       } else if (this.isScrollUnclear) {
         this.partRead = 0;
       } else if (
@@ -1662,6 +1662,9 @@ class NovelPage extends PureComponent {
 
   handleLayout = (e) => {
     this.containerHeight = e.nativeEvent.layout.height;
+    if (this.isCommandKept) {
+      this.handleKeptCommand();
+    }
     this.queueAnchorUpdate();
     if (!this.isModalDragging) {
       this.syncPercentPill();

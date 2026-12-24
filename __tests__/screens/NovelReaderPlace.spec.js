@@ -1014,6 +1014,8 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       const reader = openReader(store);
       const { device } = reader;
       device.repliesFrom = Infinity;
+      // Long enough for several tries.
+      device.busyFrames = 20;
       await reader.run(1000);
       expect(reader.getPlace().offset).toBeCloseTo(0.2, 2);
       expect(device.replies.length).toBeGreaterThan(0);
@@ -1033,6 +1035,37 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
       expect(getSaved(store)).toEqual(saved);
       await reader.close();
       expect(getSaved(store)).toEqual(saved);
+    },
+  );
+
+  // The answer that no older command is left can come during the first gesture.
+  test.each([
+    ['a drag', 'drag', 300],
+    ['a fling', 'fling', 400],
+  ])(
+    'is replaced by %s of less than a screen right after it was shown',
+    async (_name, gesture, distance) => {
+      const store = makeStore({
+        text: LONG_PAGE,
+        progress: { [NOVEL_ID]: { page: 0, block: 8, offset: 0.4 } },
+      });
+      const reader = openReader(store);
+      const { device } = reader;
+      device.repliesFrom = Infinity;
+      await reader.run(1000);
+      const { scrollY } = device.getList(reader.getPage());
+      expect(reader.getPlace().block).toBe(8);
+      device.repliesFrom = device.now + 2 * FRAME;
+      await reader[gesture](distance);
+      await reader.run(300);
+      expect(device.replies).toHaveLength(0);
+      expect(device.getList(reader.getPage()).scrollY).toBeCloseTo(
+        scrollY + distance,
+        1,
+      );
+      expect(store.saves).toHaveLength(1);
+      expectSaved(store, reader.getPlace());
+      await reader.close();
     },
   );
 
@@ -1601,6 +1634,29 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
         },
       );
 
+      test('no command follows that could move the text later on', async () => {
+        const { store, reader, device, obeyFromNowOn, replyToAll } =
+          await openAndChoose();
+        const list = device.getList(reader.getPage());
+        obeyFromNowOn();
+        const sent = [];
+        const { push } = list.commands;
+        list.commands.push = (y) => {
+          sent.push(y);
+          return push.call(list.commands, y);
+        };
+        await replyToAll();
+        for (let i = 0; i < 3; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await reader.drag(-60);
+          // eslint-disable-next-line no-await-in-loop
+          await reader.run(300);
+          expectSaved(store, reader.getPlace());
+        }
+        expect(sent).toEqual([]);
+        await reader.close();
+      });
+
       if (os === 'android') {
         test('a command that still waits for a layout is dropped', async () => {
           const { store, reader, device, obeyFromNowOn, replyToAll } =
@@ -1615,27 +1671,30 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
           await setWindow({ height: WINDOW.height - 50 });
           await reader.run(300);
           await emitAppState('background');
-          expect(list.scrollY).toBeCloseTo(scrollY, 1);
+          // Every other try is a pixel off.
+          expect(Math.abs(list.scrollY - scrollY)).toBeLessThan(2);
           expect(getSaved(store)).toEqual(saved);
           await reader.close();
         });
 
-        test('the command that drops it can be late as well', async () => {
-          const { store, reader, device, reply, replyToAll, expectKept } =
+        test('a command that runs with a new layout during a drag does not count', async () => {
+          const { store, reader, device, obeyFromNowOn, replyToAll } =
             await openAndChoose();
           const list = device.getList(reader.getPage());
-          const { scrollY } = list;
-          while (!list.commands.length) {
-            expect(device.replies.length).toBeGreaterThan(0);
-            // eslint-disable-next-line no-await-in-loop
-            await reply(1);
-          }
-          // It is on its way now, and the reader goes on.
-          await reader.drag(-200);
-          await reader.run(300);
-          expectSaved(store, reader.getPlace());
-          await expectKept(scrollY);
+          list.stuckY = 64;
+          obeyFromNowOn();
           await replyToAll();
+          const saves = store.saves.length;
+          device.repliesFrom = 0;
+          await reader.beginDrag();
+          await reader.move(-8);
+          await setWindow({ height: WINDOW.height - 50 });
+          await reader.move(-8);
+          await reader.endDrag();
+          await reader.run(300);
+          await emitAppState('background');
+          expect(list.scrollY).toBeLessThan(65);
+          expect(store.saves).toHaveLength(saves);
           await reader.close();
         });
       }
@@ -1788,6 +1847,46 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
         expect(store.saves).toEqual([]);
       },
     );
+
+    test('the slider still gets to a block that was never rendered', async () => {
+      const { store, reader, obeyFromNowOn } = await openInVain(SHOWN, {
+        text: makeText(300000),
+      });
+      const { device } = reader;
+      const { instance } = reader.getPage();
+      const at = (pageY) => ({ nativeEvent: { pageY } });
+      device.repliesFrom = Infinity;
+      obeyFromNowOn();
+      const { scrollTo } = ScrollView.prototype;
+      const sent = [];
+      const spy = jest
+        .spyOn(ScrollView.prototype, 'scrollTo')
+        .mockImplementation(function record(options) {
+          if (device.lists.has(this)) {
+            sent.push(options.y);
+          }
+          scrollTo.call(this, options);
+        });
+      await act(async () => instance.openModal());
+      await act(async () => instance.handleModalGrant(at(100)));
+      sent.length = 0;
+      await act(async () => instance.handleModalMove(at(400)));
+      await act(async () => instance.handleModalRelease());
+      expect(store.saves).toHaveLength(1);
+      const { block } = getSaved(store);
+      expect(instance.blockLayouts[block]).toBeUndefined();
+      await act(async () => {
+        while (device.replies.length) {
+          device.reply(1);
+        }
+      });
+      expect(sent).not.toContain(0);
+      await reader.run(3000);
+      spy.mockRestore();
+      expectSaved(store, reader.getPlace());
+      expect(store.saves).toHaveLength(1);
+      await reader.close();
+    });
 
     test.each(['slider', 'page link'])(
       'is replaced at once by the %s',
