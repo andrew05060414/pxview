@@ -19,6 +19,36 @@ const item = {
 };
 
 describe('NovelDetailContent', () => {
+  test.each([
+    [{}, {}, 'Start reading', false],
+    [{ pageIndex: 3 }, {}, 'Continue', false],
+    [{ page: 2 }, { tenths: 425, updatedAt: 4, completed: false }, 'Continue · 42.5%', false],
+    [{ page: 2 }, { tenths: 971, updatedAt: 5, completed: true }, 'Finished · Read again', true],
+  ])('overview CTA uses locally verified progress', (place, info, expected, reset) => {
+    const navigate = jest.fn();
+    const state = {
+      highlightTags: { items: [] }, muteTags: { items: [] }, muteUsers: { items: [] },
+      readingProgress: { 7: place }, readingProgressInfo: { byId: { 7: info } },
+    };
+    const store = createStore(() => state);
+    const dispatch = jest.spyOn(store, 'dispatch');
+    const i18n = { novelStartReading: 'Start reading', novelContinueReading: 'Continue',
+      novelReadAgain: 'Finished · Read again' };
+    let tree;
+    act(() => {
+      tree = renderer.create(<Provider store={store}>
+        <NovelDetailContent item={item} i18n={i18n} navigation={{ navigate }} />
+      </Provider>);
+    });
+    const button = tree.root.findAll((node) => node.props.testID === 'novel-reading-cta')[0];
+    expect(button.props.children).toBe(expected);
+    expect(dispatch).not.toHaveBeenCalled();
+    act(() => button.props.onPress());
+    expect(navigate).toHaveBeenCalledWith(SCREENS.NovelReader, { novelId: 7 });
+    expect(dispatch).toHaveBeenCalledTimes(reset ? 1 : 0);
+    act(() => tree.unmount());
+  });
+
   test('a cover that cannot be loaded still opens the reader', () => {
     const getSize = jest
       .spyOn(Image, 'getSizeWithHeaders')

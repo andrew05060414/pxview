@@ -1,4 +1,10 @@
 {
+  "novelStartReading": "开始阅读",
+  "novelContinueReading": "继续阅读",
+  "novelReadAgain": "已读完 · 重读",
+  "novelResumed": "已回到上次位置",
+  "novelFromBeginning": "从头读",
+  "novelClearProgressNotice": "也将清除本设备保存的小说阅读进度。",
   "about": "关于PxView",
   "accountSettings": "帐号设置",
   "accountSettingsAdvancedSettings": "详细设定",

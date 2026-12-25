@@ -1671,6 +1671,23 @@ describe('NovelViewer custom scroll indicator (virtualized FlatList)', () => {
     act(() => instance.unmount());
   });
 
+  it('publishes a short page only after the active text row and content are measured', async () => {
+    const onMeasuredProgress = jest.fn();
+    const { instance, flatList, page } = mount({
+      items: ['short text fixture'], onMeasuredProgress,
+    });
+    layout(flatList, 600, 90);
+    await act(async () => { await Promise.resolve(); });
+    expect(onMeasuredProgress).not.toHaveBeenCalled();
+    await act(async () => {
+      page.handleBlockLayout(0, { y: 10, height: 24 });
+      await Promise.resolve();
+    });
+    expect(onMeasuredProgress).toHaveBeenCalledWith(0, { ratio: 1, measured: true, end: true });
+    expect(page.getRatio()).toBe(1);
+    act(() => instance.unmount());
+  });
+
   it('computeScrollIndicatorThumb handles degenerate geometry', () => {
     // Not scrollable / empty / unmeasured.
     expect(

@@ -1,4 +1,10 @@
 {
+  "novelStartReading": "Start reading",
+  "novelContinueReading": "Continue reading",
+  "novelReadAgain": "Finished · Read again",
+  "novelResumed": "Back at your last position",
+  "novelFromBeginning": "From beginning",
+  "novelClearProgressNotice": "This also clears novel reading positions on this device.",
   "about": "About",
   "accountSettings": "Account Settings",
   "accountSettingsAdvancedSettings": "Advanced Settings",
