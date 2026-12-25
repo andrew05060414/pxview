@@ -152,6 +152,137 @@ describe('expTestHarness', () => {
     });
   });
 
+  it('applies each target variant in the same process without reseeding', () => {
+    jest.useFakeTimers();
+    try {
+      jest.isolateModules(() => {
+        const deviceInfo = require('react-native-device-info').default;
+        const originalBundleId = deviceInfo.getBundleId;
+        const { FlatList } = require('react-native');
+        const previousMount = Object.getOwnPropertyDescriptor(
+          FlatList.prototype,
+          'componentDidMount',
+        );
+        const nativeMount = jest.fn();
+        FlatList.prototype.componentDidMount = nativeMount;
+        try {
+          const harness = require('../../src/common/helpers/expTestHarness');
+          const auth = require('../../src/common/reducers/auth').default;
+          const theme = require('../../src/common/reducers/theme').default;
+          const { REHYDRATE } = require('redux-persist');
+          const { AUTH_LOGIN } = require('../../src/common/constants/actionTypes');
+          const { THEME_TYPES } = require('../../src/common/constants');
+          const api = require('../../src/common/helpers/apiClient').default;
+          const store = createStore(
+            combineReducers({
+              auth,
+              theme: (state, action) =>
+                action.type === REHYDRATE
+                  ? action.payload.theme
+                  : theme(state, action),
+              _persist: (state = { rehydrated: false }, { type }) =>
+                type === REHYDRATE ? { rehydrated: true } : state,
+            }),
+          );
+          const dispatch = jest.spyOn(store, 'dispatch');
+          const getTheme = () => store.getState().theme.name;
+          const mountList = (horizontal = false) => {
+            const scrollToEnd = jest.fn();
+            FlatList.prototype.componentDidMount.call({
+              props: { horizontal },
+              getScrollResponder: () => ({ scrollToEnd }),
+            });
+            return scrollToEnd;
+          };
+
+          deviceInfo.getBundleId = () => 'com.utopia.pxviewr';
+          const realRecommended = api.illustRecommended;
+          harness.setupExpMockEnvironment(store, 'home_end');
+          expect(store.getState().auth.user).toBeNull();
+          expect(FlatList.prototype.componentDidMount).toBe(nativeMount);
+          expect(api.illustRecommended).toBe(realRecommended);
+
+          deviceInfo.getBundleId = () => 'com.utopia.pxviewr.exp';
+          harness.setupExpMockEnvironment(store, 'home');
+          expect(getTheme()).toBe(THEME_TYPES.LIGHT);
+          expect(FlatList.prototype.componentDidMount).toBe(nativeMount);
+          const mockRecommended = api.illustRecommended;
+
+          // Root and App share a module. A later target without a store still
+          // needs to update the variant, and install the end hook only once.
+          harness.setupExpMockEnvironment(null, 'home_end');
+          const endMount = FlatList.prototype.componentDidMount;
+          expect(endMount).not.toBe(nativeMount);
+          harness.setupExpMockEnvironment(store, 'HOME_END');
+          expect(FlatList.prototype.componentDidMount).toBe(endMount);
+          const vertical = mountList();
+          const horizontal = mountList(true);
+          expect(nativeMount).toHaveBeenCalledTimes(2);
+          jest.advanceTimersByTime(1999);
+          expect(vertical).not.toHaveBeenCalled();
+          jest.advanceTimersByTime(1);
+          expect(vertical).toHaveBeenCalledTimes(1);
+          expect(vertical).toHaveBeenCalledWith({ animated: false });
+          expect(horizontal).not.toHaveBeenCalled();
+
+          const stale = mountList();
+          harness.setupExpMockEnvironment(null, 'ranking_dark');
+          expect(getTheme()).toBe(THEME_TYPES.DARK);
+          const dark = mountList();
+          jest.advanceTimersByTime(2000);
+          expect(stale).not.toHaveBeenCalled();
+          expect(dark).not.toHaveBeenCalled();
+
+          // Saved light preference arrives late. Keep the latest dark target,
+          // not the light target which first seeded this store.
+          store.dispatch({
+            type: REHYDRATE,
+            payload: { theme: { name: THEME_TYPES.LIGHT } },
+          });
+          expect(getTheme()).toBe(THEME_TYPES.DARK);
+
+          // Even end->end target changes invalidate pending old callbacks.
+          harness.setupExpMockEnvironment(null, 'home_end');
+          const oldEnd = mountList();
+          harness.setupExpMockEnvironment(null, 'ranking_end');
+          const newEnd = mountList();
+          jest.advanceTimersByTime(2000);
+          expect(oldEnd).not.toHaveBeenCalled();
+          expect(newEnd).toHaveBeenCalledTimes(1);
+          expect(getTheme()).toBe(THEME_TYPES.LIGHT);
+
+          harness.setupExpMockEnvironment(store, 'ranking');
+          const normal = mountList();
+          jest.advanceTimersByTime(2000);
+          expect(normal).not.toHaveBeenCalled();
+          expect(FlatList.prototype.componentDidMount).toBe(endMount);
+          expect(nativeMount).toHaveBeenCalledTimes(7);
+          expect(api.illustRecommended).toBe(mockRecommended);
+          expect(store.getState().auth.user).toBe(harness.mockUser);
+          expect(
+            dispatch.mock.calls.filter(
+              ([action]) => action.type === AUTH_LOGIN.SUCCESS,
+            ),
+          ).toHaveLength(1);
+        } finally {
+          deviceInfo.getBundleId = originalBundleId;
+          if (previousMount) {
+            Object.defineProperty(
+              FlatList.prototype,
+              'componentDidMount',
+              previousMount,
+            );
+          } else {
+            delete FlatList.prototype.componentDidMount;
+          }
+        }
+      });
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
   it('uses a test picture that can be decoded', () => {
     const png = Buffer.from(MOCK_PNG.split(',')[1], 'base64');
     const at = png.indexOf('IDAT');

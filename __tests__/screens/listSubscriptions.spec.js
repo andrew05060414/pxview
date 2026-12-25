@@ -45,6 +45,9 @@ jest.mock('@react-navigation/native', () => ({
     return selector(mockNavigationState);
   },
 }));
+jest.mock('@react-navigation/bottom-tabs', () => ({
+  BottomTabBarHeightContext: require('react').createContext(undefined),
+}));
 
 const user = (id) => ({ id, is_followed: false });
 const work = (id) => ({

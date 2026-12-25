@@ -11,7 +11,8 @@
 # app's log, crash reports and summary.txt end up in a new folder run-* in
 # output-dir, so that nothing of an earlier run can pass for a result.
 #
-# PXVIEW_IOS_SIMULATOR="iPhone 15" picks another device type.
+# PXVIEW_IOS_SIMULATOR="iPhone 15" (or an available iPad) picks another
+# device type. The default automated coverage remains an iPhone.
 set -u
 
 APP_PATH="${1:-}"
@@ -100,15 +101,22 @@ print_log_errors() {
 # launch <bundle id> [arguments]: sets app_pid
 launch() {
   app_pid=""
+  probe_nonce=""
   touch "$launch_marker"
   for attempt in 1 2 3; do
     # an attempt that fails can still have opened the screen
-    rm -f "$shown_screen_file" || {
+    rm -f "$shown_screen_file" "$home_end_file" || {
       echo "cannot clear the previous route marker" >&2
       return 1
     }
     # prints "<bundle id>: <pid>"; a simulated app is a normal process here
-    launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$@")"
+    if [ "${2:-}" = -test_screen ] && [ "${3:-}" = home_end ]; then
+      # A launch retry must not accept geometry from the terminated app.
+      probe_nonce="$probe_seed$attempt"
+      launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$1" -test_screen "home_end@$probe_nonce")"
+    else
+      launched="$(with_timeout 90 xcrun simctl launch --terminate-running-process "$device" "$@")"
+    fi
     app_pid="$(printf '%s\n' "$launched" | sed -n 's/^.*: \([0-9][0-9]*\)$/\1/p')"
     [ -n "$app_pid" ] && return 0
     echo "simctl launch failed (attempt $attempt)"
@@ -149,7 +157,12 @@ check() {
     waited=0
     while is_alive && [ "$waited" -lt "$SCREEN_TIMEOUT" ]; do
       shown="$(cat "$shown_screen_file" 2>/dev/null)"
-      [ "$shown" = "$expected" ] && break
+      if [ "$shown" = "$expected" ]; then
+        if [ "$name" != home_end ] ||
+          node "$HELPER" check-home-end "$home_end_file" "$probe_nonce" >/dev/null 2>&1; then
+          break
+        fi
+      fi
       sleep 1
       waited=$((waited + 1))
     done
@@ -182,6 +195,13 @@ check() {
     print_log_errors
   elif [ -z "$captured" ]; then
     fail "$name: no screenshot, simctl failed twice"
+  elif [ "$name" = home_end ] &&
+    { [ ! -f "$home_end_file" ] || [ -L "$home_end_file" ] ||
+      ! cp "$home_end_file" "$OUTPUT_DIR/home_end.json"; }; then
+    fail "$name: missing or unreadable geometry evidence"
+  elif [ "$name" = home_end ] &&
+    ! probe_summary="$(node "$HELPER" check-home-end "$OUTPUT_DIR/home_end.json" "$probe_nonce" 2>&1)"; then
+    fail "$name: $probe_summary"
   elif [ -z "$expected" ]; then
     say "ok    $name: the process stayed alive (what it shows is not checked)"
   else
@@ -192,7 +212,10 @@ check() {
     fi
     case $compared in
       0) fail "$name: looks exactly like $previous_screenshot, probably nothing is drawn" ;;
-      1) say "ok    $name: opened $shown" ;;
+      1)
+        say "ok    $name: opened $shown"
+        [ "$name" != home_end ] || say "home_end: $probe_summary"
+        ;;
       *) fail "$name: cannot compare the screenshot with $previous_screenshot" ;;
     esac
   fi
@@ -212,6 +235,8 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
 fi
 : >"$OUTPUT_DIR/summary.txt"
 work_dir="$(mktemp -d)" || exit 1
+probe_seed="$(basename "$work_dir" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
+[ -n "$probe_seed" ] || exit 1
 launch_marker="$work_dir/launched"
 start_marker="$work_dir/started"
 touch "$start_marker"
@@ -245,10 +270,20 @@ codesign --force --sign - --timestamp=none "$test_app" || stop "cannot sign the 
 
 # prints "<device type> <runtime>"
 with_timeout 180 xcrun simctl list -j >"$work_dir/simulators.json" || stop "simctl does not work"
-sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+xcode_version="$(with_timeout 30 xcodebuild -version)" || stop "cannot read Xcode version"
+[ -n "$xcode_version" ] || stop "empty Xcode version"
+say "Xcode: $xcode_version"
+sdk_version="$(with_timeout 30 xcrun --sdk iphonesimulator --show-sdk-version)" ||
+  stop "cannot read the simulator SDK version"
+[ -n "$sdk_version" ] || stop "empty simulator SDK version"
+say "Selected simulator SDK: $sdk_version"
+app_sdk="$(plutil -extract DTSDKName raw -o - "$APP_PATH/Info.plist" 2>/dev/null)" || app_sdk=""
+app_sdk_build="$(plutil -extract DTSDKBuild raw -o - "$APP_PATH/Info.plist" 2>/dev/null)" || app_sdk_build=""
+say "Built app SDK: ${app_sdk:-not recorded} (build ${app_sdk_build:-not recorded})"
 simulator="$(node "$HELPER" pick-simulator "$work_dir/simulators.json" "$sdk_version")" ||
   stop "no usable iPhone simulator"
 say "Simulator: $simulator"
+say "Simulator runtime: ${simulator#* }"
 device="$(with_timeout 120 xcrun simctl create "PxViewR launch check" "${simulator% *}" "${simulator#* }")" ||
   stop "cannot create a simulator"
 
@@ -269,6 +304,7 @@ container="$(xcrun simctl get_app_container "$device" "$TEST_BUNDLE_ID" data)" |
   stop "cannot find the data of the test app"
 # written by reportShownScreen() in src/common/helpers/expTestHarness.js
 shown_screen_file="$container/Library/Caches/exp-shown-screen.txt"
+home_end_file="$container/Library/Caches/exp-home-end.json"
 
 check app "" "$APP_BUNDLE_ID"
 # Before the test screens: they log a mock user in, and the app remembers it.
