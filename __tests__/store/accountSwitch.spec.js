@@ -60,7 +60,7 @@ import {
   fetchWalkthroughIllusts,
   fetchWalkthroughIllustsSuccess,
 } from '../../src/common/actions/walkthroughIllusts';
-import { FOLLOWING_USER_ILLUSTS } from '../../src/common/constants/actionTypes';
+import { FOLLOWING_USER_ILLUSTS, READING_PROGRESS } from '../../src/common/constants/actionTypes';
 import pixiv from '../../src/common/helpers/apiClient';
 import rootReducer from '../../src/common/reducers';
 import rootSaga from '../../src/common/sagas';
@@ -94,6 +94,7 @@ describe('account state in the root reducer', () => {
     'novelRankingSettings',
     'novelSettings',
     'readingProgress',
+    'readingProgressInfo',
     'readingSettings',
     'saveImageSettings',
     'searchHistory',
@@ -132,6 +133,23 @@ describe('account state in the root reducer', () => {
     expect(pick(after, accountSlices)).toEqual(pick(initial, accountSlices));
     deviceSlices.forEach((slice) => expect(after[slice]).toBe(before[slice]));
     expect(Object.keys(after).sort()).toEqual(Object.keys(initial).sort());
+  });
+
+  it.each([
+    ['logout', logout()],
+    ['login as another user', login(2)],
+  ])('keeps the same device-local novel anchor and scalar progress after %s', (_name, action) => {
+    const bookInfo = { tenths: 423, completed: false, updatedAt: 100 };
+    const before = rootReducer(rootReducer(initial, login(1)), {
+      type: READING_PROGRESS.SET,
+      payload: { novelId: 7, page: 2, block: 3, offset: 0.2 },
+      meta: { generation: 0, bookInfo },
+    });
+    const after = rootReducer(before, action);
+    expect(after.readingProgress).toBe(before.readingProgress);
+    expect(after.readingProgress[7]).toEqual({ page: 2, block: 3, offset: 0.2 });
+    expect(after.readingProgressInfo).toBe(before.readingProgressInfo);
+    expect(after.readingProgressInfo.byId[7]).toEqual(bookInfo);
   });
 
   it('includes the open dialog, which is shown on top of every screen', () => {

@@ -694,6 +694,7 @@ export default function configureStore(options = {}) {
       'readingSettings',
       'trendingSearchSettings',
       'readingProgress',
+      'readingProgressInfo',
       'bookmarkLibrary',
       'followingInsights',
       'aiSettings',

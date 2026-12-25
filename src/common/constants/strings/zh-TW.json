@@ -1,4 +1,10 @@
 {
+  "novelStartReading": "開始閱讀",
+  "novelContinueReading": "繼續閱讀",
+  "novelReadAgain": "已讀完 · 重讀",
+  "novelResumed": "已回到上次的位置",
+  "novelFromBeginning": "從頭閱讀",
+  "novelClearProgressNotice": "也會清除此裝置儲存的小說閱讀進度。",
   "about": "關於PxView",
   "accountSettings": "帳號設置",
   "accountSettingsAdvancedSettings": "详细设定",
@@ -117,6 +123,7 @@
   "novelCollection": "小說收藏",
   "novelExitNavigation": "點擊退出導覽",
   "novelReadingProgress": "閱讀進度",
+  "novelReturnToPercent": "回到 {0}%",
   "novelPagePosition": "本頁位置",
   "novelAdjustPagePosition": "調整本頁內的位置。",
   "novelShowReadingMenu": "展開閱讀選單",
