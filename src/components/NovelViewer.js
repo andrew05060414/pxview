@@ -14,6 +14,7 @@ import HtmlView from 'react-native-htmlview';
 import { decodeHTML } from 'entities';
 import { Text } from 'react-native-paper';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { NavigationContext } from '@react-navigation/native';
 import BottomInset from './BottomInset';
 import Loader from './Loader';
 import PXTabView from './PXTabView';
@@ -2101,6 +2102,8 @@ class NovelPage extends PureComponent {
 }
 
 class NovelViewer extends Component {
+  static contextType = NavigationContext;
+
   fenceRef = React.createRef();
 
   constructor(props) {
@@ -2118,6 +2121,20 @@ class NovelViewer extends Component {
       })),
     };
   }
+
+  componentDidMount() {
+    // Menus belong to the reader, not the destination of a link. A screen
+    // may stay mounted under another route and must not reopen its menu on return.
+    this.unsubscribeBlur = this.context?.addListener?.('blur', this.hideMenu);
+  }
+
+  componentWillUnmount() {
+    this.unsubscribeBlur?.();
+  }
+
+  hideMenu = () => {
+    if (this.props.menuOpen) this.props.onHideMenu?.();
+  };
 
   componentDidUpdate(prevProps) {
     const { index, items } = this.props;
@@ -2250,6 +2267,7 @@ class NovelViewer extends Component {
 
   markLinkPress = () => {
     this.lastLinkPressTime = Date.now();
+    this.hideMenu();
   };
 
   shouldIgnoreTap = () => Date.now() - this.lastLinkPressTime < 200;

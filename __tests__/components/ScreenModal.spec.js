@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal } from 'react-native';
+import { FlatList, Modal } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import {
   createNavigationContainerRef,
@@ -62,17 +62,23 @@ const TabScreen = () => (
     <Stack.Screen name="Tab" component={SheetScreen} />
   </Stack.Navigator>
 );
-const ReaderScreen = () => (
-  <NovelViewer
-    novelId={1}
-    items={['text']}
-    index={0}
-    fontSize={16}
-    lineHeight={1.6}
-    i18n={{}}
-    onIndexChange={() => {}}
-  />
-);
+const ReaderScreen = () => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <NovelViewer
+      novelId={1}
+      items={['text']}
+      index={0}
+      fontSize={16}
+      lineHeight={1.6}
+      i18n={{}}
+      menuOpen={menuOpen}
+      onToggleHeader={() => setMenuOpen((isOpen) => !isOpen)}
+      onHideMenu={() => setMenuOpen(false)}
+      onIndexChange={() => {}}
+    />
+  );
+};
 
 describe('a Modal of a screen', () => {
   const navigation = createNavigationContainerRef();
@@ -124,27 +130,40 @@ describe('a Modal of a screen', () => {
     ['page slider of the reader', ReaderScreen],
   ])('%s closes when a link opens another screen', (name, Screen) => {
     start(Screen);
+    const isReader = Screen === ReaderScreen;
+    const isOpen = () => isReader
+      ? tree.root.findAllByProps({ testID: 'novel-progress-slider' }).length > 0
+      : isShown();
+    if (isReader) {
+      const list = tree.root.findByType(FlatList);
+      act(() => {
+        list.props.onLayout({ nativeEvent: { layout: { height: 800 } } });
+        list.props.onContentSizeChange(360, 3000);
+        list.props.onScroll({ nativeEvent: { contentOffset: { y: 1000 } } });
+      });
+    }
     const open = () => {
-      act(() =>
-        Screen === ReaderScreen
-          ? tree.root
-              .find(({ props }) => typeof props.onOpenModal === 'function')
-              .props.onOpenModal()
-          : openModal(),
-      );
+      act(() => {
+        if (isReader) {
+          const pill = tree.root.findAllByProps({ testID: 'novel-progress-label' })[0];
+          pill.props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } });
+        } else {
+          openModal();
+        }
+      });
       settle();
     };
     open();
-    expect(isShown()).toBe(true);
+    expect(isOpen()).toBe(true);
 
     act(() => navigation.dispatch(StackActions.push('Linked')));
-    expect(isShown()).toBe(false);
+    expect(isOpen()).toBe(false);
     settle();
     act(() => navigation.goBack());
-    expect(isShown()).toBe(false);
+    expect(isOpen()).toBe(false);
 
     open();
-    expect(isShown()).toBe(true);
+    expect(isOpen()).toBe(true);
   });
 
   test('a dialog outside of the screens stays open', () => {

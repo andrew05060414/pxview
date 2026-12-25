@@ -5,7 +5,6 @@ import {
   FlatList,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { FAB, Snackbar } from 'react-native-paper';
@@ -88,11 +87,14 @@ describe('what floats at the bottom stays clear of the navigation bar', () => {
       list.props.onContentSizeChange(360, 3000);
       list.props.onScroll({ nativeEvent: { contentOffset: { y: 1000 } } });
     });
-    const pill = tree.root
-      .findAllByType(TouchableOpacity)
-      .find((node) =>
-        node.findAllByType(Text).some(({ props }) => [].concat(props.children).includes('%')),
-      );
+    const pill = tree.root.findAllByProps({ testID: 'novel-progress-label' })[0];
+    expect(pill).toBeDefined();
+    expect(
+      pill.findAllByType(Text).some(({ props }) =>
+        [].concat(props.children).join('').endsWith('%'),
+      ),
+    ).toBe(true);
+    expect(pill.props.pointerEvents).toBe('none');
     expect(bottomOf(pill)).toBe(24 + NAVIGATION_BAR);
     act(() => tree.unmount());
     jest.useRealTimers();

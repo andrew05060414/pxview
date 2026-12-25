@@ -505,6 +505,7 @@ describe('NovelViewer inline images', () => {
     const openURL = jest
       .spyOn(Linking, 'openURL')
       .mockResolvedValue(undefined);
+    const onHideMenu = jest.fn();
     let instance;
     act(() => {
       instance = renderer.create(
@@ -516,7 +517,8 @@ describe('NovelViewer inline images', () => {
         lineHeight={1.8}
         onIndexChange={() => {}}
         onPressPageLink={() => {}}
-        openModal={() => {}}
+        menuOpen
+        onHideMenu={onHideMenu}
       />,
     );
     });
@@ -536,10 +538,12 @@ describe('NovelViewer inline images', () => {
     });
 
     expect(openURL).toHaveBeenCalledWith('https://example.com');
+    expect(onHideMenu).toHaveBeenCalledTimes(1);
   });
 
   it('preserves inherited text props for plain jump text', () => {
     const onPressPageLink = jest.fn();
+    const onHideMenu = jest.fn();
     let instance;
     act(() => {
       instance = renderer.create(
@@ -551,7 +555,8 @@ describe('NovelViewer inline images', () => {
         lineHeight={1.8}
         onIndexChange={() => {}}
         onPressPageLink={onPressPageLink}
-        openModal={() => {}}
+        menuOpen
+        onHideMenu={onHideMenu}
       />,
     );
     });
@@ -571,6 +576,7 @@ describe('NovelViewer inline images', () => {
     });
 
     expect(onPressPageLink).toHaveBeenCalledWith('2');
+    expect(onHideMenu).toHaveBeenCalledTimes(1);
   });
 
   it('preserves anchor press behavior for nested markup inside anchor content', () => {
