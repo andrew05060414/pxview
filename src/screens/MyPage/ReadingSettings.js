@@ -17,7 +17,6 @@ const ReadingSettings = () => {
     imageReadingDirection,
     novelReadingDirection,
     sliderSide,
-    sliderPercentageSide,
   } = useSelector((state) => state.readingSettings);
   const { i18n } = useLocalization();
 
@@ -77,18 +76,6 @@ const ReadingSettings = () => {
             dispatch(
               setSettings({
                 sliderSide: sliderSide === 'left' ? 'right' : 'left',
-              }),
-            )
-          }
-        />
-        <PXListItem
-          title={i18n.readingSettingsSliderPercentageSide}
-          description={mapSliderSideName(sliderPercentageSide)}
-          onPress={() =>
-            dispatch(
-              setSettings({
-                sliderPercentageSide:
-                  sliderPercentageSide === 'left' ? 'right' : 'left',
               }),
             )
           }
