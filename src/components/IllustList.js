@@ -20,6 +20,7 @@ import { globalStyles, globalStyleVariables } from '../styles';
 import { getResponsiveGridColumns } from '../common/helpers/gridColumns';
 import { useFirstPageCount } from '../common/hooks';
 import { SCREENS } from '../common/constants';
+import { reportExpHomeEndProbe } from '../common/helpers/expHomeEndProbe';
 
 const styles = StyleSheet.create({
   contentContainer: {
@@ -29,6 +30,7 @@ const styles = StyleSheet.create({
 
 export class IllustList extends Component {
   componentDidMount() {
+    this.scheduleExpHomeEnd();
     const { listKey, loadMoreItems } = this.props;
     if (listKey && loadMoreItems) {
       this.onDetailListEndReachedListener = DeviceEventEmitter.addListener(
@@ -47,6 +49,26 @@ export class IllustList extends Component {
       listKey,
       maxItems,
     } = this.props;
+    const previousProbe = prevProps.expHomeEndProbe;
+    const probe = this.props.expHomeEndProbe;
+    if (previousProbe?.token !== probe?.token) {
+      this.invalidateExpHomeEnd(previousProbe?.token);
+      this.expScroll = null;
+      this.expScrollRequestedToken = null;
+      this.expScheduledToken = null;
+      this.expScheduledList = null;
+      clearTimeout(this.expScrollTimer);
+    }
+    if (probe) {
+      this.scheduleExpHomeEnd();
+      if (
+        items !== prevItems ||
+        previousProbe?.token !== probe.token ||
+        previousProbe?.safeBottom !== probe.safeBottom
+      ) {
+        this.measureExpHomeEnd();
+      }
+    }
     if (listKey && items && items.length && items !== prevItems) {
       DeviceEventEmitter.emit('masterListUpdate', {
         listKey,
@@ -56,6 +78,8 @@ export class IllustList extends Component {
   }
 
   componentWillUnmount() {
+    clearTimeout(this.expScrollTimer);
+    this.invalidateExpHomeEnd(this.props.expHomeEndProbe?.token);
     if (this.onDetailListEndReachedListener) {
       this.onDetailListEndReachedListener.remove();
     }
@@ -84,8 +108,8 @@ export class IllustList extends Component {
   };
 
   renderItem = ({ item, index }) => {
-    const { hideBookmarkButton, windowWidth } = this.props;
-    return (
+    const { hideBookmarkButton, windowWidth, expHomeEndProbe, data } = this.props;
+    const cell = (
       <IllustItem
         key={item.id}
         illustId={item.id}
@@ -96,6 +120,125 @@ export class IllustList extends Component {
         onPressItem={() => this.handleOnPressItem(item, index)}
       />
     );
+    if (
+      expHomeEndProbe &&
+      index === data.items.length - 1 &&
+      Number(item.id) === 10030
+    ) {
+      // A physical native view for the real last fixture item, EXP only.
+      return (
+        <View
+          collapsable={false}
+          ref={this.setExpLastCell}
+          onLayout={this.measureExpHomeEnd}
+        >
+          {cell}
+        </View>
+      );
+    }
+    return cell;
+  };
+
+  invalidateExpHomeEnd = (token) => {
+    this.expMeasureSerial = (this.expMeasureSerial || 0) + 1;
+    if (token) reportExpHomeEndProbe({ token });
+  };
+
+  setExpViewport = (ref) => {
+    this.expViewport = ref;
+    if (!ref) this.invalidateExpHomeEnd(this.props.expHomeEndProbe?.token);
+  };
+
+  setExpLastCell = (ref) => {
+    this.expLastCell = ref;
+    if (!ref) this.invalidateExpHomeEnd(this.props.expHomeEndProbe?.token);
+  };
+
+  // The retained home list may already be mounted and scrolled to its end.
+  // Reset then scroll the actual fixture list for every fresh shell nonce.
+  scheduleExpHomeEnd = () => {
+    const { expHomeEndProbe, data } = this.props;
+    const token = expHomeEndProbe?.token;
+    const list = this.illustList;
+    if (
+      !token || !list ||
+      (this.expScheduledToken === token && this.expScheduledList === list) ||
+      !data.loaded || data.items?.length !== 30 ||
+      Number(data.items[29]?.id) !== 10030 || data.nextUrl
+    ) return;
+    clearTimeout(this.expScrollTimer);
+    this.expScheduledToken = token;
+    this.expScheduledList = list;
+    this.expScroll = null;
+    this.expScrollRequestedToken = null;
+    this.invalidateExpHomeEnd(token);
+    list.scrollToOffset({ offset: 0, animated: false });
+    this.expScrollTimer = setTimeout(() => {
+      if (this.props.expHomeEndProbe?.token !== token ||
+          this.expScheduledToken !== token || this.illustList !== list) return;
+      this.expScrollRequestedToken = token;
+      list.getScrollResponder()?.scrollToEnd({ animated: false });
+    }, 2000);
+  };
+
+  handleExpHomeEndScroll = (e) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    if (this.expScrollRequestedToken &&
+        this.expScrollRequestedToken === this.props.expHomeEndProbe?.token) {
+      this.expScroll = {
+        scrollY: contentOffset?.y,
+        contentHeight: contentSize?.height,
+        layoutHeight: layoutMeasurement?.height,
+      };
+      this.measureExpHomeEnd();
+    }
+    this.props.onScroll?.(e);
+  };
+
+  measureExpHomeEnd = () => {
+    const { expHomeEndProbe, data } = this.props;
+    if (!expHomeEndProbe) return;
+    const { token, glass, safeBottom } = expHomeEndProbe;
+    const serial = (this.expMeasureSerial || 0) + 1;
+    this.expMeasureSerial = serial;
+    // Every new measurement invalidates an earlier success until both native
+    // callbacks arrive. The CLI checks the nonce again after taking the picture.
+    reportExpHomeEndProbe({ token });
+    const viewport = this.expViewport;
+    const terminal = this.expLastCell;
+    const expectedLast = Number(data.items?.at(-1)?.id) === 10030;
+    if (
+      !viewport?.measureInWindow ||
+      !terminal?.measureInWindow ||
+      !this.expScroll ||
+      this.expScrollRequestedToken !== token ||
+      !expectedLast ||
+      !data.loaded ||
+      data.items?.length !== 30 ||
+      data.nextUrl
+    ) {
+      return;
+    }
+    const scroll = this.expScroll;
+    const current = () =>
+      serial === this.expMeasureSerial &&
+      token === this.props.expHomeEndProbe?.token;
+    viewport.measureInWindow((x, y, width, height) => {
+      if (!current()) return;
+      terminal.measureInWindow((tx, ty, tw, th) => {
+        if (!current()) return;
+        reportExpHomeEndProbe({
+          token,
+          itemCount: 30,
+          lastId: 10030,
+          glass,
+          safeBottom,
+          ...scroll,
+          viewport: { x, y, width, height },
+          terminal: { x: tx, y: ty, width: tw, height: th },
+        });
+      });
+    });
   };
 
   handleOnPressItem = (item, index) => {
@@ -114,6 +257,10 @@ export class IllustList extends Component {
 
   handleOnLayout = (e) => {
     const { onListLayout } = this.props;
+    if (this.props.expHomeEndProbe) {
+      this.scheduleExpHomeEnd();
+      this.measureExpHomeEnd();
+    }
     if (onListLayout) {
       onListLayout(e, this.illustList);
     }
@@ -166,11 +313,14 @@ export class IllustList extends Component {
       theme,
       innerRef,
       firstPageCount,
+      expHomeEndProbe,
     } = this.props;
     const { items, loading, loaded, refreshing } = data;
     const isInitialLoading = !loaded && loading && !refreshing;
     return (
       <View
+        ref={expHomeEndProbe ? this.setExpViewport : undefined}
+        collapsable={expHomeEndProbe ? false : undefined}
         style={[
           globalStyles.container,
           { backgroundColor: theme.colors.background },
@@ -201,7 +351,7 @@ export class IllustList extends Component {
                 : items || []
             }
             numColumns={this.getNumColumns()}
-            extraData={`${this.getNumColumns()}-${Math.round(this.props.windowWidth || 0)}`}
+            extraData={`${this.getNumColumns()}-${Math.round(this.props.windowWidth || 0)}${expHomeEndProbe ? `-${expHomeEndProbe.token}` : ''}`}
             keyExtractor={(item) => item.id.toString()}
             listKey={listKey}
             renderItem={this.renderItem}
@@ -217,7 +367,7 @@ export class IllustList extends Component {
             contentContainerStyle={styles.contentContainer}
             ListEmptyComponent={this.renderEmpty}
             ListHeaderComponent={renderHeader}
-            onScroll={onScroll}
+            onScroll={expHomeEndProbe ? this.handleExpHomeEndScroll : onScroll}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }

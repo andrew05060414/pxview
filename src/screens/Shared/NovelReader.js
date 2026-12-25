@@ -257,6 +257,10 @@ class NovelReader extends Component {
     }));
   };
 
+  handleHideHeader = () => {
+    this.setState({ showHeader: false });
+  };
+
   renderHeaderTitle = () => {
     const { parsedNovelText, novelReadingDirection } = this.props;
     const { index } = this.state;
@@ -388,7 +392,9 @@ class NovelReader extends Component {
             onPressPageLink={this.handleOnPressPageLink}
             onToggleHeader={this.handleToggleHeader}
             sliderSide={this.props.sliderSide}
-            sliderPercentageSide={this.props.sliderPercentageSide}
+            menuOpen={showHeader}
+            onHideMenu={this.handleHideHeader}
+            rightToLeft={this.props.novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT}
             i18n={i18n}
           />
         )}
@@ -441,10 +447,6 @@ export default withWindowWidth(
               novelSettings,
               novelReadingDirection: readingSettings.novelReadingDirection,
               sliderSide: readingSettings.sliderSide || 'right',
-              sliderPercentageSide:
-                readingSettings.sliderPercentageSide ||
-                readingSettings.sliderSide ||
-                'right',
               savedPage: progress.page,
               savedPageIndex: progress.pageIndex,
               savedBlock: progress.block,

@@ -505,6 +505,7 @@ describe('NovelViewer inline images', () => {
     const openURL = jest
       .spyOn(Linking, 'openURL')
       .mockResolvedValue(undefined);
+    const onHideMenu = jest.fn();
     let instance;
     act(() => {
       instance = renderer.create(
@@ -516,7 +517,8 @@ describe('NovelViewer inline images', () => {
         lineHeight={1.8}
         onIndexChange={() => {}}
         onPressPageLink={() => {}}
-        openModal={() => {}}
+        menuOpen
+        onHideMenu={onHideMenu}
       />,
     );
     });
@@ -536,10 +538,12 @@ describe('NovelViewer inline images', () => {
     });
 
     expect(openURL).toHaveBeenCalledWith('https://example.com');
+    expect(onHideMenu).toHaveBeenCalledTimes(1);
   });
 
   it('preserves inherited text props for plain jump text', () => {
     const onPressPageLink = jest.fn();
+    const onHideMenu = jest.fn();
     let instance;
     act(() => {
       instance = renderer.create(
@@ -551,7 +555,8 @@ describe('NovelViewer inline images', () => {
         lineHeight={1.8}
         onIndexChange={() => {}}
         onPressPageLink={onPressPageLink}
-        openModal={() => {}}
+        menuOpen
+        onHideMenu={onHideMenu}
       />,
     );
     });
@@ -571,6 +576,7 @@ describe('NovelViewer inline images', () => {
     });
 
     expect(onPressPageLink).toHaveBeenCalledWith('2');
+    expect(onHideMenu).toHaveBeenCalledTimes(1);
   });
 
   it('preserves anchor press behavior for nested markup inside anchor content', () => {
@@ -1105,20 +1111,30 @@ describe('NovelViewer inline images', () => {
     act(() => instance.unmount());
   });
 
-  it('shows the hint for closing the navigation slider in the app language', async () => {
-    const { FlatList, TouchableOpacity } = require('react-native');
+  it('shows a fixed pass-through badge and a localized page slider only in the active menu', async () => {
+    const { FlatList, StyleSheet } = require('react-native');
     let instance;
     await act(async () => {
       instance = renderer.create(
         <NovelViewer
           novelId={1}
+          menuOpen={false}
+          sliderSide="left"
+          sliderPercentageSide="left"
           items={['hello novel']}
           index={0}
           fontSize={16}
           lineHeight={1.6}
           onIndexChange={() => {}}
           onPressPageLink={() => {}}
-          i18n={{ novelExitNavigation: 'Tap to exit navigation' }}
+          onToggleHeader={jest.fn()}
+          i18n={{
+            novelAdjustPagePosition: 'Adjust this page',
+            novelShowReadingMenu: 'Show menu',
+            novelHideReadingMenu: 'Hide menu',
+            novelReadingProgress: 'Book progress',
+            novelPagePosition: 'Page position',
+          }}
         />,
       );
       await flushPromises();
@@ -1129,13 +1145,71 @@ describe('NovelViewer inline images', () => {
       onLayout({ nativeEvent: { layout: { height: 800 } } });
       onContentSizeChange(360, 3000);
     });
-    // The percentage pill opens the slider.
-    act(() => {
-      instance.root.findByType(TouchableOpacity).props.onPress();
-    });
-
-    expect(findTextNode(instance.root, 'Tap to exit navigation')).toBeTruthy();
+    const host = (id) => instance.root.findAll(n => typeof n.type === 'string' && n.props.testID === id);
+    expect(host('novel-progress-slider')).toHaveLength(0);
+    const badge = host('novel-progress-label')[0];
+    expect(badge.props.pointerEvents).toBe('none');
+    expect(badge.props.accessibilityActions).toEqual([{ name: 'activate', label: 'Show menu' }]);
+    act(() => badge.props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
+    expect(instance.root.findByType(NovelViewer).props.onToggleHeader).toHaveBeenCalledTimes(1);
+    expect(StyleSheet.flatten(host('novel-progress-label')[0].props.style).right).toBe(14);
+    const oldProps = instance.root.findByType(NovelViewer).props;
+    act(() => instance.update(<NovelViewer {...oldProps} menuOpen />));
+    const [rail] = host('novel-progress-slider');
+    expect(rail.props.accessibilityRole).toBe('adjustable');
+    expect(rail.props.accessibilityHint).toBe('Adjust this page');
+    expect(rail.props.accessibilityValue).toMatchObject({ min: 0, max: 100, now: 0 });
+    expect(host('novel-progress-label')[0].props.accessibilityActions[0].label).toBe('Hide menu');
+    expect(StyleSheet.flatten(rail.props.style).left).toBe(0);
+    expect(rail.props.onResponderTerminate).toBe(rail.props.onResponderRelease);
+    expect(host('novel-progress-label')).toHaveLength(1);
+    act(() => instance.update(<NovelViewer {...oldProps} />));
+    expect(host('novel-progress-slider')).toHaveLength(0);
     act(() => instance.unmount());
+  });
+
+  it('only dismisses on body drag once; RTL page percentages follow reading order', async () => {
+    const { FlatList } = require('react-native');
+    const onHideMenu = jest.fn();
+    const onToggleHeader = jest.fn();
+    let tree;
+    await act(async () => {
+      tree = renderer.create(<NovelViewer novelId={1} items={['a', 'b', 'c']} index={0}
+        fontSize={16} lineHeight={1.6} rightToLeft menuOpen onHideMenu={onHideMenu}
+        onToggleHeader={onToggleHeader} />);
+    });
+    const list = tree.root.findByType(FlatList);
+    act(() => {
+      list.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
+      list.props.onContentSizeChange(360, 1600);
+      list.props.onTouchStart({ nativeEvent: { pageX: 2, pageY: 5 } });
+      list.props.onScrollBeginDrag({ nativeEvent: {} });
+      list.props.onTouchEnd({ nativeEvent: { pageX: 2, pageY: 5 } });
+    });
+    expect(onHideMenu).toHaveBeenCalledTimes(1);
+    expect(onToggleHeader).not.toHaveBeenCalled();
+    const label = tree.root.find(n => typeof n.type === 'string' && n.props.testID === 'novel-progress-label');
+    expect(label.props.accessibilityLabel).toBe('66.7%');
+    const active = tree.root.findByType(NovelViewer).instance;
+    const other = active.renderScene({ route: active.state.routes[1] });
+    expect(other.props.menuOpen).toBe(false);
+    expect(other.props.onToggleHeader).toBeUndefined();
+    const rail = tree.root.find(n => typeof n.type === 'string' && n.props.testID === 'novel-progress-slider');
+    expect(rail.props.accessibilityValue).toMatchObject({ min: 0, max: 100, now: 0 });
+    expect(rail.props.accessibilityValue.text).toContain('66.7%');
+    act(() => {
+      list.props.onScroll({ nativeEvent: { contentOffset: { y: 500 } } });
+    });
+    expect(rail.props.accessibilityValue.now).toBe(50);
+    expect(rail.props.accessibilityValue.text).toContain('83.3%');
+    const page = tree.root.find(n => n.instance && typeof n.instance.getModalTrackHeight === 'function').instance;
+    const priorRef = page.listRef.current;
+    page.listRef.current = { scrollToOffset: jest.fn() };
+    act(() => rail.props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+    expect(rail.props.accessibilityValue.now).toBe(55);
+    expect(rail.props.accessibilityValue.text).toContain('85.0%');
+    page.listRef.current = priorRef;
+    act(() => tree.unmount());
   });
 
   it('toggles header on short tap inside page body but ignores scroll drags', async () => {

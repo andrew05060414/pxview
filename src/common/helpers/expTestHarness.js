@@ -13,6 +13,7 @@ import { setTheme } from '../actions/theme';
 import { fetchNovelDetailSuccess } from '../actions/novelDetail';
 import Schemas from '../constants/schemas';
 import pixiv from './apiClient';
+import { setExpHomeEndProbe } from './expHomeEndProbe';
 import {
   AUTH_LOGIN,
   AUTH_REHYDRATE,
@@ -168,16 +169,32 @@ const mockFeed = Array.from({ length: 30 }, (_, i) => ({
   title: `Exp Artwork ${i + 1}`,
 }));
 
-// There are no touches in ios-launch-check.sh, and only a list that was
-// scrolled has content behind the bars at the top.
+let mockTarget;
+let mockVariant;
+let mockGeneration = 0;
+let isEndListSetup = false;
+
+// There are no touches in ios-launch-check.sh. Run the native mount lifecycle
+// as usual, then scroll only a vertical list mounted for the current end target.
 const openListsAtEnd = () => {
-  FlatList.prototype.componentDidMount = function componentDidMount() {
-    if (!this.props.horizontal) {
+  if (isEndListSetup) return;
+  isEndListSetup = true;
+  const didMount = FlatList.prototype.componentDidMount;
+  FlatList.prototype.componentDidMount = function componentDidMount(...args) {
+    if (didMount) didMount.apply(this, args);
+    if (
+      mockVariant === 'end' &&
+      !/^home_end@[a-z0-9]+$/.test(mockTarget) &&
+      !this.props.horizontal
+    ) {
+      const generation = mockGeneration;
       // FlatList itself does not count the room below the floating bars.
-      setTimeout(
-        () => this.getScrollResponder()?.scrollToEnd({ animated: false }),
-        2000,
-      );
+      setTimeout(() => {
+        // A delayed callback from a previous target must not scroll a later one.
+        if (mockGeneration === generation) {
+          this.getScrollResponder()?.scrollToEnd({ animated: false });
+        }
+      }, 2000);
     }
   };
 };
@@ -186,40 +203,54 @@ const openListsAtEnd = () => {
 // screen in the dark theme.
 const parseTestScreen = (target) => {
   const [, screen, variant] = /^(.*?)(?:_(end|dark))?$/.exec(
-    String(target).toLowerCase(),
+    String(target).toLowerCase().replace(/^(home_end)@[a-z0-9]+$/, '$1'),
   );
   return { screen, variant };
 };
 
 let isMockSetup = false;
+let mockStore;
+const seededStores = new WeakSet();
+
+const setMockTheme = (store) => {
+  const name =
+    mockVariant === 'dark' ? THEME_TYPES.DARK : THEME_TYPES.LIGHT;
+  if (store.getState().theme?.name !== name) {
+    store.dispatch(setTheme(name));
+  }
+};
 
 export const setupExpMockEnvironment = (store, screenTarget) => {
   if (!isExpBuild()) return;
-  if (isMockSetup) return;
-  isMockSetup = true;
-  const { variant } = parseTestScreen(screenTarget);
-  if (variant === 'end') {
-    openListsAtEnd();
-  }
+  if (store) mockStore = store;
 
-  if (store) {
+  // Root mounts can share this module, and App also selects warm-link targets
+  // with no store argument. Only the fixtures are one-time setup; the target's
+  // variant is not.
+  const target = String(screenTarget).toLowerCase();
+  if (target !== mockTarget) {
+    mockTarget = target;
+    mockVariant = parseTestScreen(target).variant;
+    mockGeneration += 1;
+    setExpHomeEndProbe(target);
+  }
+  if (mockVariant === 'end') openListsAtEnd();
+
+  if (store && !seededStores.has(store)) {
+    seededStores.add(store);
     const logMockUserIn = () =>
       store.dispatch({
         type: AUTH_LOGIN.SUCCESS,
         payload: { user: mockUser, timestamp: Date.now() },
       });
-    const setMockTheme = () =>
-      store.dispatch(
-        setTheme(variant === 'dark' ? THEME_TYPES.DARK : THEME_TYPES.LIGHT),
-      );
     logMockUserIn();
-    setMockTheme();
+    setMockTheme(store);
     // The saved state, which is read later, replaces the user and the theme.
     const unsubscribe = store.subscribe(() => {
       const { _persist: persist, auth } = store.getState();
       if (persist?.rehydrated) {
         unsubscribe();
-        setMockTheme();
+        setMockTheme(store);
         if (!auth.user) {
           logMockUserIn();
         }
@@ -265,8 +296,12 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
       meta: { userId: mockUser.id },
       payload: { items: mockBookmarkItems },
     });
+  } else if (mockStore) {
+    setMockTheme(mockStore);
   }
 
+  if (isMockSetup) return;
+  isMockSetup = true;
   if (pixiv) {
     // The mock user has no token, and a refused refresh logs out.
     pixiv.refreshAccessToken = () => new Promise(() => {});
