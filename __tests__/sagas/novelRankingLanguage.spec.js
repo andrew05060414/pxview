@@ -57,6 +57,9 @@ describe('novel ranking language filtering', () => {
   test.each([
     [RANKING_FOR_UI.DAILY_MALE_NOVEL, 'male', 'day_male'],
     [RANKING_FOR_UI.DAILY_FEMALE_NOVEL, 'female', 'day_female'],
+    [RANKING_FOR_UI.DAILY_NOVEL, 'daily', 'day'],
+    [RANKING_FOR_UI.WEEKLY_NOVEL, 'weekly', 'week'],
+    [RANKING_FOR_UI.WEEKLY_ROOKIE_NOVEL, 'rookie', 'week_rookie'],
   ])(
     'shows the novels of the website for %s in its order',
     async (rankingMode, webMode, appMode) => {

@@ -7,6 +7,10 @@ import * as rankingActionCreators from '../../common/actions/ranking';
 import { makeGetNovelRankingItems } from '../../common/selectors';
 import { NOVEL_RANKING_LANGUAGES } from '../../common/constants';
 
+// A list without a language, as the preview loads it, has all languages.
+const getLanguage = (options) =>
+  options?.language ?? NOVEL_RANKING_LANGUAGES.ALL;
+
 class NovelRankingList extends Component {
   static defaultProps = {
     reload: true,
@@ -21,8 +25,14 @@ class NovelRankingList extends Component {
       fetchRanking,
       clearRanking,
     } = this.props;
-    // The page before has usually loaded the first list.
-    if (!ranking || (!ranking.loaded && !ranking.loading) || reload) {
+    // The page before has usually loaded the first list, but not always in the
+    // chosen language.
+    if (
+      !ranking ||
+      (!ranking.loaded && !ranking.loading) ||
+      getLanguage(ranking.options) !== getLanguage(options) ||
+      reload
+    ) {
       clearRanking(rankingMode);
       fetchRanking(rankingMode, options);
     }
@@ -68,8 +78,7 @@ class NovelRankingList extends Component {
 
   render() {
     const { ranking, items, listKey, options, renderHeader } = this.props;
-    const isFiltered =
-      options?.language && options.language !== NOVEL_RANKING_LANGUAGES.ALL;
+    const isFiltered = getLanguage(options) !== NOVEL_RANKING_LANGUAGES.ALL;
     return (
       <NovelList
         data={{ ...ranking, items }}
