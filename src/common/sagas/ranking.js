@@ -90,6 +90,9 @@ function getRankingType(rankingMode) {
 }
 
 const WEB_RANKING_MODES = {
+  [RANKING_FOR_UI.DAILY_NOVEL]: 'daily',
+  [RANKING_FOR_UI.WEEKLY_NOVEL]: 'weekly',
+  [RANKING_FOR_UI.WEEKLY_ROOKIE_NOVEL]: 'rookie',
   [RANKING_FOR_UI.DAILY_MALE_NOVEL]: 'male',
   [RANKING_FOR_UI.DAILY_FEMALE_NOVEL]: 'female',
 };

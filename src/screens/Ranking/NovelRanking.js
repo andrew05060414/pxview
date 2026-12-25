@@ -101,11 +101,9 @@ class NovelRanking extends Component {
     const { routes, index } = this.state;
     const { rankingType } = navigationRoute.params;
     const { rankingMode, reload } = route;
-    const isGenderedNovelRanking = [
-      RANKING_FOR_UI.DAILY_MALE_NOVEL,
-      RANKING_FOR_UI.DAILY_FEMALE_NOVEL,
-    ].includes(rankingMode);
-    const renderHeader = isGenderedNovelRanking
+    const hasLanguageFilter =
+      rankingMode !== RANKING_FOR_UI.PAST_NOVEL;
+    const renderHeader = hasLanguageFilter
       ? () => (
           <NovelRankingLanguageFilter
             value={selectedLanguage}
@@ -128,7 +126,7 @@ class NovelRanking extends Component {
             route={route}
             reload={reload}
             options={
-              isGenderedNovelRanking ? { language: selectedLanguage } : null
+              hasLanguageFilter ? { language: selectedLanguage } : null
             }
             renderHeader={renderHeader}
           />
