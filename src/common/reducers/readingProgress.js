@@ -1,4 +1,4 @@
-import { READING_PROGRESS } from '../constants/actionTypes';
+import { BROWSING_HISTORY_NOVELS, READING_PROGRESS } from '../constants/actionTypes';
 
 export default function readingProgress(state = {}, action) {
   switch (action.type) {
@@ -10,11 +10,13 @@ export default function readingProgress(state = {}, action) {
         [novelId]: block || offset ? { page, block, offset } : { page },
       };
     }
-    case READING_PROGRESS.CLEAR:
-      return {
-        ...state,
-        [action.payload.novelId]: undefined,
-      };
+    case BROWSING_HISTORY_NOVELS.CLEAR:
+      return {};
+    case READING_PROGRESS.CLEAR: {
+      const next = { ...state };
+      delete next[action.payload.novelId];
+      return next;
+    }
     default:
       return state;
   }

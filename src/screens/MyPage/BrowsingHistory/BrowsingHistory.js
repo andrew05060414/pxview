@@ -32,7 +32,7 @@ const BrowsingHistory = (props) => {
   const handleOnPressClearBrowsingHistory = useCallback(() => {
     Alert.alert(
       i18n.browsingHistoryClearConfirmation,
-      null,
+      tabsNavigationState.index === 1 ? i18n.novelClearProgressNotice : null,
       [
         { text: i18n.cancel, style: 'cancel' },
         {
@@ -45,6 +45,8 @@ const BrowsingHistory = (props) => {
   }, [
     handleOnPressConfirmClearBrowsingHistory,
     i18n.browsingHistoryClearConfirmation,
+    i18n.novelClearProgressNotice,
+    tabsNavigationState.index,
     i18n.cancel,
     i18n.ok,
   ]);

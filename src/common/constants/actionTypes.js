@@ -508,7 +508,7 @@ export const MODAL = defineAction('MODAL', [OPEN, CLOSE], appNamespace);
 
 export const READING_PROGRESS = defineAction(
   'READING_PROGRESS',
-  [SET, CLEAR],
+  [SET, CLEAR, EDIT],
   appNamespace,
 );
 

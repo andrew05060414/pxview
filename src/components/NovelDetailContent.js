@@ -1,7 +1,9 @@
 import React, { Component } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { connect } from 'react-redux';
-import { withTheme } from 'react-native-paper';
+import { Button, withTheme } from 'react-native-paper';
+import { READING_PROGRESS } from '../common/constants/actionTypes';
+import { displayPercent, hasBookAnchor, readBookInfo } from '../common/helpers/bookProgress';
 import TagBottomSheet from './TagBottomSheet';
 import PXCacheImageTouchable from './PXCacheImageTouchable';
 import OverlayNovelPages from './OverlayNovelPages';
@@ -64,10 +66,18 @@ class NovelDetailContent extends Component {
       item,
       navigation: { navigate },
     } = this.props;
+    // Only an actual press on the displayed re-read CTA/cover resets the work.
+    // Untrusted navigation params must never be able to delete a bookmark.
+    if (this.canDisplayPlace() && this.props.bookInfo?.completed) this.props.resetBook(item.id);
     navigate(SCREENS.NovelReader, {
       novelId: item.id,
     });
   };
+
+  canDisplayPlace() {
+    const { item } = this.props;
+    return item?.visible !== false && !item?.is_masked && !item?.is_mypixiv_only;
+  }
 
   handleOnPressAvatar = (userId) => {
     const {
@@ -126,6 +136,12 @@ class NovelDetailContent extends Component {
     }
     const currentWidth = windowWidth || globalStyleVariables.getWindowWidth();
     const isMute = tags.some((t) => t.isMute) || isMuteUser;
+    const { bookInfo, hasPlace, i18n = {} } = this.props;
+    let readLabel = i18n.novelStartReading;
+    if (this.canDisplayPlace() && bookInfo?.completed) readLabel = i18n.novelReadAgain;
+    else if (this.canDisplayPlace() && (hasPlace || bookInfo)) readLabel = bookInfo?.tenths != null
+      ? `${i18n.novelContinueReading} · ${displayPercent(bookInfo)}%`
+      : i18n.novelContinueReading;
     return (
       <View style={[styles.container, { width: currentWidth }]}>
         <TopInsetList>
@@ -147,7 +163,6 @@ class NovelDetailContent extends Component {
                   initWidth={currentWidth}
                   initHeight={200}
                   imageStyle={styles.image}
-                  // the cover is the only way to the reader
                   openWhenFailed
                   onPress={this.handleOnPressNovelImage}
                   onLongPress={onLongPressImage}
@@ -156,6 +171,11 @@ class NovelDetailContent extends Component {
                   <OverlayNovelPages total={item.page_count} />
                 ) : null}
               </View>
+            )}
+            {!isMute && item.visible !== false && !item.is_masked && (
+              <Button testID="novel-reading-cta" mode="contained" onPress={this.handleOnPressNovelImage}>
+                {readLabel}
+              </Button>
             )}
             <DetailFooter
               item={item}
@@ -188,6 +208,8 @@ export default withWindowWidth(
     connect(() => {
       const getTagsWithStatus = makeGetTagsWithStatus();
       return (state, props) => ({
+        bookInfo: readBookInfo(state.readingProgressInfo?.byId?.[props.item.id]),
+        hasPlace: hasBookAnchor(state.readingProgress?.[props.item.id]),
         highlightTags: state.highlightTags.items,
         muteTags: state.muteTags.items,
         isMuteUser: state.muteUsers.items.some(
@@ -195,6 +217,9 @@ export default withWindowWidth(
         ),
         tags: getTagsWithStatus(state, props),
       });
-    }, searchHistoryActionCreators)(NovelDetailContent),
+    }, {
+      ...searchHistoryActionCreators,
+      resetBook: (novelId) => ({ type: READING_PROGRESS.CLEAR, payload: { novelId } }),
+    })(NovelDetailContent),
   ),
 );

@@ -1,5 +1,5 @@
 import React, { Component } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { connect } from 'react-redux';
 import { bindActionCreators } from 'redux';
@@ -22,6 +22,7 @@ import * as modalActionCreators from '../../common/actions/modal';
 import { makeGetParsedNovelText } from '../../common/selectors';
 import { MODAL_TYPES, READING_DIRECTION_TYPES } from '../../common/constants';
 import { READING_PROGRESS } from '../../common/constants/actionTypes';
+import { bookProgress, hasBookAnchor, readBookInfo, displayPercent } from '../../common/helpers/bookProgress';
 import { TOP_OF_PAGE } from '../../common/helpers/novelReadingPosition';
 import { globalStyles } from '../../styles';
 
@@ -33,6 +34,13 @@ export const FLOATING_BOOKMARK_RIGHT = 16;
 export const FLOATING_BOOKMARK_BOTTOM = 64;
 
 const styles = StyleSheet.create({
+  resumeHint: {
+    position: 'absolute', left: 16, right: 16, bottom: 88, zIndex: 120,
+    paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#262626',
+    borderRadius: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  resumeText: { color: 'white', flexShrink: 1 },
+  restartAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   floatingHeader: {
     position: 'absolute',
     top: 0,
@@ -129,7 +137,72 @@ class NovelReader extends Component {
     };
     // Where each page was left, by its index in the list.
     this.positions = {};
+    this.session = 0;
+    this.generation = props.progressGeneration;
+    this.canShowResume = (hasBookAnchor({ page: props.savedPage, pageIndex: props.savedPageIndex }) || Boolean(props.bookInfo?.tenths))
+      && !(props.savedPage === 0 && !props.savedBlock && !props.savedOffset && !props.bookInfo?.tenths);
+    this.initialInfo = props.bookInfo;
+    this.bindSessionCallbacks();
   }
+
+  componentDidUpdate(prevProps) {
+    // Re-reading another work does not invalidate this work's active session.
+    // A globally cleared or already obsolete session remains fenced.
+    if (this.props.progressGeneration === this.generation + 1 &&
+        prevProps.progressGeneration === this.generation && this.props.singleReset &&
+        this.props.singleReset !== String(this.props.novelId)) {
+      this.generation = this.props.progressGeneration;
+    }
+  }
+
+  componentWillUnmount() {
+    clearTimeout(this.hintTimer);
+  }
+
+  // Old pages can flush native scroll/position events while being unmounted.
+  // A restart swaps the whole viewer and fences those callbacks at the source.
+  bindSessionCallbacks() {
+    const session = this.session;
+    this.positionCallback = (index, pos, sample) => {
+      if (session === this.session) this.handleOnPositionChange(index, pos, sample);
+    };
+    this.measurementCallback = (index, sample) => {
+      if (session === this.session && index === this.state.index && this.props.parsedNovelText) {
+        this.saveProgress(index, sample, true);
+      }
+    };
+    this.indexCallback = (index) => {
+      if (session === this.session) this.handleOnIndexChange(index);
+    };
+  }
+
+  handleResumeReady = (index) => {
+    if (!this.canShowResume || index !== this.state.index ||
+        this.generation !== this.props.progressGeneration) return;
+    this.canShowResume = false;
+    this.setState({ resumeHint: true });
+    this.hintTimer = setTimeout(() => this.setState({ resumeHint: false }), 3000);
+  };
+
+  handleSeekStart = () => {
+    if (this.generation !== this.props.progressGeneration) return;
+    clearTimeout(this.hintTimer);
+    this.canShowResume = false;
+    if (this.state.resumeHint) this.setState({ resumeHint: false });
+  };
+
+  handleRestart = () => {
+    if (this.generation !== this.props.progressGeneration) return;
+    clearTimeout(this.hintTimer);
+    this.canShowResume = false;
+    this.session += 1;
+    this.bindSessionCallbacks();
+    this.positions = {};
+    this.generation += 1;
+    this.props.dispatch({ type: READING_PROGRESS.CLEAR, payload: { novelId: this.props.novelId } });
+    const index = mirrorForDirection(0, this.props.parsedNovelText.length, this.props.novelReadingDirection);
+    this.setState({ index, openPosition: { index, ...TOP_OF_PAGE }, resumeHint: false });
+  };
 
   // The viewer has to start on the right page, so not after its first render.
   static getDerivedStateFromProps(props, state) {
@@ -174,7 +247,7 @@ class NovelReader extends Component {
     );
   }
 
-  saveProgress(index) {
+  saveProgress(index, sample = null, measurementOnly = false) {
     const {
       novelId,
       novelReadingDirection,
@@ -185,6 +258,7 @@ class NovelReader extends Component {
       savedOffset,
       dispatch,
     } = this.props;
+    if (this.generation !== this.props.progressGeneration) return;
     const { block, offset } = this.getPagePosition(index);
     const page = mirrorForDirection(
       index,
@@ -193,15 +267,19 @@ class NovelReader extends Component {
     );
     const hasSaved =
       Number.isFinite(savedPage) || Number.isFinite(savedPageIndex);
-    if (
-      page === (hasSaved ? savedPage : 0) &&
-      block === (savedBlock || 0) &&
-      offset === (savedOffset || 0)
-    ) {
-      return;
-    }
+    const samePlace = page === (hasSaved ? savedPage : 0) &&
+      block === (savedBlock || 0) && offset === (savedOffset || 0);
+    // A measurement is display-only; it must never replace a legacy/list-index
+    // or content anchor, even for a page that now fits on the screen.
+    const ratio = sample?.ratio ?? (!samePlace && !block && !offset ? 0 : null);
+    const info = bookProgress(page, parsedNovelText.length, ratio, sample?.end, sample?.measured);
+    const unchangedInfo = !info || (this.props.bookInfo?.tenths === info.tenths &&
+      this.props.bookInfo?.completed === info.completed);
+    if ((samePlace || measurementOnly) && unchangedInfo) return;
     dispatch({
-      type: READING_PROGRESS.SET,
+      type: samePlace || measurementOnly ? READING_PROGRESS.EDIT : READING_PROGRESS.SET,
+      meta: { generation: this.generation,
+        bookInfo: { ...(info || { tenths: null, completed: false }), updatedAt: Date.now() } },
       payload: {
         novelId,
         page,
@@ -210,15 +288,16 @@ class NovelReader extends Component {
     });
   }
 
-  handleOnPositionChange = (index, position) => {
+  handleOnPositionChange = (index, position, sample) => {
     this.positions[index] = position;
     // The pages next to the shown one are mounted too.
     if (index === this.state.index && this.props.parsedNovelText) {
-      this.saveProgress(index);
+      this.saveProgress(index, sample);
     }
   };
 
   handleOnIndexChange = (index) => {
+    if (index !== this.state.index) this.canShowResume = false;
     this.setState({ index });
     this.saveProgress(index);
   };
@@ -377,18 +456,22 @@ class NovelReader extends Component {
         )}
         {parsedNovelText && index !== null && !isErrorOrEmpty && (
           <NovelViewer
+            key={this.session}
             novelId={novelId}
             items={parsedNovelText}
             debugInfo={novelText && novelText.debugInfo}
             embeddedImages={novelText && novelText.embeddedImages}
             index={index}
             openPosition={openPosition}
-            onPositionChange={this.handleOnPositionChange}
+            onPositionChange={this.positionCallback}
+            onMeasuredProgress={this.measurementCallback}
+            onResumeReady={this.handleResumeReady}
+            onSeekStart={this.handleSeekStart}
             fontSize={fontSize}
             lineHeight={lineHeight}
             windowWidth={this.props.windowWidth}
             windowHeight={this.props.windowHeight}
-            onIndexChange={this.handleOnIndexChange}
+            onIndexChange={this.indexCallback}
             onPressPageLink={this.handleOnPressPageLink}
             onToggleHeader={this.handleToggleHeader}
             sliderSide={this.props.sliderSide}
@@ -397,6 +480,16 @@ class NovelReader extends Component {
             rightToLeft={this.props.novelReadingDirection === READING_DIRECTION_TYPES.RIGHT_TO_LEFT}
             i18n={i18n}
           />
+        )}
+        {this.state.resumeHint && this.generation === this.props.progressGeneration && (
+          <View testID="novel-resume-hint" style={styles.resumeHint}>
+            <Text accessibilityLiveRegion="polite" style={styles.resumeText}>
+              {i18n?.novelResumed}{this.initialInfo?.tenths != null ? ` · ${displayPercent(this.initialInfo)}%` : ''}
+            </Text>
+            <Pressable testID="novel-restart" accessibilityRole="button" style={styles.restartAction} onPress={this.handleRestart}>
+              <Text style={styles.resumeText}>{i18n?.novelFromBeginning}</Text>
+            </Pressable>
+          </View>
         )}
         {isHeaderVisible && (
           <View style={styles.floatingHeader}>
@@ -447,6 +540,9 @@ export default withWindowWidth(
               novelSettings,
               novelReadingDirection: readingSettings.novelReadingDirection,
               sliderSide: readingSettings.sliderSide || 'right',
+              progressGeneration: state.readingProgressInfo?.generation ?? 0,
+              singleReset: state.readingProgressInfo?.singleReset,
+              bookInfo: readBookInfo(state.readingProgressInfo?.byId?.[novelId]),
               savedPage: progress.page,
               savedPageIndex: progress.pageIndex,
               savedBlock: progress.block,

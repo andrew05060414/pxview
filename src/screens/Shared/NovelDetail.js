@@ -403,6 +403,7 @@ class NovelDetail extends Component {
           }
         >
           <NovelDetailContent
+            i18n={this.props.i18n}
             item={item}
             itemIndex={itemIndex}
             currentIndex={index}

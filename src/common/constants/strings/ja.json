@@ -1,4 +1,10 @@
 {
+  "novelStartReading": "読み始める",
+  "novelContinueReading": "続きを読む",
+  "novelReadAgain": "読了 · もう一度読む",
+  "novelResumed": "前回の位置に戻りました",
+  "novelFromBeginning": "最初から読む",
+  "novelClearProgressNotice": "この端末に保存された小説の読書位置も消去します。",
   "about": "このアプリについて",
   "accountSettings": "アカウント設定",
   "accountSettingsAdvancedSettings": "詳細設定",
@@ -117,6 +123,7 @@
   "novelCollection": "小説コレクション",
   "novelExitNavigation": "タップしてナビゲーションを終了",
   "novelReadingProgress": "読書の進捗",
+  "novelReturnToPercent": "{0}% に戻る",
   "novelPagePosition": "ページ内の位置",
   "novelAdjustPagePosition": "このページ内の位置を調整します。",
   "novelShowReadingMenu": "読書メニューを表示",

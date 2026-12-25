@@ -1,6 +1,6 @@
 import { combineReducers } from 'redux';
 import { reducer as network } from 'react-native-offline';
-import { AUTH_LOGIN, AUTH_LOGOUT } from '../constants/actionTypes';
+import { AUTH_LOGIN, AUTH_LOGOUT, READING_PROGRESS } from '../constants/actionTypes';
 import entities, {
   clearFlags,
   resetFlagSync,
@@ -85,6 +85,8 @@ import trendingSearchSettings from './trendingSearchSettings';
 import i18n from './i18n';
 import theme from './theme';
 import readingProgress from './readingProgress';
+import readingProgressInfo from './readingProgressInfo';
+import { limitBookHistory, validBookId } from '../helpers/bookProgress';
 import error from './error';
 
 // What Pixiv returned for the signed-in account, and the state of its running
@@ -170,6 +172,7 @@ const combinedReducer = combineReducers({
   readingSettings,
   trendingSearchSettings,
   readingProgress,
+  readingProgressInfo,
   i18n,
   theme,
   network,
@@ -191,6 +194,16 @@ const isOtherUser = ({ auth }, { type, payload }) =>
   payload.user.id !== (auth?.user?.id ?? auth?.lastUserId);
 
 export default function rootReducer(state, action) {
+  if (action.type === READING_PROGRESS.SET || action.type === READING_PROGRESS.EDIT) {
+    // The reader captures this generation when it opens. A suspended reader
+    // or a delayed native ACK cannot recreate rows after an explicit clear.
+    if (state && (!validBookId(action.payload?.novelId) ||
+        (action.meta?.generation !== undefined &&
+          action.meta.generation !== (state.readingProgressInfo?.generation ?? 0)))) {
+      return state;
+    }
+    return limitBookHistory(combinedReducer(state, action), action.payload.novelId);
+  }
   if (
     state &&
     action.meta?.entityRequest &&

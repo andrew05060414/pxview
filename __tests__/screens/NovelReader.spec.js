@@ -245,6 +245,10 @@ describe('NovelReader initial and async page restoration (LTR & RTL)', () => {
       expect(dispatch).toHaveBeenCalledWith({
         type: READING_PROGRESS.SET,
         payload: { novelId: 101, page: expectedPage },
+        meta: { generation: undefined, bookInfo: {
+          tenths: Math.floor(1000 * expectedPage / threePages.length),
+          completed: false, updatedAt: expect.any(Number),
+        } },
       });
     },
   );
