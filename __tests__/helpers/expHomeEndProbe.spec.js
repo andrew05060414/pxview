@@ -139,13 +139,18 @@ describe('EXP home-end measurement', () => {
     expect(lastReport()).toEqual({ token: 'grown' });
 
     // Late scroll event for the old content height is ignored.
-    component.handleExpHomeEndScroll(makeScrollEvent(1200, 2000, 800));
+    component.handleExpHomeEndScroll(makeScrollEvent(1200, 2000, 800, 390));
+    await drainWrites();
+    expect(lastReport()).toEqual({ token: 'grown' });
+
+    // Missing contentWidth does not satisfy a trusted width.
+    component.handleExpHomeEndScroll(makeScrollEvent(1400, 2200, 800));
     await drainWrites();
     expect(lastReport()).toEqual({ token: 'grown' });
 
     // Matching scroll with valid visible terminal geometry passes real checkHomeEnd.
     terminal.measureInWindow.mockImplementation((cb) => cb(0, 561, 180, 155));
-    component.handleExpHomeEndScroll(makeScrollEvent(1400, 2200, 800));
+    component.handleExpHomeEndScroll(makeScrollEvent(1400, 2200, 800, 390));
     await drainWrites();
     expect(lastReport()).toMatchObject({
       token: 'grown',
@@ -154,6 +159,18 @@ describe('EXP home-end measurement', () => {
       layoutHeight: 800,
     });
     expect(lastReport().terminal.y).toBe(561);
+    expect(checkHomeEnd(lastReport(), 'grown')).toBeNull();
+
+    // After matching, a late scroll with stale width or missing width must be ignored.
+    component.handleExpHomeEndScroll(makeScrollEvent(1500, 2200, 800, 500));
+    component.handleExpHomeEndScroll(makeScrollEvent(1600, 2200, 800));
+    await drainWrites();
+    expect(lastReport()).toMatchObject({
+      token: 'grown',
+      scrollY: 1400,
+      contentHeight: 2200,
+      layoutHeight: 800,
+    });
     expect(checkHomeEnd(lastReport(), 'grown')).toBeNull();
 
     // Same-height contentSize callback re-measures without dropping valid scroll state.
@@ -168,7 +185,7 @@ describe('EXP home-end measurement', () => {
   it('invalidates stale scroll geometry when content shrinks to non-scrollable', async () => {
     const { component, scrollToEnd } = mountProbe('shrunk');
     jest.advanceTimersByTime(2000);
-    component.handleExpHomeEndScroll(scrollEvent);
+    component.handleExpHomeEndScroll(makeScrollEvent(1200, 2000, 800, 390));
     await drainWrites();
     expect(checkHomeEnd(lastReport(), 'shrunk')).toBeNull();
 
@@ -180,8 +197,20 @@ describe('EXP home-end measurement', () => {
     expect(checkHomeEnd(lastReport(), 'shrunk')).not.toBeNull();
 
     // Even after a matching non-scrollable onScroll arrives, checkHomeEnd rejects it.
-    component.handleExpHomeEndScroll(makeScrollEvent(0, 800, 800));
+    component.handleExpHomeEndScroll(makeScrollEvent(0, 800, 800, 390));
     await drainWrites();
+    expect(checkHomeEnd(lastReport(), 'shrunk')).toMatch(/did not prove a scrolled/);
+
+    // A late larger scroll arriving AFTER matching the shrink must still be rejected.
+    component.handleExpHomeEndScroll(makeScrollEvent(1200, 2000, 800, 390));
+    component.handleExpHomeEndScroll(makeScrollEvent(1200, 2000, 800));
+    await drainWrites();
+    expect(lastReport()).toMatchObject({
+      token: 'shrunk',
+      scrollY: 0,
+      contentHeight: 800,
+      layoutHeight: 800,
+    });
     expect(checkHomeEnd(lastReport(), 'shrunk')).toMatch(/did not prove a scrolled/);
     component.componentWillUnmount();
   });

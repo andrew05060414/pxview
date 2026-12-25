@@ -55,7 +55,8 @@ export class IllustList extends Component {
       this.invalidateExpHomeEnd(previousProbe?.token);
       this.expScroll = null;
       this.expScrollContentWidth = null;
-      this.expExpectedContentSize = null;
+      this.expTrustedContentSize = null;
+      this.expContentSizePending = false;
       this.expScrollRequestedToken = null;
       this.expScheduledToken = null;
       this.expScheduledList = null;
@@ -173,7 +174,8 @@ export class IllustList extends Component {
     this.expScheduledList = list;
     this.expScroll = null;
     this.expScrollContentWidth = null;
-    this.expExpectedContentSize = null;
+    this.expTrustedContentSize = null;
+    this.expContentSizePending = false;
     this.expScrollRequestedToken = null;
     this.invalidateExpHomeEnd(token);
     list.scrollToOffset({ offset: 0, animated: false });
@@ -192,74 +194,84 @@ export class IllustList extends Component {
         this.expScrollRequestedToken === token) {
       const contentHeight = contentSize?.height;
       const contentWidth = contentSize?.width;
-      const expected = this.expExpectedContentSize;
-      if (expected) {
+      const trusted = this.expTrustedContentSize;
+      if (trusted) {
         const heightMismatch =
           !Number.isFinite(contentHeight) ||
-          Math.abs(contentHeight - expected.height) > 1;
+          Math.abs(contentHeight - trusted.height) > 1;
         const widthMismatch =
-          Number.isFinite(expected.width) &&
-          Number.isFinite(contentWidth) &&
-          Math.abs(contentWidth - expected.width) > 1;
+          !Number.isFinite(contentWidth) ||
+          Math.abs(contentWidth - trusted.width) > 1;
         if (heightMismatch || widthMismatch) {
           this.props.onScroll?.(e);
           return;
         }
-        this.expExpectedContentSize = null;
+        this.expContentSizePending = false;
       }
       this.expScroll = {
         scrollY: contentOffset?.y,
         contentHeight,
         layoutHeight: layoutMeasurement?.height,
       };
-      this.expScrollContentWidth = Number.isFinite(contentWidth)
-        ? contentWidth
-        : null;
+      this.expScrollContentWidth =
+        Number.isFinite(contentWidth) && contentWidth > 0 ? contentWidth : null;
       this.measureExpHomeEnd();
     }
     this.props.onScroll?.(e);
   };
 
   // The insets of the bars can arrive after the scroll. They move the last item
-  // without a scroll event. When the content size itself changes, drop the old
-  // scroll snapshot and wait for a matching onScroll after scrolling again.
+  // without a scroll event. Keep the latest trusted contentSize so every later
+  // onScroll is validated against it, even after the first matching scroll.
   handleExpHomeEndContentSize = (width, height) => {
     const token = this.props.expHomeEndProbe?.token;
     if (!this.expScrollRequestedToken ||
         this.expScrollRequestedToken !== token) {
       return;
     }
-    if (!Number.isFinite(height) || height <= 0) {
+    if (!Number.isFinite(width) || width <= 0 ||
+        !Number.isFinite(height) || height <= 0) {
       this.expScroll = null;
       this.expScrollContentWidth = null;
-      this.expExpectedContentSize = null;
+      this.expTrustedContentSize = null;
+      this.expContentSizePending = false;
       this.invalidateExpHomeEnd(token);
+      return;
+    }
+    const matchesSize = (w, h) =>
+      Number.isFinite(w) &&
+      Number.isFinite(h) &&
+      Math.abs(width - w) <= 1 &&
+      Math.abs(height - h) <= 1;
+    const trusted = this.expTrustedContentSize;
+    if (trusted) {
+      if (matchesSize(trusted.width, trusted.height)) {
+        if (!this.expContentSizePending) {
+          this.measureExpHomeEnd();
+        }
+        return;
+      }
+      this.expScroll = null;
+      this.expScrollContentWidth = null;
+      this.expTrustedContentSize = { width, height };
+      this.expContentSizePending = true;
+      this.invalidateExpHomeEnd(token);
+      this.illustList?.getScrollResponder()?.scrollToEnd({ animated: false });
       return;
     }
     const prev = this.expScroll;
-    const widthChanged =
-      Number.isFinite(width) &&
-      Number.isFinite(this.expScrollContentWidth) &&
-      Math.abs(width - this.expScrollContentWidth) > 1;
-    const heightChanged = !prev || Math.abs(height - prev.contentHeight) > 1;
-    if (heightChanged || widthChanged) {
-      const pending = this.expExpectedContentSize;
-      const samePending =
-        pending &&
-        Math.abs(height - pending.height) <= 1 &&
-        (!Number.isFinite(width) ||
-          !Number.isFinite(pending.width) ||
-          Math.abs(width - pending.width) <= 1);
-      this.expScroll = null;
-      this.expScrollContentWidth = null;
-      this.expExpectedContentSize = { width, height };
-      this.invalidateExpHomeEnd(token);
-      if (!samePending) {
-        this.illustList?.getScrollResponder()?.scrollToEnd({ animated: false });
-      }
+    if (prev && matchesSize(this.expScrollContentWidth, prev.contentHeight)) {
+      this.expTrustedContentSize = { width, height };
+      this.expContentSizePending = false;
+      this.measureExpHomeEnd();
       return;
     }
-    this.measureExpHomeEnd();
+    this.expScroll = null;
+    this.expScrollContentWidth = null;
+    this.expTrustedContentSize = { width, height };
+    this.expContentSizePending = true;
+    this.invalidateExpHomeEnd(token);
+    this.illustList?.getScrollResponder()?.scrollToEnd({ animated: false });
   };
 
   measureExpHomeEnd = () => {
