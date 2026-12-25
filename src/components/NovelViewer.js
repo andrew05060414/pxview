@@ -4,7 +4,6 @@ import {
   StyleSheet,
   FlatList,
   Linking,
-  TouchableOpacity,
   Dimensions,
   Platform,
   Animated,
@@ -22,7 +21,6 @@ import NovelInlineImage, {
   hasOpenIllustDetailRequests,
   prefetchIllustDetail,
 } from './NovelInlineImage';
-import ScreenModal from './ScreenModal';
 import {
   computeConstrainedImageHeight,
   findEmbeddedImageById,
@@ -456,8 +454,6 @@ export const splitHtmlIntoBlocks = (
 const MODAL_TRACK_WIDTH = 4;
 const MODAL_THUMB_W = 28;
 const MODAL_THUMB_H = 60;
-const MODAL_SLIDER_WIDTH = 100;
-const MODAL_SLIDER_RIGHT_PAD = 20;
 const INITIAL_NUM_TO_RENDER = 10;
 
 // --- Reading place constants ---
@@ -640,21 +636,32 @@ class PercentPill extends PureComponent {
   };
 
   render() {
-    const { side, onOpenModal } = this.props;
+    const { menuOpen, sliderSide, onToggleHeader } = this.props;
     const { visible, pct } = this.state;
     if (!visible) {
       return null;
     }
-    const pos = side === 'left' ? { left: 14 } : { right: 14 };
-    const bottom = 24 + (this.context?.bottom || 0);
+    const side = menuOpen && sliderSide === 'left' ? 'left' : 'right';
+    const insets = this.context || {};
+    const pos = {
+      [side]: 14 + (insets[side] || 0),
+      ...(menuOpen ? { top: 72 + (insets.top || 0) } : { bottom: 24 + (insets.bottom || 0) }),
+    };
     return (
-      <TouchableOpacity
-        activeOpacity={0.7}
-        onPress={onOpenModal}
-        style={[styles.percentPill, pos, { bottom }]}
+      <View
+        testID="novel-progress-label"
+        pointerEvents="none"
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={pct + '%'}
+        accessibilityActions={[{ name: 'activate' }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'activate') onToggleHeader?.();
+        }}
+        style={[styles.percentPill, pos]}
       >
         <Text style={styles.percentPillText}>{pct}%</Text>
-      </TouchableOpacity>
+      </View>
     );
   }
 }
@@ -819,6 +826,8 @@ class ScrollIndicator extends PureComponent {
 }
 
 class NovelPage extends PureComponent {
+  static contextType = SafeAreaInsetsContext;
+
   constructor(props) {
     super(props);
     this.listRef = React.createRef();
@@ -842,7 +851,7 @@ class NovelPage extends PureComponent {
     this.listRepairs = 0;
     this.startList(props.openPosition);
     this.state = {
-      modalOpen: false,
+      canSeek: false,
       modalDragging: false,
       modalThumbTop: 0,
       listKey: 0,
@@ -860,6 +869,12 @@ class NovelPage extends PureComponent {
   }
 
   componentDidUpdate(prevProps) {
+    if (this.props.menuOpen !== prevProps.menuOpen ||
+        this.props.rightToLeft !== prevProps.rightToLeft ||
+        this.props.pageCount !== prevProps.pageCount) {
+      if (!this.props.menuOpen && this.isModalDragging) this.handleModalRelease();
+      this.syncPercentPill();
+    }
     const isTextResized =
       this.props.fontSize !== prevProps.fontSize ||
       this.props.lineHeight !== prevProps.lineHeight ||
@@ -1555,9 +1570,15 @@ class NovelPage extends PureComponent {
     const scrollable = this.getScrollable();
     const visible = scrollable > 10;
     const ratio = overrideRatio !== null ? overrideRatio : this.getRatio();
-    const pct = visible ? (ratio * 100).toFixed(1) : '0.0';
+    const pct = this.getBookPercent(ratio).toFixed(1);
+    if (this.props.menuOpen && !this.isModalDragging) {
+      const top = this.getModalThumbTop();
+      if (top !== this.state.modalThumbTop || visible !== this.state.canSeek) {
+        this.setState({ modalThumbTop: top, canSeek: visible });
+      }
+    }
     if (this.pillRef.current) {
-      this.pillRef.current.update(visible, pct);
+      this.pillRef.current.update(visible || this.props.pageCount > 1, pct);
     }
     if (this.scrollIndicatorRef.current) {
       this.scrollIndicatorRef.current.update(
@@ -1595,6 +1616,8 @@ class NovelPage extends PureComponent {
 
   handleScrollBeginDrag = (e) => {
     const { contentOffset } = (e && e.nativeEvent) || {};
+    this.touchStartTime = 0;
+    if (this.props.menuOpen) this.props.onHideMenu?.();
     if (contentOffset) {
       // Android leaves out a scroll event that follows another one closely. So
       // the list can have moved since, but not by this finger.
@@ -1732,19 +1755,11 @@ class NovelPage extends PureComponent {
   };
 
   // --- Modal navigation ---
-  openModal = () => {
-    this.setState({
-      modalOpen: true,
-      modalThumbTop: this.getModalThumbTop(),
-    });
-  };
-
-  closeModal = () => {
-    if (this.isModalDragging) {
-      this.handleModalSettled();
-    }
-    this.setState({ modalOpen: false, modalDragging: false });
-  };
+  getBookPercent(ratio) {
+    const count = this.props.pageCount || 1;
+    const page = this.props.rightToLeft ? count - 1 - this.props.sceneIndex : this.props.sceneIndex;
+    return 100 * Math.max(0, Math.min(1, (page + ratio) / count));
+  }
 
   getModalTrackHeight() {
     const { windowHeight } = this.props;
@@ -1752,13 +1767,15 @@ class NovelPage extends PureComponent {
       typeof windowHeight === 'number' && windowHeight > 0
         ? windowHeight
         : Dimensions.get('window').height;
-    return height - 200;
+    const insets = this.context || {};
+    const viewport = this.containerHeight || height;
+    return Math.max(0, viewport - 220 - (insets.top || 0) - (insets.bottom || 0));
   }
 
   getModalThumbTop() {
     const ratio = this.getRatio();
     const trackH = this.getModalTrackHeight();
-    return ratio * (trackH - MODAL_THUMB_H);
+    return ratio * Math.max(0, trackH - MODAL_THUMB_H);
   }
 
   handleModalGrant = (e) => {
@@ -1785,7 +1802,7 @@ class NovelPage extends PureComponent {
     const scrollable = this.getScrollable();
     if (!scrollable) return;
     const trackH = this.getModalTrackHeight();
-    const maxTop = trackH - MODAL_THUMB_H;
+    const maxTop = Math.max(0, trackH - MODAL_THUMB_H);
     if (!maxTop) return;
     const dy = e.nativeEvent.pageY - this.modalDragStartY;
     const nextThumbTop = Math.max(
@@ -1871,13 +1888,13 @@ class NovelPage extends PureComponent {
     return sliderSide === 'left' ? 'left' : 'right';
   }
 
-  getPercentageSide() {
-    const { sliderPercentageSide, sliderSide } = this.props;
-    if (sliderPercentageSide === 'left' || sliderPercentageSide === 'right') {
-      return sliderPercentageSide;
-    }
-    return sliderSide === 'left' ? 'left' : 'right';
-  }
+  handleSliderAccessibilityAction = ({ nativeEvent }) => {
+    const step = { increment: 0.05, decrement: -0.05 }[nativeEvent.actionName];
+    if (!step || this.getModalTrackHeight() <= MODAL_THUMB_H || !this.getScrollable() || this.isModalDragging) return;
+    this.handleModalGrant({ nativeEvent: { pageY: 0 } });
+    this.handleModalMove({ nativeEvent: { pageY: step * (this.getModalTrackHeight() - MODAL_THUMB_H) } });
+    this.handleModalRelease();
+  };
 
   keyExtractor = (block) => block.key;
 
@@ -1920,34 +1937,38 @@ class NovelPage extends PureComponent {
   };
 
   renderModalNav() {
-    const { i18n } = this.props;
-    const { modalOpen, modalDragging, modalThumbTop } = this.state;
-    if (!modalOpen) return null;
+    const { menuOpen, i18n } = this.props;
+    const { modalDragging, modalThumbTop } = this.state;
+    if (!menuOpen || this.state.isRestoring || !this.state.canSeek ||
+        this.getModalTrackHeight() <= MODAL_THUMB_H) return null;
     const trackH = this.getModalTrackHeight();
     const side = this.getSliderSide();
-    const isLeft = side === 'left';
-
-    const sliderArea = (
+    const insets = this.context || {};
+    return (
       <View
+        testID="novel-progress-slider"
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={i18n?.readingSettingsSliderSide}
+        accessibilityHint={i18n?.novelExitNavigation}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(this.getBookPercent(modalThumbTop / (trackH - MODAL_THUMB_H))) }}
+        onAccessibilityAction={this.handleSliderAccessibilityAction}
         style={{
-          width: MODAL_SLIDER_WIDTH,
-          backgroundColor: 'rgba(0,0,0,0.5)',
-          paddingRight: isLeft ? 0 : MODAL_SLIDER_RIGHT_PAD,
-          paddingLeft: isLeft ? MODAL_SLIDER_RIGHT_PAD : 0,
-          paddingTop: 100,
-          paddingBottom: 100,
-          alignItems: 'center',
+          position: 'absolute', width: 48, height: trackH, top: 100 + (insets.top || 0),
+          [side]: insets[side] || 0, alignItems: 'center',
         }}
         onStartShouldSetResponder={() => true}
         onResponderGrant={this.handleModalGrant}
         onResponderMove={this.handleModalMove}
         onResponderRelease={this.handleModalRelease}
+        onResponderTerminate={this.handleModalRelease}
       >
         <View
           style={{
             width: MODAL_TRACK_WIDTH,
             height: trackH,
-            backgroundColor: 'rgba(255,255,255,0.2)',
+            backgroundColor: 'rgba(120,120,120,0.8)',
             borderRadius: 2,
           }}
         >
@@ -1970,37 +1991,6 @@ class NovelPage extends PureComponent {
           />
         </View>
       </View>
-    );
-
-    const closeArea = (
-      <TouchableOpacity
-        activeOpacity={1}
-        onPress={this.closeModal}
-        style={{
-          flex: 1,
-          backgroundColor: 'rgba(0,0,0,0.5)',
-          justifyContent: 'center',
-          alignItems: 'center',
-        }}
-      >
-        <Text style={{ color: 'rgba(255,255,255,0.5)', fontSize: 14 }}>
-          {i18n.novelExitNavigation}
-        </Text>
-      </TouchableOpacity>
-    );
-
-    return (
-      <ScreenModal
-        transparent
-        visible
-        animationType="fade"
-        onRequestClose={this.closeModal}
-      >
-        <View style={{ flex: 1, flexDirection: 'row' }}>
-          {isLeft ? sliderArea : closeArea}
-          {isLeft ? closeArea : sliderArea}
-        </View>
-      </ScreenModal>
     );
   }
 
@@ -2084,8 +2074,9 @@ class NovelPage extends PureComponent {
 
         <PercentPill
           ref={this.pillRef}
-          side={this.getPercentageSide()}
-          onOpenModal={this.openModal}
+          menuOpen={this.props.menuOpen}
+          sliderSide={this.getSliderSide()}
+          onToggleHeader={this.props.onToggleHeader}
         />
         {this.renderModalNav()}
       </View>
@@ -2344,7 +2335,7 @@ class NovelViewer extends Component {
       debugInfo,
       embeddedImages,
       sliderSide,
-      sliderPercentageSide,
+      menuOpen, onHideMenu, rightToLeft,
       onToggleHeader,
       openPosition,
       onPositionChange,
@@ -2378,8 +2369,11 @@ class NovelViewer extends Component {
         textComponentProps={textComponentProps}
         TextComponent={this.renderHtmlViewTextComponent}
         sliderSide={sliderSide}
-        sliderPercentageSide={sliderPercentageSide}
-        onToggleHeader={onToggleHeader}
+        menuOpen={Boolean(menuOpen && this.props.index === sceneIndex)}
+        onHideMenu={onHideMenu}
+        rightToLeft={rightToLeft}
+        pageCount={routes.length}
+        onToggleHeader={this.props.index === sceneIndex ? onToggleHeader : undefined}
         shouldIgnoreTap={this.shouldIgnoreTap}
       />
     );
@@ -2397,7 +2391,7 @@ class NovelViewer extends Component {
       lineHeight,
       embeddedImages,
       sliderSide,
-      sliderPercentageSide,
+      menuOpen, index, rightToLeft,
       openPosition,
     } = this.props;
     const deps = [
@@ -2408,7 +2402,7 @@ class NovelViewer extends Component {
       lineHeight,
       embeddedImages,
       sliderSide,
-      sliderPercentageSide,
+      menuOpen, index, rightToLeft,
       openPosition,
     ];
     const changed =

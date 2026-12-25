@@ -91,16 +91,6 @@ export class NovelSettingsModal extends Component {
     });
   };
 
-  handleOnToggleSliderPercentageSide = () => {
-    const {
-      readingSettings: { sliderPercentageSide },
-      setReadingSettings,
-    } = this.props;
-    setReadingSettings({
-      sliderPercentageSide: sliderPercentageSide === 'left' ? 'right' : 'left',
-    });
-  };
-
   mapSliderSideName = (sliderSide) => {
     const { i18n } = this.props;
     return sliderSide === 'left'
@@ -111,7 +101,7 @@ export class NovelSettingsModal extends Component {
   render() {
     const {
       novelSettings: { fontSize, lineHeight },
-      readingSettings: { sliderSide, sliderPercentageSide },
+      readingSettings: { sliderSide },
       i18n,
       theme,
     } = this.props;
@@ -180,20 +170,6 @@ export class NovelSettingsModal extends Component {
                     <Text>{i18n.readingSettingsSliderSide}</Text>
                     <Text style={styles.toggleValue}>
                       {this.mapSliderSideName(sliderSide)}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-                <View style={styles.form}>
-                  <Icon name="percent" size={14} color={theme.colors.text} />
-                  <TouchableOpacity
-                    accessibilityLabel="novel-settings-slider-percentage-side-toggle"
-                    activeOpacity={0.7}
-                    onPress={this.handleOnToggleSliderPercentageSide}
-                    style={styles.toggleButton}
-                  >
-                    <Text>{i18n.readingSettingsSliderPercentageSide}</Text>
-                    <Text style={styles.toggleValue}>
-                      {this.mapSliderSideName(sliderPercentageSide)}
                     </Text>
                   </TouchableOpacity>
                 </View>

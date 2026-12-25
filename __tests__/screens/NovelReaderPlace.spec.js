@@ -1942,7 +1942,7 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
           }
           scrollTo.call(this, options);
         });
-      await act(async () => instance.openModal());
+      await act(async () => instance.props.onToggleHeader());
       await act(async () => instance.handleModalGrant(at(100)));
       sent.length = 0;
       await act(async () => instance.handleModalMove(at(400)));
@@ -1971,7 +1971,7 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
         const { instance } = reader.getPage();
         const at = (pageY) => ({ nativeEvent: { pageY } });
         // A tap on the slider moves nothing.
-        await act(async () => instance.openModal());
+        await act(async () => instance.props.onToggleHeader());
         await act(async () => instance.handleModalGrant(at(100)));
         await act(async () => instance.handleModalMove(at(100)));
         await act(async () => instance.handleModalRelease());
@@ -2243,8 +2243,8 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     const reader = openReader(store);
     await reader.run(500);
     const { instance } = reader.getPage();
-    await act(async () => instance.openModal());
-    const trackHeight = Dimensions.get('window').height - 200 - 60;
+    await act(async () => instance.props.onToggleHeader());
+    const trackHeight = instance.getModalTrackHeight() - 60;
     const at = (y) => ({ nativeEvent: { pageY: 100 + y } });
     await act(async () => instance.handleModalGrant(at(0)));
     for (let step = 1; step <= 10; step += 1) {
@@ -2257,7 +2257,7 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     }
     expect(store.saves).toHaveLength(0);
     await act(async () => instance.handleModalRelease());
-    await act(async () => instance.closeModal());
+    await act(async () => instance.props.onToggleHeader());
     expect(store.saves).toHaveLength(1);
     await reader.run(3000);
     const place = reader.getPlace();

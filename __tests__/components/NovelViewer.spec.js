@@ -1106,12 +1106,15 @@ describe('NovelViewer inline images', () => {
   });
 
   it('shows the hint for closing the navigation slider in the app language', async () => {
-    const { FlatList, TouchableOpacity } = require('react-native');
+    const { FlatList, StyleSheet } = require('react-native');
     let instance;
     await act(async () => {
       instance = renderer.create(
         <NovelViewer
           novelId={1}
+          menuOpen={false}
+          sliderSide="left"
+          sliderPercentageSide="left"
           items={['hello novel']}
           index={0}
           fontSize={16}
@@ -1129,13 +1132,46 @@ describe('NovelViewer inline images', () => {
       onLayout({ nativeEvent: { layout: { height: 800 } } });
       onContentSizeChange(360, 3000);
     });
-    // The percentage pill opens the slider.
-    act(() => {
-      instance.root.findByType(TouchableOpacity).props.onPress();
-    });
-
-    expect(findTextNode(instance.root, 'Tap to exit navigation')).toBeTruthy();
+    const host = (id) => instance.root.findAll(n => typeof n.type === 'string' && n.props.testID === id);
+    expect(host('novel-progress-slider')).toHaveLength(0);
+    expect(host('novel-progress-label')[0].props.pointerEvents).toBe('none');
+    expect(StyleSheet.flatten(host('novel-progress-label')[0].props.style).right).toBe(14);
+    const oldProps = instance.root.findByType(NovelViewer).props;
+    act(() => instance.update(<NovelViewer {...oldProps} menuOpen />));
+    const [rail] = host('novel-progress-slider');
+    expect(rail.props.accessibilityRole).toBe('adjustable');
+    expect(rail.props.accessibilityHint).toBe('Tap to exit navigation');
+    expect(StyleSheet.flatten(rail.props.style).left).toBe(0);
+    expect(rail.props.onResponderTerminate).toBe(rail.props.onResponderRelease);
+    expect(host('novel-progress-label')).toHaveLength(1);
+    act(() => instance.update(<NovelViewer {...oldProps} />));
+    expect(host('novel-progress-slider')).toHaveLength(0);
     act(() => instance.unmount());
+  });
+
+  it('only dismisses on body drag once; RTL page percentages follow reading order', async () => {
+    const { FlatList } = require('react-native');
+    const onHideMenu = jest.fn();
+    const onToggleHeader = jest.fn();
+    let tree;
+    await act(async () => {
+      tree = renderer.create(<NovelViewer novelId={1} items={['a', 'b', 'c']} index={0}
+        fontSize={16} lineHeight={1.6} rightToLeft menuOpen onHideMenu={onHideMenu}
+        onToggleHeader={onToggleHeader} />);
+    });
+    const list = tree.root.findByType(FlatList);
+    act(() => {
+      list.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
+      list.props.onContentSizeChange(360, 1600);
+      list.props.onTouchStart({ nativeEvent: { pageX: 2, pageY: 5 } });
+      list.props.onScrollBeginDrag({ nativeEvent: {} });
+      list.props.onTouchEnd({ nativeEvent: { pageX: 2, pageY: 5 } });
+    });
+    expect(onHideMenu).toHaveBeenCalledTimes(1);
+    expect(onToggleHeader).not.toHaveBeenCalled();
+    const label = tree.root.find(n => typeof n.type === 'string' && n.props.testID === 'novel-progress-label');
+    expect(label.props.accessibilityLabel).toBe('66.7%');
+    act(() => tree.unmount());
   });
 
   it('toggles header on short tap inside page body but ignores scroll drags', async () => {
