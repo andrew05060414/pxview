@@ -1688,6 +1688,52 @@ describe('NovelViewer custom scroll indicator (virtualized FlatList)', () => {
     act(() => instance.unmount());
   });
 
+  it('never completes an image placeholder and remeasures it after the active layout grows', async () => {
+    const onMeasuredProgress = jest.fn();
+    const { instance, page } = mount({
+      items: ["text<px-image data-illust-id='7'></px-image>"],
+      onMeasuredProgress,
+    });
+    expect(page.props.blocks.some((block) => block.type === 'image')).toBe(true);
+    const anchor = { block: 0, offset: 500 / 970 };
+    Object.assign(page, {
+      anchor, reportedPosition: anchor, scrollY: 500,
+      requestedScrollY: null, openCommands: null,
+      containerHeight: 500, contentHeight: 1000,
+      isAnchorReached: true, isPlaceSeen: true,
+      blockLayouts: [
+        { y: 0, height: 970, isMounted: true },
+        { y: 970, height: 30, isMounted: true },
+      ],
+      activeMeasurementPending: true,
+    });
+    // Match the confirmed semantic anchor to precisely Y=500.
+    expect(page.getMeasuredProgress()).toEqual({ ratio: 1, end: false, measured: false });
+    act(() => page.reportMeasuredPage());
+    expect(onMeasuredProgress).toHaveBeenLastCalledWith(0,
+      { ratio: 1, end: false, measured: false });
+    await act(async () => {
+      page.handleBlockLayout(1, { y: 970, height: 830 });
+      page.handleContentSizeChange(360, 1800);
+      await Promise.resolve();
+    });
+    const enlarged = onMeasuredProgress.mock.calls.at(-1)[1];
+    expect(enlarged.ratio).toBeCloseTo(500 / 1300);
+    expect(enlarged.end).toBe(false);
+    expect(enlarged.measured).toBe(false);
+    expect(page.reportedPosition).toBe(anchor);
+    act(() => instance.unmount());
+  });
+
+  it('recognizes inline pictures inside protected HTML wrappers as unverified geometry', () => {
+    const { instance, page } = mount({
+      items: ["<chapter>before<px-image data-illust-id='7'></px-image></chapter>"],
+    });
+    expect(page.props.blocks.every((block) => block.type === 'html')).toBe(true);
+    expect(page.hasUnverifiedImageGeometry()).toBe(true);
+    act(() => instance.unmount());
+  });
+
   it('computeScrollIndicatorThumb handles degenerate geometry', () => {
     // Not scrollable / empty / unmeasured.
     expect(

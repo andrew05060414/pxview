@@ -906,7 +906,15 @@ class NovelPage extends PureComponent {
         this.props.pageCount !== prevProps.pageCount) {
       this.syncPercentPill();
     }
-    if (this.props.onMeasuredProgress && !prevProps.onMeasuredProgress) this.queueMeasuredPage();
+    if (this.props.onMeasuredProgress && !prevProps.onMeasuredProgress) {
+      // A neighboring scene can already be laid out at its last reading
+      // place. Its metadata must be reacquired when it becomes the active
+      // scene, even if the reader does not scroll again.
+      this.activeMeasurementPending = true;
+      this.queueMeasuredPage();
+    } else if (!this.props.onMeasuredProgress) {
+      this.activeMeasurementPending = false;
+    }
     const isTextResized =
       this.props.fontSize !== prevProps.fontSize ||
       this.props.lineHeight !== prevProps.lineHeight ||
@@ -1047,9 +1055,10 @@ class NovelPage extends PureComponent {
     const { blocks } = this.props;
     return this.containerHeight > 0 && this.contentHeight > 0 &&
       this.contentHeight <= this.containerHeight && blocks?.length > 0 &&
-      blocks.every((block, i) => {
+      !this.hasUnverifiedImageGeometry() &&
+      blocks.every((_block, i) => {
         const layout = this.blockLayouts[i];
-        return block.type !== 'image' && layout?.isMounted && layout.height > 0 &&
+        return layout?.isMounted && layout.height > 0 &&
           layout.y + layout.height <= this.contentHeight + 1;
       });
   }
@@ -1184,8 +1193,13 @@ class NovelPage extends PureComponent {
   };
 
   handleBlockLayout = (index, { y, height }) => {
+    const previous = this.blockLayouts[index];
     this.blockLayouts[index] = { y, height, isMounted: true };
-    this.queueMeasuredPage();
+    if (!previous || previous.y !== y || previous.height !== height) {
+      this.queueGeometryMeasurement();
+    } else {
+      this.queueMeasuredPage();
+    }
     this.queueAnchorUpdate();
   };
 
@@ -1552,6 +1566,15 @@ class NovelPage extends PureComponent {
     }
   }
 
+  // Neither row layout nor the existence of image metadata proves that an
+  // inline image has reached its final decoded height: the viewer can still
+  // switch its placeholder/preview/failure or use a different source URL.
+  // Such pages supply a useful estimated percent, but not a completion bit.
+  hasUnverifiedImageGeometry() {
+    return Boolean(this.props.blocks?.some((block) => block.type === 'image' ||
+      (typeof block.value === 'string' && /<px-image(?=[\s/>])/i.test(block.value))));
+  }
+
   getMeasuredProgress() {
     if (this.state.isRestoring || !this.isAnchorReached || this.isSavedPlaceKept() ||
         this.isMoving() || this.openCommands || this.requestedScrollY !== null ||
@@ -1559,11 +1582,14 @@ class NovelPage extends PureComponent {
     if (this.isMeasuredShortText()) return { ratio: 1, end: true, measured: true };
     const last = this.blockLayouts[this.getBlockCount() - 1];
     const max = this.contentHeight - this.containerHeight;
-    const end = max > 0 && last?.isMounted && last.height > 0 &&
+    const measured = !this.hasUnverifiedImageGeometry() &&
+      Boolean(last?.isMounted && last.height > 0 &&
+        last.y + last.height <= this.contentHeight + 1 &&
+        this.getUnrenderedTailHeight() === 0);
+    const end = measured && max > 0 && last?.isMounted &&
       last.y + last.height <= this.contentHeight + 1 &&
-      this.getUnrenderedTailHeight() === 0 && Math.abs(this.scrollY - max) <= 1;
-    return max > 0 ? { ratio: this.getRatio(), end: Boolean(end),
-      measured: Boolean(last?.height > 0 && this.getUnrenderedTailHeight() === 0) } : null;
+      Math.abs(this.scrollY - max) <= 1;
+    return max > 0 ? { ratio: this.getRatio(), end: Boolean(end), measured } : null;
   }
 
   reportMeasuredPage = () => {
@@ -1577,23 +1603,36 @@ class NovelPage extends PureComponent {
         this.anchor?.offset === this.props.openPosition.offset) {
       this.props.onResumeReady(sceneIndex);
     }
-    if (!this.pageUnmounted && this.pendingMeasurement && this.props.onMeasuredProgress &&
-        this.anchor === this.pendingMeasurement && !this.openCommands && this.isAtAnchor()) {
-      const measured = this.getMeasuredProgress();
-      if (measured) {
-        this.pendingMeasurement = null;
-        this.props.onMeasuredProgress(sceneIndex, measured);
-      }
-    }
-    if (this.pageUnmounted || !onMeasuredProgress || !this.isMeasuredShortText() ||
-        !isTopOfPage(this.reportedPosition) || this.openCommands || !this.isPlaceSeen) return;
+    if (this.pageUnmounted || !onMeasuredProgress || !this.isPlaceSeen) return;
+    const { anchor, reportedPosition } = this;
+    const confirmedPosition = anchor && reportedPosition &&
+      anchor.block === reportedPosition.block &&
+      anchor.offset === reportedPosition.offset;
+    const isShort = this.isMeasuredShortText() && isTopOfPage(reportedPosition);
+    // This callback never modifies the content anchor. Only publish when that
+    // same committed place is confirmed, including after layout changes.
+    const needsMeasurement = (confirmedPosition && this.activeMeasurementPending) ||
+      (anchor && this.pendingMeasurement === anchor) || isShort;
+    if (!needsMeasurement || !anchor) return;
     const sample = this.getMeasuredProgress();
-    if (sample?.end) {
-      // Block layout can arrive after the last content-size event.
-      this.syncPercentPill();
+    if (sample) {
+      this.pendingMeasurement = null;
+      this.activeMeasurementPending = false;
+      this.hasEmittedMeasurement = true;
+      if (isShort) {
+        // Block layout can arrive after the last content-size event.
+        this.syncPercentPill();
+      }
       onMeasuredProgress(sceneIndex, sample);
     }
   };
+
+  queueGeometryMeasurement() {
+    if (this.props.onMeasuredProgress && this.hasEmittedMeasurement) {
+      this.activeMeasurementPending = true;
+    }
+    this.queueMeasuredPage();
+  }
 
   queueMeasuredPage() {
     if (this.measurementQueued || (!this.props.onMeasuredProgress && !this.props.onResumeReady)) return;
@@ -1625,6 +1664,10 @@ class NovelPage extends PureComponent {
         // A seek can commit its semantic target before native scroll/layout
         // acknowledges the new pixels. Never persist the previous percent.
         this.pendingMeasurement = sample ? null : position;
+        if (sample && this.props.onMeasuredProgress) {
+          this.activeMeasurementPending = false;
+          this.hasEmittedMeasurement = true;
+        }
         onPositionChange(sceneIndex, position, sample);
       }
     }
@@ -1649,6 +1692,7 @@ class NovelPage extends PureComponent {
     this.anchor = this.getCurrentPosition();
     this.reportPosition();
     this.queueAnchorUpdate();
+    this.queueMeasuredPage();
   };
 
   readScrollY(e) {
@@ -1818,8 +1862,9 @@ class NovelPage extends PureComponent {
   };
 
   handleContentSizeChange = (_w, h) => {
+    const changed = this.contentHeight !== h;
     this.contentHeight = h;
-    this.queueMeasuredPage();
+    if (changed) this.queueGeometryMeasurement();
     this.queueAnchorUpdate();
     if (!this.isModalDragging) {
       this.syncPercentPill();
@@ -1827,8 +1872,10 @@ class NovelPage extends PureComponent {
   };
 
   handleLayout = (e) => {
-    this.containerHeight = e.nativeEvent.layout.height;
-    this.queueMeasuredPage();
+    const height = e.nativeEvent.layout.height;
+    const changed = this.containerHeight !== height;
+    this.containerHeight = height;
+    if (changed) this.queueGeometryMeasurement();
     if (this.isCommandKept) {
       this.handleKeptCommand();
     }

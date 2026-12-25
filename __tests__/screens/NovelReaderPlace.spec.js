@@ -16,6 +16,8 @@ import { Provider } from 'react-redux';
 import novelSettings from '../../src/common/reducers/novelSettings';
 import novelText from '../../src/common/reducers/novelText';
 import readingProgress from '../../src/common/reducers/readingProgress';
+import readingProgressInfo from '../../src/common/reducers/readingProgressInfo';
+import { bookProgress } from '../../src/common/helpers/bookProgress';
 import readingSettings from '../../src/common/reducers/readingSettings';
 import {
   fetchNovelTextFailure,
@@ -371,6 +373,7 @@ const makeStore = ({
       novelSettings,
       novelText,
       readingProgress,
+      readingProgressInfo,
       readingSettings,
       entities: (state = { novels: { [NOVEL_ID]: { id: NOVEL_ID } } }) => state,
     }),
@@ -2182,6 +2185,31 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     const text = pagesOf('一', '二', '三', '四', '五');
     // Pages in reading order, whatever the order in the list is.
     const toIndex = (page) => (dir === RIGHT_TO_LEFT ? 4 - page : page);
+
+    test('returning to a long page updates its own whole-book percentage without another scroll', async () => {
+      const store = makeStore({ text, direction: dir });
+      const reader = openReader(store);
+      await reader.run(300);
+      await reader.drag(2500);
+      await reader.run(600);
+      const first = getSaved(store);
+      expect(first.block).toBeGreaterThan(0);
+      const info = () => store.getState().readingProgressInfo.byId[NOVEL_ID];
+      expect(info().tenths).toBeGreaterThan(0);
+
+      await reader.swipeTo(toIndex(1));
+      await reader.run(600);
+      expect(info().tenths).toBe(200);
+      await reader.swipeTo(toIndex(0));
+      await reader.run(600);
+      expect(getSaved(store)).toEqual(first);
+      const sample = reader.getPage().instance.getMeasuredProgress();
+      expect(sample).not.toBeNull();
+      const expected = bookProgress(0, 5, sample.ratio, sample.end, sample.measured);
+      expect(info()).toMatchObject(expected);
+      expect(info().tenths).toBeGreaterThan(0);
+      await reader.close();
+    });
 
     test('is kept for each page, and saved for the shown one', async () => {
       const store = makeStore({ text, direction: dir });
