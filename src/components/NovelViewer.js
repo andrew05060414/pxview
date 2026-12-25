@@ -1136,8 +1136,10 @@ class NovelPage extends PureComponent {
     // The offset that the list was told to scroll to, until a scroll event
     // confirms it.
     this.requestedScrollY = null;
-    // The offset in the last scroll event, which is all that the list knows.
+    // FlatList virtualizes around the last onScroll event it received. End
+    // events can be newer than that window, so preserve both observations.
     this.listScrollY = 0;
+    this.nativeScrollY = 0;
   }
 
   getStartState() {
@@ -1710,7 +1712,7 @@ class NovelPage extends PureComponent {
       // End-drag and end-momentum events can report a position that was
       // skipped by the throttled onScroll stream. Keep this native observation
       // separate from optimistic scrollToOffset writes.
-      this.listScrollY = contentOffset.y;
+      this.nativeScrollY = contentOffset.y;
       if (Math.abs(distance) > ANCHOR_TOLERANCE && !this.isAnchorReached) {
         // The list obeys after all, so it is worth trying again.
         this.restoreTriesLeft = ANCHOR_MAX_RETRIES;
@@ -1774,6 +1776,7 @@ class NovelPage extends PureComponent {
   handleScroll = (e) => {
     const prevScrollY = this.scrollY;
     this.readScrollY(e);
+    this.listScrollY = this.scrollY;
     if (this.anchor) {
       if (!this.isOwnScroll(e.nativeEvent, prevScrollY)) {
         this.releaseAnchor(prevScrollY);
@@ -1805,7 +1808,7 @@ class NovelPage extends PureComponent {
       // Android leaves out a scroll event that follows another one closely. So
       // the list can have moved since, but not by this finger.
       this.scrollY = contentOffset.y;
-      this.listScrollY = contentOffset.y;
+      this.nativeScrollY = contentOffset.y;
       this.isScrollUnclear = false;
     }
     this.setScrollIndicatorDragging(true);
@@ -1984,10 +1987,10 @@ class NovelPage extends PureComponent {
     // Use one native observation for both the anchor and its caption, not an
     // optimistic scrollToOffset that hasn't reached the screen yet.
     const confirmedAnchor = this.anchor && this.isAnchorReached &&
-      this.isAtAnchor() && Math.abs(this.scrollY - this.listScrollY) <= ANCHOR_TOLERANCE;
+      this.isAtAnchor() && Math.abs(this.scrollY - this.nativeScrollY) <= ANCHOR_TOLERANCE;
     // Match the canonical anchored percentage shown by the badge once native
     // confirms it. Before ACK, use only the last native coordinate.
-    const y = Math.min(scrollable, Math.max(0, confirmedAnchor ? this.scrollY : this.listScrollY));
+    const y = Math.min(scrollable, Math.max(0, confirmedAnchor ? this.scrollY : this.nativeScrollY));
     const position = confirmedAnchor ? this.anchor : findPositionAt(this.blockLayouts, y);
     if (!position) return null;
     const ratio = y / scrollable;
