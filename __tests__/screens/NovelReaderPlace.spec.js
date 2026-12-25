@@ -2011,6 +2011,9 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     const at = (pageY) => ({ nativeEvent: { pageY } });
     const ids = (id) => reader.tree.root.findAll(n => typeof n.type === 'string' && n.props.testID === id);
     const button = () => reader.tree.root.findAll(n => n.props.testID === 'novel-seek-undo' && typeof n.props.onPress === 'function')[0];
+    // The simulated onScroll stream is throttled; drag-end carries the final
+    // offset. The origin must reflect that latest native observation.
+    expect(Math.abs(page.listScrollY - reader.device.getList(reader.getPage()).scrollY)).toBeLessThanOrEqual(3);
     const before = page.getBookPercent(page.getRatio()).toFixed(1);
     await act(async () => page.props.onToggleHeader());
     const oldHandlers = reader.getPage().findByType(FlatList).props;
