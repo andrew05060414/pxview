@@ -2,6 +2,14 @@ import rootReducer from '../../src/common/reducers';
 import { BROWSING_HISTORY_ILLUSTS, BROWSING_HISTORY_NOVELS, READING_PROGRESS } from '../../src/common/constants/actionTypes';
 import { bookProgress, readBookInfo } from '../../src/common/helpers/bookProgress';
 
+// Same native boundary shim as accountSwitch.spec.js: the root reducer is
+// under test, not the react-native-offline/NetInfo native implementation.
+jest.mock('react-native-offline', () => ({
+  reducer: (state = { isConnected: true }) => state,
+  networkSaga: function* networkSaga() {},
+}));
+jest.mock('../../src/common/helpers/i18n', () => ({ getLanguage: () => 'en' }));
+
 const write = (id, at, generation = 0) => ({
   type: READING_PROGRESS.SET,
   payload: { novelId: id, page: 1, block: 7, offset: 0.3 },
