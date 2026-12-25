@@ -195,6 +195,16 @@ export class IllustList extends Component {
     this.props.onScroll?.(e);
   };
 
+  // The insets of the bars can arrive after the scroll. They move the last item
+  // without a scroll event.
+  handleExpHomeEndContentSize = () => {
+    if (this.expScrollRequestedToken &&
+        this.expScrollRequestedToken === this.props.expHomeEndProbe?.token) {
+      this.illustList?.getScrollResponder()?.scrollToEnd({ animated: false });
+      this.measureExpHomeEnd();
+    }
+  };
+
   measureExpHomeEnd = () => {
     const { expHomeEndProbe, data } = this.props;
     if (!expHomeEndProbe) return;
@@ -368,6 +378,9 @@ export class IllustList extends Component {
             ListEmptyComponent={this.renderEmpty}
             ListHeaderComponent={renderHeader}
             onScroll={expHomeEndProbe ? this.handleExpHomeEndScroll : onScroll}
+            onContentSizeChange={
+              expHomeEndProbe ? this.handleExpHomeEndContentSize : undefined
+            }
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }

@@ -124,8 +124,12 @@ class PagedFlatList extends Component {
   };
 
   handleOnContentSizeChange = (width, height) => {
+    const { onContentSizeChange } = this.props;
     this.contentHeight = height;
     this.handleOnMeasure();
+    if (onContentSizeChange) {
+      onContentSizeChange(width, height);
+    }
   };
 
   handleOnRowLayout = (index) => {

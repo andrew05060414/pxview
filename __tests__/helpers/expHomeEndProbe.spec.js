@@ -109,6 +109,21 @@ describe('EXP home-end measurement', () => {
     component.componentWillUnmount();
   });
 
+  it('scrolls and measures again when the content grows after the scroll', async () => {
+    const { component, scrollToEnd, terminal } = mountProbe('grown');
+    component.handleExpHomeEndContentSize();
+    expect(scrollToEnd).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(2000);
+    component.handleExpHomeEndScroll(scrollEvent);
+    // the inset of the tab bar of an iPad arrives late and moves the rows down
+    terminal.measureInWindow.mockImplementation((cb) => cb(0, 611, 180, 155));
+    component.handleExpHomeEndContentSize();
+    expect(scrollToEnd).toHaveBeenCalledTimes(2);
+    await drainWrites();
+    expect(lastReport().terminal.y).toBe(611);
+    component.componentWillUnmount();
+  });
+
   it('rejects an asynchronous geometry result after the viewport disappears', async () => {
     const { component, terminal } = mountProbe('late');
     jest.advanceTimersByTime(2000);
