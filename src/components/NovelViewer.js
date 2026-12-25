@@ -636,7 +636,8 @@ class PercentPill extends PureComponent {
   };
 
   render() {
-    const { menuOpen, sliderSide, onToggleHeader } = this.props;
+    const { menuOpen, sliderSide, onToggleHeader, i18n } = this.props;
+    const isActive = Boolean(onToggleHeader);
     const { visible, pct } = this.state;
     if (!visible) {
       return null;
@@ -651,13 +652,18 @@ class PercentPill extends PureComponent {
       <View
         testID="novel-progress-label"
         pointerEvents="none"
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={pct + '%'}
-        accessibilityActions={[{ name: 'activate' }]}
-        onAccessibilityAction={({ nativeEvent }) => {
-          if (nativeEvent.actionName === 'activate') onToggleHeader?.();
-        }}
+        accessible={isActive}
+        accessibilityElementsHidden={!isActive}
+        importantForAccessibility={isActive ? 'yes' : 'no-hide-descendants'}
+        accessibilityRole={isActive ? 'button' : undefined}
+        accessibilityLabel={[i18n?.novelReadingProgress, pct + '%'].filter(Boolean).join(': ')}
+        accessibilityActions={isActive ? [{
+          name: 'activate',
+          label: menuOpen ? i18n?.novelHideReadingMenu : i18n?.novelShowReadingMenu,
+        }] : undefined}
+        onAccessibilityAction={isActive ? ({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'activate') onToggleHeader();
+        } : undefined}
         style={[styles.percentPill, pos]}
       >
         <Text style={styles.percentPillText}>{pct}%</Text>
@@ -1944,15 +1950,24 @@ class NovelPage extends PureComponent {
     const trackH = this.getModalTrackHeight();
     const side = this.getSliderSide();
     const insets = this.context || {};
+    const pageRatio = Math.min(1, Math.max(0, modalThumbTop / (trackH - MODAL_THUMB_H)));
+    const pagePct = Math.round(100 * pageRatio);
+    const bookPct = this.getBookPercent(pageRatio).toFixed(1);
     return (
       <View
         testID="novel-progress-slider"
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel={i18n?.readingSettingsSliderSide}
-        accessibilityHint={i18n?.novelExitNavigation}
+        accessibilityLabel={i18n?.novelPagePosition}
+        accessibilityHint={i18n?.novelAdjustPagePosition}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        accessibilityValue={{ min: 0, max: 100, now: Math.round(this.getBookPercent(modalThumbTop / (trackH - MODAL_THUMB_H))) }}
+        accessibilityValue={{
+          min: 0,
+          max: 100,
+          now: pagePct,
+          text: [i18n?.novelPagePosition, pagePct + '%', i18n?.novelReadingProgress, bookPct + '%']
+            .filter(Boolean).join(' '),
+        }}
         onAccessibilityAction={this.handleSliderAccessibilityAction}
         style={{
           position: 'absolute', width: 48, height: trackH, top: 100 + (insets.top || 0),
@@ -2075,6 +2090,7 @@ class NovelPage extends PureComponent {
         <PercentPill
           ref={this.pillRef}
           menuOpen={this.props.menuOpen}
+          i18n={this.props.i18n}
           sliderSide={this.getSliderSide()}
           onToggleHeader={this.props.onToggleHeader}
         />

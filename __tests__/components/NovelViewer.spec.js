@@ -1105,7 +1105,7 @@ describe('NovelViewer inline images', () => {
     act(() => instance.unmount());
   });
 
-  it('shows the hint for closing the navigation slider in the app language', async () => {
+  it('shows a fixed pass-through badge and a localized page slider only in the active menu', async () => {
     const { FlatList, StyleSheet } = require('react-native');
     let instance;
     await act(async () => {
@@ -1121,7 +1121,14 @@ describe('NovelViewer inline images', () => {
           lineHeight={1.6}
           onIndexChange={() => {}}
           onPressPageLink={() => {}}
-          i18n={{ novelExitNavigation: 'Tap to exit navigation' }}
+          onToggleHeader={jest.fn()}
+          i18n={{
+            novelAdjustPagePosition: 'Adjust this page',
+            novelShowReadingMenu: 'Show menu',
+            novelHideReadingMenu: 'Hide menu',
+            novelReadingProgress: 'Book progress',
+            novelPagePosition: 'Page position',
+          }}
         />,
       );
       await flushPromises();
@@ -1134,13 +1141,19 @@ describe('NovelViewer inline images', () => {
     });
     const host = (id) => instance.root.findAll(n => typeof n.type === 'string' && n.props.testID === id);
     expect(host('novel-progress-slider')).toHaveLength(0);
-    expect(host('novel-progress-label')[0].props.pointerEvents).toBe('none');
+    const badge = host('novel-progress-label')[0];
+    expect(badge.props.pointerEvents).toBe('none');
+    expect(badge.props.accessibilityActions).toEqual([{ name: 'activate', label: 'Show menu' }]);
+    act(() => badge.props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
+    expect(instance.root.findByType(NovelViewer).props.onToggleHeader).toHaveBeenCalledTimes(1);
     expect(StyleSheet.flatten(host('novel-progress-label')[0].props.style).right).toBe(14);
     const oldProps = instance.root.findByType(NovelViewer).props;
     act(() => instance.update(<NovelViewer {...oldProps} menuOpen />));
     const [rail] = host('novel-progress-slider');
     expect(rail.props.accessibilityRole).toBe('adjustable');
-    expect(rail.props.accessibilityHint).toBe('Tap to exit navigation');
+    expect(rail.props.accessibilityHint).toBe('Adjust this page');
+    expect(rail.props.accessibilityValue).toMatchObject({ min: 0, max: 100, now: 0 });
+    expect(host('novel-progress-label')[0].props.accessibilityActions[0].label).toBe('Hide menu');
     expect(StyleSheet.flatten(rail.props.style).left).toBe(0);
     expect(rail.props.onResponderTerminate).toBe(rail.props.onResponderRelease);
     expect(host('novel-progress-label')).toHaveLength(1);
@@ -1171,6 +1184,25 @@ describe('NovelViewer inline images', () => {
     expect(onToggleHeader).not.toHaveBeenCalled();
     const label = tree.root.find(n => typeof n.type === 'string' && n.props.testID === 'novel-progress-label');
     expect(label.props.accessibilityLabel).toBe('66.7%');
+    const active = tree.root.findByType(NovelViewer).instance;
+    const other = active.renderScene({ route: active.state.routes[1] });
+    expect(other.props.menuOpen).toBe(false);
+    expect(other.props.onToggleHeader).toBeUndefined();
+    const rail = tree.root.find(n => typeof n.type === 'string' && n.props.testID === 'novel-progress-slider');
+    expect(rail.props.accessibilityValue).toMatchObject({ min: 0, max: 100, now: 0 });
+    expect(rail.props.accessibilityValue.text).toContain('66.7%');
+    act(() => {
+      list.props.onScroll({ nativeEvent: { contentOffset: { y: 500 } } });
+    });
+    expect(rail.props.accessibilityValue.now).toBe(50);
+    expect(rail.props.accessibilityValue.text).toContain('83.3%');
+    const page = tree.root.find(n => n.instance && typeof n.instance.getModalTrackHeight === 'function').instance;
+    const priorRef = page.listRef.current;
+    page.listRef.current = { scrollToOffset: jest.fn() };
+    act(() => rail.props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+    expect(rail.props.accessibilityValue.now).toBe(55);
+    expect(rail.props.accessibilityValue.text).toContain('85.0%');
+    page.listRef.current = priorRef;
     act(() => tree.unmount());
   });
 
