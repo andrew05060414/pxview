@@ -123,6 +123,7 @@
   "novelCollection": "Novel Collection",
   "novelExitNavigation": "Tap to exit navigation",
   "novelReadingProgress": "Reading progress",
+  "novelReturnToPercent": "Return to {0}%",
   "novelPagePosition": "Page position",
   "novelAdjustPagePosition": "Adjusts the position within this page.",
   "novelShowReadingMenu": "Show reading menu",

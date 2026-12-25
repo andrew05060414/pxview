@@ -184,6 +184,13 @@ class NovelReader extends Component {
     this.hintTimer = setTimeout(() => this.setState({ resumeHint: false }), 3000);
   };
 
+  handleSeekStart = () => {
+    if (this.generation !== this.props.progressGeneration) return;
+    clearTimeout(this.hintTimer);
+    this.canShowResume = false;
+    if (this.state.resumeHint) this.setState({ resumeHint: false });
+  };
+
   handleRestart = () => {
     if (this.generation !== this.props.progressGeneration) return;
     clearTimeout(this.hintTimer);
@@ -459,6 +466,7 @@ class NovelReader extends Component {
             onPositionChange={this.positionCallback}
             onMeasuredProgress={this.measurementCallback}
             onResumeReady={this.handleResumeReady}
+            onSeekStart={this.handleSeekStart}
             fontSize={fontSize}
             lineHeight={lineHeight}
             windowWidth={this.props.windowWidth}

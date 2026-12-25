@@ -8,6 +8,7 @@ import {
   Platform,
   Animated,
   AppState,
+  Pressable,
   ScrollView,
 } from 'react-native';
 import HtmlView from 'react-native-htmlview';
@@ -594,14 +595,20 @@ const NovelPageContext = React.createContext(null);
 class NovelBlockCell extends PureComponent {
   static contextType = NovelPageContext;
 
+  constructor(props, context) {
+    super(props, context);
+    // Keep the originating native list context even if the parent list resets.
+    this.listContext = context;
+  }
+
   componentWillUnmount() {
-    this.context.handleBlockUnmount(this.props.index);
+    this.listContext.handleBlockUnmount(this.props.index);
   }
 
   handleLayout = (e) => {
     const { index, onLayout } = this.props;
     onLayout(e);
-    this.context.handleBlockLayout(index, e.nativeEvent.layout);
+    this.listContext.handleBlockLayout(index, e.nativeEvent.layout);
   };
 
   render() {
@@ -640,7 +647,7 @@ class PercentPill extends PureComponent {
     const { menuOpen, sliderSide, onToggleHeader, i18n } = this.props;
     const isActive = Boolean(onToggleHeader);
     const { visible, pct } = this.state;
-    if (!visible) {
+    if (!visible || this.props.hidden) {
       return null;
     }
     const side = menuOpen && sliderSide === 'left' ? 'left' : 'right';
@@ -876,10 +883,27 @@ class NovelPage extends PureComponent {
   }
 
   componentDidUpdate(prevProps) {
+    const seekContextChanged =
+      (!this.props.menuOpen && prevProps.menuOpen) ||
+      this.props.blocks !== prevProps.blocks ||
+      this.props.rightToLeft !== prevProps.rightToLeft ||
+      this.props.pageCount !== prevProps.pageCount ||
+      this.props.sliderSide !== prevProps.sliderSide ||
+      this.props.openPosition !== prevProps.openPosition ||
+      this.props.fontSize !== prevProps.fontSize ||
+      this.props.lineHeight !== prevProps.lineHeight ||
+      this.props.maxWidth !== prevProps.maxWidth ||
+      this.props.windowHeight !== prevProps.windowHeight;
+    if (this.props.blocks !== prevProps.blocks || this.props.openPosition !== prevProps.openPosition) {
+      this.seekEpoch = {};
+    }
+    if (seekContextChanged) {
+      this.clearSeekHistory();
+      if (this.isModalDragging) this.handleModalRelease();
+    }
     if (this.props.menuOpen !== prevProps.menuOpen ||
         this.props.rightToLeft !== prevProps.rightToLeft ||
         this.props.pageCount !== prevProps.pageCount) {
-      if (!this.props.menuOpen && this.isModalDragging) this.handleModalRelease();
       this.syncPercentPill();
     }
     if (this.props.onMeasuredProgress && !prevProps.onMeasuredProgress) this.queueMeasuredPage();
@@ -928,6 +952,9 @@ class NovelPage extends PureComponent {
 
   componentWillUnmount() {
     this.pageUnmounted = true;
+    this.seekOrigin = null;
+    this.seekUndo = null;
+    this.listLifetime = null;
     this.reportPosition();
     this.appStateSubscription.remove();
     this.clearTimers();
@@ -1036,6 +1063,22 @@ class NovelPage extends PureComponent {
   // --- Reading place ---
   // For a list that is about to be mounted, and is to open at `position`.
   startList(position) {
+    // Detached native lists, old index retries, and their late scroll/ACK events
+    // must never act on the replacement list.
+    this.listLifetime = {};
+    this.isAnchorUpdateQueued = false;
+    this.measurementQueued = false;
+    this.seekEpoch = {};
+    this.listEventProps = null;
+    const lifetime = this.listLifetime;
+    this.cellContext = {
+      handleBlockUnmount: (index) => {
+        if (lifetime === this.listLifetime) this.handleBlockUnmount(index);
+      },
+      handleBlockLayout: (index, layout) => {
+        if (lifetime === this.listLifetime) this.handleBlockLayout(index, layout);
+      },
+    };
     this.scrollY = 0;
     this.pendingMeasurement = null;
     this.contentHeight = 0;
@@ -1105,7 +1148,9 @@ class NovelPage extends PureComponent {
     this.reportPosition();
     this.clearTimers();
     this.setScrollIndicatorDragging(false);
+    const pending = this.pendingMeasurement === this.reportedPosition;
     this.startList(this.reportedPosition);
+    if (pending) this.pendingMeasurement = this.anchor;
     this.setState(
       ({ listKey }) => ({ listKey: listKey + 1, ...this.getStartState() }),
       () => this.startRestoreTimer(),
@@ -1132,6 +1177,8 @@ class NovelPage extends PureComponent {
 
   handleAppStateChange = (nextAppState) => {
     if (nextAppState !== 'active') {
+      this.clearSeekHistory();
+      if (this.isModalDragging) this.handleModalRelease();
       this.reportPosition();
     }
   };
@@ -1155,8 +1202,10 @@ class NovelPage extends PureComponent {
     if (!this.anchor || this.isAnchorUpdateQueued) {
       return;
     }
+    const lifetime = this.listLifetime;
     this.isAnchorUpdateQueued = true;
     Promise.resolve().then(() => {
+      if (this.listLifetime !== lifetime) return;
       this.isAnchorUpdateQueued = false;
       this.keepAnchor();
     });
@@ -1549,7 +1598,10 @@ class NovelPage extends PureComponent {
   queueMeasuredPage() {
     if (this.measurementQueued || (!this.props.onMeasuredProgress && !this.props.onResumeReady)) return;
     this.measurementQueued = true;
-    Promise.resolve().then(this.reportMeasuredPage);
+    const lifetime = this.listLifetime;
+    Promise.resolve().then(() => {
+      if (this.listLifetime === lifetime) this.reportMeasuredPage();
+    });
   }
 
   reportPosition() {
@@ -1697,7 +1749,11 @@ class NovelPage extends PureComponent {
   handleScrollBeginDrag = (e) => {
     const { contentOffset } = (e && e.nativeEvent) || {};
     this.touchStartTime = 0;
-    if (this.props.menuOpen) this.props.onHideMenu?.();
+    this.seekEpoch = {};
+    if (this.props.menuOpen) {
+      this.clearSeekHistory();
+      this.props.onHideMenu?.();
+    }
     if (contentOffset) {
       // Android leaves out a scroll event that follows another one closely. So
       // the list can have moved since, but not by this finger.
@@ -1823,7 +1879,12 @@ class NovelPage extends PureComponent {
       ) - (this.isIndexScrollShifted ? 1 : 0),
     );
     this.listRef.current.scrollToOffset({ offset, animated: false });
+    const list = this.listRef.current;
+    const seekEpoch = this.seekEpoch;
+    const lifetime = this.listLifetime;
     setTimeout(() => {
+      // The same block can be a different seek, or belong to a new list.
+      if (this.listLifetime !== lifetime || this.listRef.current !== list || this.seekEpoch !== seekEpoch) return;
       // Not after the slider or the reader moved on.
       const target = this.modalTarget || this.anchor;
       if (this.listRef.current && target && target.block === info.index) {
@@ -1860,7 +1921,30 @@ class NovelPage extends PureComponent {
     return ratio * Math.max(0, trackH - MODAL_THUMB_H);
   }
 
+  clearSeekHistory() {
+    this.seekOrigin = null;
+    this.seekUndo = null;
+    if (this.state.seekUndo) this.setState({ seekUndo: null });
+  }
+
+  captureSeekOrigin() {
+    const scrollable = this.getScrollable();
+    if (!scrollable) return null;
+    // Use one native observation for both the anchor and its caption, not an
+    // optimistic scrollToOffset that hasn't reached the screen yet.
+    const y = Math.min(scrollable, Math.max(0, this.listScrollY));
+    const position = this.anchor && this.isAtAnchor() && this.scrollY === this.listScrollY
+      ? this.anchor : findPositionAt(this.blockLayouts, y);
+    if (!position) return null;
+    const ratio = y / scrollable;
+    return { position, ratio, pct: this.getBookPercent(ratio).toFixed(1) };
+  }
+
   handleModalGrant = (e) => {
+    this.props.onSeekStart?.();
+    this.clearSeekHistory();
+    this.seekEpoch = {};
+    this.seekOrigin = this.captureSeekOrigin();
     this.isModalDragging = true;
     this.hasMomentum = false;
     this.modalTarget = null;
@@ -1876,6 +1960,7 @@ class NovelPage extends PureComponent {
       });
     }
     this.modalDragStartThumbTop = currentThumbTop;
+    this.modalLastThumbTop = currentThumbTop;
     this.modalDragStartY = e.nativeEvent.pageY;
   };
 
@@ -1893,6 +1978,7 @@ class NovelPage extends PureComponent {
     );
     const targetRatio = nextThumbTop / maxTop;
     const targetOffset = targetRatio * scrollable;
+    this.seekEpoch = {};
     if (
       Math.abs(nextThumbTop - this.modalDragStartThumbTop) > ANCHOR_TOLERANCE
     ) {
@@ -1941,6 +2027,7 @@ class NovelPage extends PureComponent {
         });
       }
     }
+    this.modalLastThumbTop = nextThumbTop;
     this.syncPercentPill(targetRatio);
     this.setState({ modalThumbTop: nextThumbTop });
   };
@@ -1960,9 +2047,35 @@ class NovelPage extends PureComponent {
   }
 
   handleModalRelease = () => {
+    if (!this.isModalDragging) return;
+    const changed = this.modalTarget && Math.abs(this.modalLastThumbTop - this.modalDragStartThumbTop) > ANCHOR_TOLERANCE;
+    this.seekUndo = this.props.menuOpen && changed ? this.seekOrigin : null;
+    this.seekOrigin = null;
     this.handleModalSettled();
-    this.setState({ modalDragging: false });
+    this.setState({ modalDragging: false, seekUndo: this.seekUndo });
     this.syncPercentPill();
+  };
+
+  returnToSeekOrigin = (origin) => {
+    if (!this.props.menuOpen || this.isModalDragging || !origin || origin !== this.seekUndo) return;
+    this.clearSeekHistory();
+    // Reuse the existing place-based restore path on a fresh FlatList; don't
+    // send competing offset commands to a list still processing the old seek.
+    this.clearTimers();
+    this.setScrollIndicatorDragging(false);
+    this.modalTarget = null;
+    this.anchor = origin.position;
+    this.partRead = null;
+    this.isAnchorReached = false; // Force semantic-only write before new native ACK.
+    this.reportPosition();
+    this.startList(origin.position);
+    // startList consumes the semantic anchor; measured percent must be from
+    // the replacement list, not the one still displaying the sought place.
+    this.pendingMeasurement = this.anchor;
+    this.setState(({ listKey }) => ({
+      listKey: listKey + 1, canSeek: false, modalDragging: false,
+      modalThumbTop: 0, seekUndo: null, ...this.getStartState(),
+    }), () => this.startRestoreTimer());
   };
 
   getSliderSide() {
@@ -2029,7 +2142,10 @@ class NovelPage extends PureComponent {
     const pageRatio = Math.min(1, Math.max(0, modalThumbTop / (trackH - MODAL_THUMB_H)));
     const pagePct = Math.round(100 * pageRatio);
     const bookPct = this.getBookPercent(pageRatio).toFixed(1);
+    const undo = this.state.seekUndo === this.seekUndo ? this.seekUndo : null;
+    const undoLabel = undo && (i18n?.novelReturnToPercent || 'Return to {0}%').replace('{0}', undo.pct);
     return (
+      <>
       <View
         testID="novel-progress-slider"
         accessible
@@ -2073,6 +2189,7 @@ class NovelPage extends PureComponent {
               height: MODAL_THUMB_H,
               backgroundColor: modalDragging ? '#e0f0ff' : '#ffffff',
               borderRadius: 14,
+              transform: [{ scale: modalDragging ? 1.12 : 1 }],
               elevation: 6,
               shadowColor: '#000',
               shadowOffset: { width: 0, height: 4 },
@@ -2082,6 +2199,28 @@ class NovelPage extends PureComponent {
           />
         </View>
       </View>
+      {modalDragging && (
+        <View testID="novel-seek-feedback" pointerEvents="none" accessible={false}
+          accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          style={[styles.percentPill, {
+            top: 100 + (insets.top || 0) + modalThumbTop + MODAL_THUMB_H / 2 - 12,
+            [side]: 50 + (insets[side] || 0), backgroundColor: '#333',
+          }]}>
+          <Text style={styles.percentPillText}>{bookPct}%</Text>
+        </View>
+      )}
+      {!modalDragging && undo && (
+        <Pressable testID="novel-seek-undo" accessibilityRole="button" accessibilityLabel={undoLabel}
+          onPress={() => this.returnToSeekOrigin(undo)}
+          style={{
+            position: 'absolute', alignSelf: 'center', bottom: 48 + (insets.bottom || 0),
+            minHeight: 44, paddingHorizontal: 16, justifyContent: 'center',
+            borderRadius: 22, backgroundColor: '#333', zIndex: 81,
+          }}>
+          <Text style={{ color: '#fff' }}>{undoLabel}</Text>
+        </Pressable>
+      )}
+      </>
     );
   }
 
@@ -2106,10 +2245,37 @@ class NovelPage extends PureComponent {
 
   render() {
     return (
-      <NovelPageContext.Provider value={this}>
+      <NovelPageContext.Provider value={this.cellContext}>
         {this.renderPage()}
       </NovelPageContext.Provider>
     );
+  }
+
+  getListEventProps() {
+    if (this.listEventProps) return this.listEventProps;
+    const lifetime = this.listLifetime;
+    const handlers = {
+      onScroll: this.handleScroll,
+      onScrollBeginDrag: this.handleScrollBeginDrag,
+      onScrollEndDrag: this.handleScrollEndDrag,
+      onMomentumScrollBegin: this.handleMomentumScrollBegin,
+      onMomentumScrollEnd: this.handleMomentumScrollEnd,
+      onScrollToTop: this.handleScrollToTop,
+      onContentSizeChange: this.handleContentSizeChange,
+      onLayout: this.handleLayout,
+      onTouchStart: this.handleTouchStart,
+      onTouchEnd: this.handleTouchEnd,
+      onScrollToIndexFailed: this.handleScrollToIndexFailed,
+    };
+    const guarded = {};
+    Object.keys(handlers).forEach((name) => {
+      guarded[name] = (...args) => {
+        if (lifetime === this.listLifetime) return handlers[name](...args);
+        return undefined;
+      };
+    });
+    this.listEventProps = guarded;
+    return guarded;
   }
 
   renderPage() {
@@ -2130,17 +2296,7 @@ class NovelPage extends PureComponent {
           keyExtractor={this.keyExtractor}
           ListFooterComponent={BottomInset}
           scrollEventThrottle={64}
-          onScroll={this.handleScroll}
-          onScrollBeginDrag={this.handleScrollBeginDrag}
-          onScrollEndDrag={this.handleScrollEndDrag}
-          onMomentumScrollBegin={this.handleMomentumScrollBegin}
-          onMomentumScrollEnd={this.handleMomentumScrollEnd}
-          onScrollToTop={this.handleScrollToTop}
-          onContentSizeChange={this.handleContentSizeChange}
-          onLayout={this.handleLayout}
-          onTouchStart={this.handleTouchStart}
-          onTouchEnd={this.handleTouchEnd}
-          onScrollToIndexFailed={this.handleScrollToIndexFailed}
+          {...this.getListEventProps()}
           initialNumToRender={numToRender}
           maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={isRestoring ? 0 : 50}
@@ -2165,6 +2321,7 @@ class NovelPage extends PureComponent {
 
         <PercentPill
           ref={this.pillRef}
+          hidden={this.state.modalDragging && this.props.menuOpen}
           menuOpen={this.props.menuOpen}
           i18n={this.props.i18n}
           sliderSide={this.getSliderSide()}
@@ -2468,6 +2625,7 @@ class NovelViewer extends Component {
         onPositionChange={onPositionChange}
         onMeasuredProgress={this.props.index === sceneIndex ? this.props.onMeasuredProgress : undefined}
         onResumeReady={this.props.index === sceneIndex ? this.props.onResumeReady : undefined}
+        onSeekStart={this.props.index === sceneIndex ? this.props.onSeekStart : undefined}
         afterScrollCommands={this.afterScrollCommands}
         fontSize={fontSize}
         lineHeight={lineHeight}

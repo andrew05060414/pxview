@@ -123,6 +123,7 @@
   "novelCollection": "小説コレクション",
   "novelExitNavigation": "タップしてナビゲーションを終了",
   "novelReadingProgress": "読書の進捗",
+  "novelReturnToPercent": "{0}% に戻る",
   "novelPagePosition": "ページ内の位置",
   "novelAdjustPagePosition": "このページ内の位置を調整します。",
   "novelShowReadingMenu": "読書メニューを表示",

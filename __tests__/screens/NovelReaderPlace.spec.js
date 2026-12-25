@@ -2000,6 +2000,67 @@ describe.each(['android', 'ios'])('place in a novel on %s', (os) => {
     );
   });
 
+  test('drag feedback and one-shot undo return to the original block despite a late native event', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = await readOn(store);
+    const origin = reader.getPlace();
+    const page = reader.getPage().instance;
+    const at = (pageY) => ({ nativeEvent: { pageY } });
+    const ids = (id) => reader.tree.root.findAll(n => typeof n.type === 'string' && n.props.testID === id);
+    const button = () => reader.tree.root.findAll(n => n.props.testID === 'novel-seek-undo' && typeof n.props.onPress === 'function')[0];
+    const before = page.getBookPercent(page.getRatio()).toFixed(1);
+    await act(async () => page.props.onToggleHeader());
+    const oldHandlers = reader.getPage().findByType(FlatList).props;
+    await act(async () => page.handleModalGrant(at(0)));
+    await act(async () => page.handleModalMove(at(140)));
+    expect(ids('novel-seek-feedback')).toHaveLength(1);
+    expect(ids('novel-progress-label')).toHaveLength(0);
+    expect(ids('novel-seek-feedback')[0].props.pointerEvents).toBe('none');
+    await act(async () => page.handleModalRelease());
+    expect(ids('novel-seek-feedback')).toHaveLength(0);
+    expect(ids('novel-progress-label')).toHaveLength(1);
+    const undo = button();
+    expect(undo.props.accessibilityRole).toBe('button');
+    expect(undo.props.accessibilityLabel).toContain(before + '%');
+    const press = undo.props.onPress;
+    await act(async () => { press(); press(); });
+    const newList = reader.getPage().findByType(FlatList);
+    expect(newList.props.onScroll).not.toBe(oldHandlers.onScroll);
+    await act(async () => oldHandlers.onScroll({ nativeEvent: { contentOffset: { y: 1 } } }));
+    await reader.run(3000);
+    expect(button()).toBeUndefined();
+    expectSamePlace(reader.getPlace(), origin);
+    expectSaved(store, origin);
+    const saved = { ...getSaved(store) };
+    await act(async () => { press(); oldHandlers.onScroll({ nativeEvent: { contentOffset: { y: 9999 } } }); });
+    await reader.run(500);
+    expect(getSaved(store)).toEqual(saved);
+    await reader.close();
+  });
+
+  test('tap, round trip and a stale undo after closing the menu never jump', async () => {
+    const store = makeStore({ text: LONG_PAGE });
+    const reader = await readOn(store);
+    const page = reader.getPage().instance;
+    const at = (pageY) => ({ nativeEvent: { pageY } });
+    const button = () => reader.tree.root.findAll(n => n.props.testID === 'novel-seek-undo' && typeof n.props.onPress === 'function')[0];
+    await act(async () => page.props.onToggleHeader());
+    await act(async () => { page.handleModalGrant(at(0)); page.handleModalMove(at(0)); page.handleModalRelease(); });
+    expect(button()).toBeUndefined();
+    await act(async () => { page.handleModalGrant(at(0)); page.handleModalMove(at(100)); page.handleModalMove(at(0)); page.handleModalRelease(); });
+    expect(button()).toBeUndefined();
+    await reader.run(300);
+    await act(async () => { page.handleModalGrant(at(0)); page.handleModalMove(at(100)); page.handleModalRelease(); });
+    const stale = button().props.onPress;
+    const beforeKey = page.state.listKey;
+    await act(async () => page.props.onToggleHeader());
+    await act(async () => page.props.onToggleHeader());
+    expect(button()).toBeUndefined();
+    await act(async () => stale());
+    expect(page.state.listKey).toBe(beforeKey);
+    await reader.close();
+  });
+
   test('is reached step by step in a very long novel', async () => {
     const text = makeText(300000);
     const progress = { [NOVEL_ID]: { page: 0, block: 180, offset: 0.7 } };

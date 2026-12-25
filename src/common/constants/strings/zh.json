@@ -123,6 +123,7 @@
   "novelCollection": "小说收藏",
   "novelExitNavigation": "点击退出导航",
   "novelReadingProgress": "阅读进度",
+  "novelReturnToPercent": "回到 {0}%",
   "novelPagePosition": "本页位置",
   "novelAdjustPagePosition": "调整本页内的位置。",
   "novelShowReadingMenu": "展开阅读菜单",
