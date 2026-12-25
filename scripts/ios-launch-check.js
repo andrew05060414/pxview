@@ -45,14 +45,23 @@ const pickSimulator = ({ runtimes = [] }, sdkVersion, wantedDevice) => {
     const hasDynamicIsland = number >= 15 || (number === '14' && model);
     return [hasDynamicIsland ? 1 : 0, Number(number), model ? 1 : 0];
   };
+  // "iPad" is any iPad: the newest Pro with 11 inches, if there is one.
+  const isAnyIPad = wantedDevice === 'iPad';
+  const iPadScore = ({ name }) => [
+    Number(/^iPad Pro.*11-inch/.test(name)),
+    Number((/\(M(\d+)\)/.exec(name) || [])[1] || 0),
+  ];
+  const wanted = isAnyIPad
+    ? [(name) => name.startsWith('iPad')]
+    : [(name) => name === wantedDevice];
   const choices = wantedDevice
-    ? [(name) => name === wantedDevice]
+    ? wanted
     : [(name) => /^iPhone \d/.test(name), (name) => name.startsWith('iPhone')];
   for (const isWanted of choices) {
     for (const runtime of candidates) {
       const [device] = (runtime.supportedDeviceTypes || [])
         .filter(({ name }) => isWanted(name))
-        .sort(byScore(deviceScore));
+        .sort(byScore(isAnyIPad ? iPadScore : deviceScore));
       if (device) return `${device.identifier} ${runtime.identifier}`;
     }
   }
@@ -88,7 +97,7 @@ const summarizeCrash = (ips) => {
 // The marker is written by the EXP app after measuring native views in window
 // coordinates, not by the launcher. A strict fresh nonce and exact fixture
 // last item prevent the previous route or a shorter list from passing.
-const checkHomeEnd = (report, nonce) => {
+const checkHomeEnd = (report, nonce, { requireLandscape = false } = {}) => {
   if (!report || typeof report !== 'object' || !nonce ||
       report.token !== nonce) {
     return 'missing or stale home_end marker';
@@ -107,6 +116,9 @@ const checkHomeEnd = (report, nonce) => {
       (glass && safeBottom <= 0) || safeBottom >= viewport.height) {
     return 'missing or invalid native geometry / safe area';
   }
+  if (requireLandscape && viewport.width <= viewport.height) {
+    return 'home_end viewport is not landscape';
+  }
   const tolerance = 1;
   if (scrollY <= tolerance || contentHeight <= layoutHeight + tolerance ||
       Math.abs(layoutHeight - viewport.height) > tolerance) {
@@ -123,13 +135,19 @@ const checkHomeEnd = (report, nonce) => {
 };
 
 if (require.main === module) {
-  const [command, file, sdkVersion = ''] = process.argv.slice(2);
+  const [command, file, sdkVersion = '', orientation = ''] = process.argv.slice(2);
   if (command === 'check-home-end') {
+    if (orientation && orientation !== '--landscape') {
+      console.error(`unknown check-home-end flag: ${orientation}`);
+      process.exit(1);
+    }
     try {
       const stat = fs.lstatSync(file);
       if (!stat.isFile() || stat.size > 4096) throw new Error();
       const report = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const error = checkHomeEnd(report, sdkVersion);
+      const error = checkHomeEnd(report, sdkVersion, {
+        requireLandscape: orientation === '--landscape',
+      });
       if (error) {
         console.error(error);
         process.exit(1);

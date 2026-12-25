@@ -137,6 +137,8 @@ test.each([
   ['home', 'Main/Recommended'],
   ['home_end', 'Main/Recommended'],
   ['trending', 'Main/Trending'],
+  ['ranking_preview', 'Main/RankingPreview'],
+  ['new_works', 'Main/NewWorks'],
   ['my_page', 'Main/MyPageTab'],
   ['search', 'SearchResult'],
   ['detail', 'Detail'],

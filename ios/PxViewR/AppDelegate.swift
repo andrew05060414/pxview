@@ -105,6 +105,36 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
   }
 }
 
+// Since iOS 27 an iPad ignores UIRequiresFullScreen, and the app can be in a
+// smaller window. Its close button lies on the top left corner, on top of our
+// back button, but is not part of the safe area. Only the window knows it.
+class AppWindow: UIWindow {
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    keepClearOfWindowControls()
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    keepClearOfWindowControls()
+  }
+
+  private func keepClearOfWindowControls() {
+    guard
+      #available(iOS 26.0, *),
+      traitCollection.userInterfaceIdiom == .pad,
+      let rootViewController
+    else {
+      return
+    }
+    let clear = edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
+    let top = max(0, clear - safeAreaInsets.top)
+    if rootViewController.additionalSafeAreaInsets.top != top {
+      rootViewController.additionalSafeAreaInsets.top = top
+    }
+  }
+}
+
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
 
@@ -128,7 +158,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       mergedLaunchOptions[.url] = firstUrl
     }
 
-    let window = UIWindow(windowScene: windowScene)
+    let window = AppWindow(windowScene: windowScene)
     self.window = window
     appDelegate.window = window
 

@@ -332,6 +332,14 @@ export const setupExpMockEnvironment = (store, screenTarget) => {
       illusts: mockFeed,
       next_url: null,
     });
+    pixiv.novelRanking = async () => ({
+      novels: [mockNovel],
+      next_url: null,
+    });
+    pixiv.illustFollow = async () => ({
+      illusts: mockFeed,
+      next_url: null,
+    });
     pixiv.userBookmarksIllust = async () => ({
       illusts: [mockIllust],
       next_url: null,
@@ -377,6 +385,12 @@ export const navigateToTestScreen = (navigation, target) => {
       break;
     case 'trending':
       navigation.navigate(SCREENS.Main, { screen: SCREENS.Trending });
+      break;
+    case 'ranking_preview':
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.RankingPreview });
+      break;
+    case 'new_works':
+      navigation.navigate(SCREENS.Main, { screen: SCREENS.NewWorks });
       break;
     case 'my_page':
       navigation.navigate(SCREENS.Main, { screen: SCREENS.MyPageTab });
