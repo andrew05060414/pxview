@@ -20,6 +20,12 @@ import {
 } from '../helpers/searchOptions';
 import takeLatestPerList from './takeLatestPerList';
 
+// An explicit false must reach the API to turn these default-on options off.
+const EXPLICIT_FALSE_KEYS = [
+  'merge_plain_keyword_results',
+  'include_translated_tag_results',
+];
+
 export function* handleFetchSearchNovels(action) {
   const entityRequest = yield select(getEntityRequestContext);
   const { navigationStateKey, word, options, nextUrl } = action.payload;
@@ -37,7 +43,11 @@ export function* handleFetchSearchNovels(action) {
       let finalOptions;
       if (options) {
         finalOptions = Object.keys(options)
-          .filter((key) => options[key] && key !== 'period')
+          .filter(
+            (key) =>
+              (options[key] || EXPLICIT_FALSE_KEYS.includes(key)) &&
+              key !== 'period',
+          )
           .reduce((prev, key) => {
             prev[key] = options[key];
             return prev;
