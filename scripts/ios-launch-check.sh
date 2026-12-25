@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Checks that a Release simulator build really runs on an iPhone.
+# Checks that a Release simulator build really runs on an iPhone or iPad.
 #
 #   scripts/ios-launch-check.sh path/to/PxViewR.app [output-dir]
 #
@@ -11,8 +11,10 @@
 # app's log, crash reports and summary.txt end up in a new folder run-* in
 # output-dir, so that nothing of an earlier run can pass for a result.
 #
-# PXVIEW_IOS_SIMULATOR="iPhone 15" (or an available iPad) picks another
-# device type. The default automated coverage remains an iPhone.
+# PXVIEW_IOS_SIMULATOR="iPhone 15" picks another device type, and "iPad" the
+# newest iPad there is. Without it, it is an iPhone.
+# PXVIEW_IOS_LANDSCAPE=1 opens the test screens in landscape, on an iPad only:
+# simctl cannot turn a simulator, so the test app allows nothing else.
 set -u
 
 APP_PATH="${1:-}"
@@ -261,6 +263,11 @@ test_app="$work_dir/PxViewR.app"
 cp -R "$APP_PATH" "$test_app"
 plutil -replace CFBundleIdentifier -string "$TEST_BUNDLE_ID" "$test_app/Info.plist" ||
   stop "cannot change the bundle id"
+if [ -n "${PXVIEW_IOS_LANDSCAPE:-}" ]; then
+  plutil -replace "UISupportedInterfaceOrientations~ipad" \
+    -json '["UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' \
+    "$test_app/Info.plist" || stop "cannot change the orientations"
+fi
 xattr -cr "$test_app"
 for framework in "$test_app"/Frameworks/*; do
   [ -e "$framework" ] || continue
@@ -281,7 +288,7 @@ app_sdk="$(plutil -extract DTSDKName raw -o - "$APP_PATH/Info.plist" 2>/dev/null
 app_sdk_build="$(plutil -extract DTSDKBuild raw -o - "$APP_PATH/Info.plist" 2>/dev/null)" || app_sdk_build=""
 say "Built app SDK: ${app_sdk:-not recorded} (build ${app_sdk_build:-not recorded})"
 simulator="$(node "$HELPER" pick-simulator "$work_dir/simulators.json" "$sdk_version")" ||
-  stop "no usable iPhone simulator"
+  stop "no usable ${PXVIEW_IOS_SIMULATOR:-iPhone} simulator"
 say "Simulator: $simulator"
 say "Simulator runtime: ${simulator#* }"
 device="$(with_timeout 120 xcrun simctl create "PxViewR launch check" "${simulator% *}" "${simulator#* }")" ||
@@ -312,6 +319,8 @@ check login Auth "$TEST_BUNDLE_ID"
 check home Main/Recommended "$TEST_BUNDLE_ID" -test_screen home
 check home_end Main/Recommended "$TEST_BUNDLE_ID" -test_screen home_end
 check trending Main/Trending "$TEST_BUNDLE_ID" -test_screen trending
+check ranking_preview Main/RankingPreview "$TEST_BUNDLE_ID" -test_screen ranking_preview
+check new_works Main/NewWorks "$TEST_BUNDLE_ID" -test_screen new_works
 check my_page Main/MyPageTab "$TEST_BUNDLE_ID" -test_screen my_page
 check search SearchResult "$TEST_BUNDLE_ID" -test_screen search
 check detail Detail "$TEST_BUNDLE_ID" -test_screen detail

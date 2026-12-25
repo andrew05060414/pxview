@@ -45,14 +45,23 @@ const pickSimulator = ({ runtimes = [] }, sdkVersion, wantedDevice) => {
     const hasDynamicIsland = number >= 15 || (number === '14' && model);
     return [hasDynamicIsland ? 1 : 0, Number(number), model ? 1 : 0];
   };
+  // "iPad" is any iPad: the newest Pro with 11 inches, if there is one.
+  const isAnyIPad = wantedDevice === 'iPad';
+  const iPadScore = ({ name }) => [
+    Number(/^iPad Pro.*11-inch/.test(name)),
+    Number((/\(M(\d+)\)/.exec(name) || [])[1] || 0),
+  ];
+  const wanted = isAnyIPad
+    ? [(name) => name.startsWith('iPad')]
+    : [(name) => name === wantedDevice];
   const choices = wantedDevice
-    ? [(name) => name === wantedDevice]
+    ? wanted
     : [(name) => /^iPhone \d/.test(name), (name) => name.startsWith('iPhone')];
   for (const isWanted of choices) {
     for (const runtime of candidates) {
       const [device] = (runtime.supportedDeviceTypes || [])
         .filter(({ name }) => isWanted(name))
-        .sort(byScore(deviceScore));
+        .sort(byScore(isAnyIPad ? iPadScore : deviceScore));
       if (device) return `${device.identifier} ${runtime.identifier}`;
     }
   }

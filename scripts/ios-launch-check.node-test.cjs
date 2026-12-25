@@ -135,6 +135,19 @@ test('an explicit iPad override still selects the iPad; default remains iPhone',
   assert.equal(pickSimulator({ runtimes }, '18.5'), `type.iPhone-16-Pro ${IOS_18}`);
 });
 
+test('"iPad" is the newest iPad, first a Pro with 11 inches', () => {
+  const pads = ['iPad (A16)', 'iPad Pro 13-inch (M5)', 'iPad mini (A17 Pro)'];
+  const pick = (names) =>
+    pickSimulator({ runtimes: [runtime('26.2', names)] }, '26.2', 'iPad');
+
+  assert.equal(
+    pick(['iPhone 17', ...pads, 'iPad Pro 11-inch (M4)', 'iPad Pro 11-inch (M5)']),
+    `type.iPad-Pro-11-inch-(M5) ${IOS_26}`,
+  );
+  assert.equal(pick(pads), `type.iPad-Pro-13-inch-(M5) ${IOS_26}`);
+  assert.equal(pick(['iPhone 17']), null);
+});
+
 const FAKE_XCRUN = `#!/bin/sh
 # prints its pid; waits for it, else it could stay as a zombie when it dies
 start_app() {
@@ -193,6 +206,8 @@ case "$2" in
       login) route=Auth ;;
       home | home_end) route=Main/Recommended ;;
       trending) route=Main/Trending ;;
+      ranking_preview) route=Main/RankingPreview ;;
+      new_works) route=Main/NewWorks ;;
       my_page) route=Main/MyPageTab ;;
       search) route=SearchResult ;;
       novel_detail) route=NovelDetail ;;
@@ -235,10 +250,12 @@ const ARTIFACTS = [
   'images_viewer.png',
   'login.png',
   'my_page.png',
+  'new_works.png',
   'novel_detail.png',
   'novel_reader.png',
   'ranking_dark.png',
   'ranking_end.png',
+  'ranking_preview.png',
   'search.png',
   'search_settings.png',
   'settings.png',
@@ -274,7 +291,9 @@ const runCheck = async (
   fs.writeFileSync(at('crash.ips'), crashReport);
   fs.writeFileSync(
     at('simulators.json'),
-    JSON.stringify({ runtimes: [runtime('18.5', ['iPhone 16 Pro'])] }),
+    JSON.stringify({
+      runtimes: [runtime('18.5', ['iPhone 16 Pro', 'iPad Pro 11-inch (M4)'])],
+    }),
   );
   const fake = (name, script) =>
     fs.writeFileSync(at('bin', name), script, { mode: 0o755 });
@@ -382,6 +401,22 @@ describe('ios-launch-check.sh', { skip: !hasSh, concurrency: 4 }, () => {
     assert.match(signed[0], /React\.framework$/);
     assert.match(signed[1], /PxViewR\.app$/);
     assert.match(calls, /simctl delete FAKE-UDID/);
+    assert.doesNotMatch(calls, /UISupportedInterfaceOrientations/);
+  });
+
+  test('opens the test screens of an iPad in landscape', async (t) => {
+    const { status, output, summary, calls } = await runCheck(t, {
+      PXVIEW_IOS_SIMULATOR: 'iPad',
+      PXVIEW_IOS_LANDSCAPE: '1',
+    });
+
+    assert.equal(status, 0, output);
+    assert.match(summary, /Simulator: type\.iPad-Pro-11-inch-\(M4\) /);
+    // before the test app is signed
+    assert.match(
+      calls,
+      /-replace UISupportedInterfaceOrientations~ipad -json \["UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"\] .*\n(.*\n)*codesign/,
+    );
   });
 
   for (const [mode, reason] of [

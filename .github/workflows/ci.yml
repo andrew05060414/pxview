@@ -181,6 +181,7 @@ jobs:
         run: pod install
 
       - name: Build iOS Simulator app (unsigned Release)
+        id: simulator_app
         working-directory: ios
         env:
           LANG: en_US.UTF-8
@@ -213,6 +214,27 @@ jobs:
         with:
           name: pxviewr-ios-launch-check
           path: ios-launch-check/${{ steps.launch_check.outputs.evidence_dir }}/
+          if-no-files-found: error
+
+      # iPadOS puts the tab bar at the top, so the iPhone says nothing about it.
+      - name: Launch the app and its test screens on an iPad in landscape
+        id: ipad_launch_check
+        if: ${{ !cancelled() && steps.simulator_app.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          PXVIEW_IOS_SIMULATOR: iPad
+          PXVIEW_IOS_LANDSCAPE: '1'
+        run: >-
+          scripts/ios-launch-check.sh
+          ios/build-sim/Build/Products/Release-iphonesimulator/PxViewR.app
+          ipad-launch-check
+
+      - name: Upload the same of the iPad
+        if: ${{ !cancelled() && steps.ipad_launch_check.outputs.evidence_dir != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pxviewr-ipad-launch-check
+          path: ipad-launch-check/${{ steps.ipad_launch_check.outputs.evidence_dir }}/
           if-no-files-found: error
 
       - name: Build the app for a real device
