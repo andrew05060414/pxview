@@ -229,7 +229,7 @@ jobs:
           ios/build-sim/Build/Products/Release-iphonesimulator/PxViewR.app
           ipad-launch-check
 
-      - name: Upload the same of the iPad
+      - name: Upload iPad launch check artifacts
         if: ${{ !cancelled() && steps.ipad_launch_check.outputs.evidence_dir != '' }}
         uses: actions/upload-artifact@v4
         with:

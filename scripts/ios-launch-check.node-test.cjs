@@ -129,6 +129,67 @@ test('home_end proof requires a current nonce, actual last item, scrolling and a
   assert.match(checkHomeEnd(null, 'probe1'), /missing/);
 });
 
+test('home_end enforces landscape viewport geometry when required', () => {
+  const portraitIpad = {
+    token: 'probe1', itemCount: 30, lastId: 10030, glass: true,
+    safeBottom: 20, scrollY: 800, contentHeight: 2000, layoutHeight: 1200,
+    viewport: { x: 0, y: 0, width: 834, height: 1200 },
+    terminal: { x: 0, y: 900, width: 180, height: 155 },
+  };
+  const landscapeIpad = {
+    token: 'probe1', itemCount: 30, lastId: 10030, glass: true,
+    safeBottom: 20, scrollY: 801, contentHeight: 1635, layoutHeight: 834,
+    viewport: { x: 0, y: 0, width: 1210, height: 834 },
+    terminal: { x: 968, y: 572, width: 241, height: 242 },
+  };
+  const squareIpad = {
+    ...landscapeIpad,
+    layoutHeight: 834,
+    viewport: { x: 0, y: 0, width: 834, height: 834 },
+  };
+
+  assert.equal(checkHomeEnd(portraitIpad, 'probe1'), null);
+  assert.match(
+    checkHomeEnd(portraitIpad, 'probe1', { requireLandscape: true }),
+    /not landscape/,
+  );
+  assert.match(
+    checkHomeEnd(squareIpad, 'probe1', { requireLandscape: true }),
+    /not landscape/,
+  );
+  assert.equal(
+    checkHomeEnd(landscapeIpad, 'probe1', { requireLandscape: true }),
+    null,
+  );
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxview-home-end-cli-'));
+  try {
+    const helper = path.join(__dirname, 'ios-launch-check.js');
+    const portraitFile = path.join(dir, 'portrait.json');
+    const landscapeFile = path.join(dir, 'landscape.json');
+    fs.writeFileSync(portraitFile, JSON.stringify(portraitIpad));
+    fs.writeFileSync(landscapeFile, JSON.stringify(landscapeIpad));
+
+    const portraitRun = spawnSync(
+      process.execPath,
+      [helper, 'check-home-end', portraitFile, 'probe1', '--landscape'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(portraitRun.status, 1);
+    assert.match(portraitRun.stderr, /not landscape/);
+
+    const landscapeRun = spawnSync(
+      process.execPath,
+      [helper, 'check-home-end', landscapeFile, 'probe1', '--landscape'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(landscapeRun.status, 0);
+    assert.match(landscapeRun.stdout, /last item 10030 visible;/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('an explicit iPad override still selects the iPad; default remains iPhone', () => {
   const runtimes = [runtime('18.5', ['iPhone 16 Pro', 'iPad Pro'])];
   assert.equal(pickSimulator({ runtimes }, '18.5', 'iPad Pro'), `type.iPad-Pro ${IOS_18}`);
@@ -223,7 +284,27 @@ case "$2" in
     if [ "$screen" = home_end ] && [ -n "$probe_nonce" ]; then
       last_id=10030
       scroll_y=1200
+      content_height=2000
+      layout_height=800
+      safe_bottom=84
+      viewport_w=390
+      viewport_h=800
+      terminal_x=0
       terminal_y=550
+      terminal_w=180
+      terminal_h=155
+      if [ -n "\${PXVIEW_IOS_LANDSCAPE:-}" ]; then
+        scroll_y=801
+        content_height=1635
+        layout_height=834
+        safe_bottom=20
+        viewport_w=1210
+        viewport_h=834
+        terminal_x=968
+        terminal_y=572
+        terminal_w=241
+        terminal_h=242
+      fi
       case "$FAKE_HOME_END" in
         missing) exit ;;
         malformed) printf '{' >"$home_end_file"; exit ;;
@@ -231,8 +312,20 @@ case "$2" in
         clipped) terminal_y=600 ;;
         wrong-item) last_id=10029 ;;
         no-scroll) scroll_y=0 ;;
+        portrait)
+          scroll_y=800
+          content_height=2000
+          layout_height=1200
+          safe_bottom=20
+          viewport_w=834
+          viewport_h=1200
+          terminal_x=0
+          terminal_y=900
+          terminal_w=180
+          terminal_h=155
+          ;;
       esac
-      printf '{"token":"%s","itemCount":30,"lastId":%s,"glass":true,"safeBottom":84,"scrollY":%s,"contentHeight":2000,"layoutHeight":800,"viewport":{"x":0,"y":0,"width":390,"height":800},"terminal":{"x":0,"y":%s,"width":180,"height":155}}' "$probe_nonce" "$last_id" "$scroll_y" "$terminal_y" >"$home_end_file"
+      printf '{"token":"%s","itemCount":30,"lastId":%s,"glass":true,"safeBottom":%s,"scrollY":%s,"contentHeight":%s,"layoutHeight":%s,"viewport":{"x":0,"y":0,"width":%s,"height":%s},"terminal":{"x":%s,"y":%s,"width":%s,"height":%s}}' "$probe_nonce" "$last_id" "$safe_bottom" "$scroll_y" "$content_height" "$layout_height" "$viewport_w" "$viewport_h" "$terminal_x" "$terminal_y" "$terminal_w" "$terminal_h" >"$home_end_file"
     fi
     ;;
 esac
@@ -417,6 +510,17 @@ describe('ios-launch-check.sh', { skip: !hasSh, concurrency: 4 }, () => {
       calls,
       /-replace UISupportedInterfaceOrientations~ipad -json \["UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"\] .*\n(.*\n)*codesign/,
     );
+  });
+
+  test('fails when an iPad landscape check measures a portrait window', async (t) => {
+    const { status, summary } = await runCheck(t, {
+      PXVIEW_IOS_SIMULATOR: 'iPad',
+      PXVIEW_IOS_LANDSCAPE: '1',
+      FAKE_HOME_END: 'portrait',
+    });
+
+    assert.equal(status, 1);
+    assert.match(summary, /FAIL {2}home_end:.*not landscape/);
   });
 
   for (const [mode, reason] of [

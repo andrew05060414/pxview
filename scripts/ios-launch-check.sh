@@ -34,6 +34,8 @@ device=""
 log_pid=""
 failures=0
 previous_screenshot=""
+home_end_flag=""
+[ -n "${PXVIEW_IOS_LANDSCAPE:-}" ] && home_end_flag="--landscape"
 
 say() {
   echo "$*"
@@ -163,7 +165,7 @@ check() {
       shown="$(cat "$shown_screen_file" 2>/dev/null)"
       if [ "$shown" = "$expected" ]; then
         if [ "$name" != home_end ] ||
-          node "$HELPER" check-home-end "$home_end_file" "$probe_nonce" >/dev/null 2>&1; then
+          node "$HELPER" check-home-end "$home_end_file" "$probe_nonce" ${home_end_flag:+"$home_end_flag"} >/dev/null 2>&1; then
           break
         fi
       fi
@@ -204,7 +206,7 @@ check() {
       ! cp "$home_end_file" "$OUTPUT_DIR/home_end.json"; }; then
     fail "$name: missing or unreadable geometry evidence"
   elif [ "$name" = home_end ] &&
-    ! probe_summary="$(node "$HELPER" check-home-end "$OUTPUT_DIR/home_end.json" "$probe_nonce" 2>&1)"; then
+    ! probe_summary="$(node "$HELPER" check-home-end "$OUTPUT_DIR/home_end.json" "$probe_nonce" ${home_end_flag:+"$home_end_flag"} 2>&1)"; then
     fail "$name: $probe_summary"
   elif [ -z "$expected" ]; then
     say "ok    $name: the process stayed alive (what it shows is not checked)"
