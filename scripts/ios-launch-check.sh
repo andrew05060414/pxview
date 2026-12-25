@@ -15,6 +15,8 @@
 # newest iPad there is. Without it, it is an iPhone.
 # PXVIEW_IOS_LANDSCAPE=1 opens the test screens in landscape, on an iPad only:
 # simctl cannot turn a simulator, so the test app allows nothing else.
+# In portrait the page of detail_end fits on an iPad: it cannot scroll, looks
+# like detail, and that check fails.
 set -u
 
 APP_PATH="${1:-}"
