@@ -6,6 +6,7 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
+import com.utopia.pxviewr.AppUpdater.AppUpdaterPackage
 import com.utopia.pxviewr.EventTransport.EventTransportPackage
 import com.utopia.pxviewr.FilePicker.PXFilePickerPackage
 import com.utopia.pxviewr.Fresco.PXFrescoPackage
@@ -22,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
           add(PXFilePickerPackage())
           add(PXFrescoPackage())
           add(EventTransportPackage())
+          add(AppUpdaterPackage())
         },
     )
   }

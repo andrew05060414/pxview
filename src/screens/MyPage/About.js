@@ -11,6 +11,7 @@ import {
   rowIcon,
 } from '../../components/GroupedList';
 import openLink from '../../common/helpers/openLink';
+import { appUpdater } from '../../common/helpers/appUpdater';
 
 const appStoreUrl = '';
 const googlePlayUrl =
@@ -34,28 +35,52 @@ const styles = StyleSheet.create({
   },
 });
 
-const list = [
-  {
-    id: 'contactUs',
-    title: 'contactUs',
-    icon: 'mail-outline',
-  },
-  {
-    id: 'rateApp',
-    title: 'rateApp',
-    icon: 'star-outline',
-  },
-  {
-    id: 'sourceCode',
-    title: 'sourceCode',
-    subtitle: sourceUrl,
-    icon: 'logo-github',
-  },
-].filter(({ id }) => id !== 'rateApp' || Platform.OS !== 'ios' || appStoreUrl);
+const buildList = () =>
+  [
+    {
+      id: 'checkForUpdates',
+      title: 'checkForUpdates',
+      icon: 'cloud-download-outline',
+      androidOnly: true,
+    },
+    {
+      id: 'contactUs',
+      title: 'contactUs',
+      icon: 'mail-outline',
+    },
+    {
+      id: 'rateApp',
+      title: 'rateApp',
+      icon: 'star-outline',
+    },
+    {
+      id: 'sourceCode',
+      title: 'sourceCode',
+      subtitle: sourceUrl,
+      icon: 'logo-github',
+    },
+  ].filter(
+    ({ id, androidOnly }) =>
+      (!androidOnly || Platform.OS === 'android') &&
+      (id !== 'rateApp' || Platform.OS !== 'ios' || appStoreUrl),
+  );
 
 class About extends Component {
   handleOnPressListItem = (item) => {
+    const { i18n } = this.props;
     switch (item.id) {
+      case 'checkForUpdates': {
+        appUpdater.checkForUpdates({
+          manual: true,
+          messages: {
+            upToDate: i18n.updateUpToDate,
+            checkFailed: i18n.updateCheckFailed,
+            rateLimited: i18n.updateRateLimited,
+            noCompatibleApk: i18n.updateNoCompatibleApk,
+          },
+        });
+        break;
+      }
       case 'contactUs': {
         this.openUrl('mailto:gmerudotcom@gmail.com?subject=About PxView R');
         break;
@@ -91,17 +116,25 @@ class About extends Component {
           </View>
         </View>
         <ListGroup>
-          {list.map((item) => (
+          {buildList().map((item) => (
             <PXListItem
               key={item.id}
-              title={i18n.formatString(
-                i18n[item.title],
-                Platform.OS === 'ios' ? 'App Store' : 'Google Play',
-              )}
+              title={
+                item.id === 'checkForUpdates'
+                  ? i18n.checkForUpdates || 'Check for updates'
+                  : i18n.formatString(
+                      i18n[item.title],
+                      Platform.OS === 'ios' ? 'App Store' : 'Google Play',
+                    )
+              }
               left={rowIcon(item.icon)}
               right={rowChevron}
               onPress={() => this.handleOnPressListItem(item)}
-              description={item.subtitle}
+              description={
+                item.id === 'checkForUpdates'
+                  ? `v${DeviceInfo.getVersion()}`
+                  : item.subtitle
+              }
             />
           ))}
         </ListGroup>
