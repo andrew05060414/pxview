@@ -122,6 +122,8 @@ export const mayDeliver = (saved) => {
 
 export function createReporter() {
   let state = defaults;
+  // Its own request, so that switching activity off leaves bookmarks alone.
+  let activityRequest;
   const activity = createActivityOutbox(() => storage);
   let offline = false;
   let storage,
@@ -160,7 +162,8 @@ export function createReporter() {
   function retry(force = false) {
     clearTimeout(timer);
     if (offline || active || !state.enabled) return;
-    if (!state.queue.length && !activity.size()) return;
+    const activityDue = state.activityOn ? activity.due() : Infinity;
+    if (!state.queue.length && activityDue === Infinity) return;
     // Hold invalid addresses and legacy LAN HTTP until explicitly approved.
     if (!mayDeliver(state)) return;
     const entry =
@@ -169,11 +172,11 @@ export function createReporter() {
     const now = Date.now();
     if (!entry || (!force && entry.due > now)) {
       // One request at a time, since only the last one can be cancelled.
-      if (activity.due() <= now) {
+      if (activityDue <= now) {
         sendActivity();
         return;
       }
-      const due = Math.min(entry ? entry.due : Infinity, activity.due());
+      const due = Math.min(entry ? entry.due : Infinity, activityDue);
       timer = setTimeout(() => retry(), due - now);
       return;
     }
@@ -240,29 +243,49 @@ export function createReporter() {
   function sendActivity() {
     active = true;
     const batch = activity.batch();
+    const { endpoint } = state;
+    const requestToken = token;
     const requestDestination = destinationGeneration;
     const requestGeneration = deliveryGeneration;
+    const request = {};
+    activityRequest = request;
     Promise.resolve()
-      .then(() =>
-        NativeModules.PXEventTransport.post(
-          state.endpoint + '/api/events/pxview/batch',
-          token,
+      .then(() => {
+        // The settings may have changed since, and with them who may get this.
+        if (
+          request !== activityRequest ||
+          requestGeneration !== deliveryGeneration
+        )
+          return 0;
+        return NativeModules.PXEventTransport.post(
+          endpoint + '/api/events/pxview/batch',
+          requestToken,
           JSON.stringify({ events: batch }),
-        ),
-      )
+        );
+      })
       .catch(() => 0) // no answer
       .then((status) =>
         serialize(async () => {
           const ok = status >= 200 && status < 300;
-          if (requestDestination !== destinationGeneration) return;
+          // Switched off meanwhile, or for another server.
+          if (
+            request !== activityRequest ||
+            requestDestination !== destinationGeneration
+          )
+            return;
           // Cancelled by a change of the settings or by going offline.
           if (!ok && (requestGeneration !== deliveryGeneration || offline))
             return;
           activity.settle(batch, status);
+          const redirected =
+            !ok && ((status >= 300 && status < 400) || !!state.redirected);
+          if (redirected !== !!state.redirected)
+            await persistOrKeep({ ...state, redirected });
           notify();
         }),
       )
       .then(() => {
+        if (request === activityRequest) activityRequest = undefined;
         active = null;
         retry();
       });
@@ -297,6 +320,8 @@ export function createReporter() {
           }
           state = saved;
           await activity.load(eventOrigin(saved.endpoint)).catch(silent);
+          // The app may have been closed before this was done.
+          if (!saved.activityOn) await activity.clear();
           notify();
           retry();
         }
@@ -406,7 +431,7 @@ export function createReporter() {
               ? { httpConsentOrigin: origin }
               : {}),
             ...(nextToken ? { credentialSlot } : {}),
-            ...(state.activityOff ? { activityOff: true } : {}),
+            ...(state.activityOn ? { activityOn: true } : {}),
             queue: discard
               ? []
               : changed || tokenChanged
@@ -460,10 +485,12 @@ export function createReporter() {
         retry();
       }).catch(silent);
     },
-    // Browsing and reading, see activityTracker.js.
+    // Browsing and reading, see activityTracker.js. Off until the user turns it
+    // on: consent to report bookmarks does not cover it.
+    isRecording: () => state.enabled && !!state.activityOn,
     record(event) {
       serialize(async () => {
-        if (!state.enabled || state.activityOff) return;
+        if (!state.enabled || !state.activityOn) return;
         activity.add(event);
         notify();
         retry();
@@ -471,8 +498,12 @@ export function createReporter() {
     },
     setActivity(on) {
       return serialize(async () => {
-        await persist({ ...state, activityOff: !on });
-        if (!on) activity.clear();
+        await persist({ ...state, activityOn: on }, () => {
+          if (on || !activityRequest) return;
+          activityRequest = undefined;
+          NativeModules.PXEventTransport?.cancel();
+        });
+        if (!on) await activity.clear();
         notify();
       });
     },

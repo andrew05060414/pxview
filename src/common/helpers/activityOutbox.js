@@ -1,9 +1,10 @@
 // Browsing and reading events waiting for PXRead. They come far more often than
 // bookmarks, so they are kept, saved and sent in groups.
 export const activityStorageKey = 'pxview.activity.v1';
-// Android cannot read back a single AsyncStorage row over 2 MB. An event is
-// about 1 KB, and the oldest ones go first.
 export const MAX_EVENTS = 1000;
+// Android cannot read back a single AsyncStorage row over 2 MB, and one of
+// these characters takes up to 3 bytes there. The oldest events go first.
+export const MAX_CHARS = 600 * 1000;
 export const BATCH_SIZE = 50;
 export const FLUSH_MS = 60 * 1000;
 const SAVE_MS = 10 * 1000;
@@ -25,7 +26,11 @@ export function createActivityOutbox(getStorage) {
   const save = () => {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    const value = JSON.stringify({ origin, events });
+    let value = JSON.stringify({ origin, events });
+    while (value.length > MAX_CHARS) {
+      events = events.slice(Math.ceil(events.length / 10));
+      value = JSON.stringify({ origin, events });
+    }
     saving = saving
       .then(() => getStorage().setItem(activityStorageKey, value))
       .catch(() => {});
@@ -40,10 +45,11 @@ export function createActivityOutbox(getStorage) {
     due = events.length ? 0 : Infinity;
   };
   const clear = () => {
-    if (!events.length) return;
+    // What was sent may still be saved until the timer runs.
+    if (!events.length && !saveTimer) return saving;
     events = [];
     reset();
-    save();
+    return save();
   };
 
   return {
@@ -68,7 +74,9 @@ export function createActivityOutbox(getStorage) {
       events = [...events, event].slice(-MAX_EVENTS);
       if (!failures) {
         due =
-          events.length >= BATCH_SIZE ? 0 : Math.min(due, Date.now() + FLUSH_MS);
+          events.length >= BATCH_SIZE
+            ? 0
+            : Math.min(due, Date.now() + FLUSH_MS);
       }
       saveSoon();
     },

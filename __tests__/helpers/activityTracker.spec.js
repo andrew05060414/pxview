@@ -9,7 +9,11 @@ import {
   bookmarkNovel,
   bookmarkNovelSuccess,
 } from '../../src/common/actions/bookmarkNovel';
-import { unfollowUserSuccess } from '../../src/common/actions/followUser';
+import {
+  followUser,
+  followUserSuccess,
+  unfollowUserSuccess,
+} from '../../src/common/actions/followUser';
 import { fetchSearchNovels } from '../../src/common/actions/searchNovels';
 import { READING_PROGRESS } from '../../src/common/constants/actionTypes';
 
@@ -23,7 +27,10 @@ const entities = {
     2: { id: 2, user: 9, title: 'Second' },
   },
   illusts: { 3: { id: 3, user: 8, title: 'Image', tags: [] } },
-  users: { 8: { is_followed: false }, 9: { name: 'Author', is_followed: true } },
+  users: {
+    8: { is_followed: false },
+    9: { name: 'Author', is_followed: true },
+  },
 };
 const novels = [entities.novels[1], entities.novels[2]];
 
@@ -51,20 +58,19 @@ const reader = {
 };
 const author = { key: 'User-1', name: 'UserDetail', params: { userId: 9 } };
 
-let storage, network, app, post;
+let storage, network, app, post, cancel, setItem;
 
 const start = () => {
   const reporter = createReporter();
-  const tracker = createActivityTracker(reporter.record);
+  const tracker = createActivityTracker(reporter.record, reporter.isRecording);
+  reporter.subscribe(tracker.onSettings);
   const state = { entities, readingProgressInfo: { byId: {} } };
   const store = { getState: () => state };
   const onAppState = [tracker.onAppState];
   reporter.start(
     {
       getItem: async (key) => storage[key] ?? null,
-      setItem: async (key, value) => {
-        storage[key] = value;
-      },
+      setItem: (key, value) => setItem(key, value),
     },
     { read: async () => 'fixture', write: async () => {} },
     { addEventListener: (fn) => (network = fn) },
@@ -87,8 +93,12 @@ const sent = () =>
 beforeEach(() => {
   jest.useFakeTimers();
   storage = {};
+  setItem = async (key, value) => {
+    storage[key] = value;
+  };
+  cancel = jest.fn();
   post = jest.fn().mockResolvedValue(202);
-  NativeModules.PXEventTransport = { post, cancel: jest.fn() };
+  NativeModules.PXEventTransport = { post, cancel };
 });
 afterEach(() => {
   delete NativeModules.PXEventTransport;
@@ -98,6 +108,7 @@ afterEach(() => {
 it('tells roaming recommendations from visiting a followed author', async () => {
   const { reporter, go } = start();
   await reporter.configure(true, endpoint, 'fixture');
+  await reporter.setActivity(true);
 
   go(tab('Recommended'));
   await wait(3000);
@@ -153,6 +164,7 @@ it('tells roaming recommendations from visiting a followed author', async () => 
 it('reports reading, searches and removals, and pauses in the background', async () => {
   const { reporter, go, dispatch } = start();
   await reporter.configure(true, endpoint, 'fixture');
+  await reporter.setActivity(true);
   const progress = (tenths, completed = false) =>
     dispatch({
       type: READING_PROGRESS.EDIT,
@@ -197,12 +209,12 @@ it('reports reading, searches and removals, and pauses in the background', async
     12, 100,
   ]);
   const reading = find('read_leave');
-  expect(
-    reading.map(({ duration_ms, final }) => [duration_ms, final]),
-  ).toEqual([
-    [5000, false],
-    [12000, true],
-  ]);
+  expect(reading.map(({ duration_ms, final }) => [duration_ms, final])).toEqual(
+    [
+      [5000, false],
+      [12000, true],
+    ],
+  );
   expect(reading[0].visit_id).toBe(reading[1].visit_id);
   expect(reading[1]).toMatchObject({
     source_surface: 'search',
@@ -222,6 +234,7 @@ it('reports reading, searches and removals, and pauses in the background', async
 it('keeps a bounded queue offline, sends it once and backs off from a failing server', async () => {
   const { reporter, go } = start();
   await reporter.configure(true, endpoint, 'fixture');
+  await reporter.setActivity(true);
   network({ isConnected: false });
   for (let i = 0; i < MAX_EVENTS; i += 1) {
     go(tab('Recommended'), novel(i % 2));
@@ -252,6 +265,7 @@ it('keeps a bounded queue offline, sends it once and backs off from a failing se
 it('asks before activity goes to another server, and forgets it when switched off', async () => {
   const { reporter, go } = start();
   await reporter.configure(true, endpoint, 'fixture');
+  await reporter.setActivity(true);
   network({ isConnected: false });
   go(tab('Recommended'), novel(0));
   await wait(0);
@@ -265,5 +279,129 @@ it('asks before activity goes to another server, and forgets it when switched of
   network({ isConnected: true });
   await wait(2 * MINUTE);
   expect(post).not.toHaveBeenCalled();
-  expect(reporter.snapshot().activityOff).toBe(true);
+  expect(reporter.isRecording()).toBe(false);
+});
+
+it.each([
+  ['bookmarking it', bookmarkNovel(1), bookmarkNovelSuccess(1)],
+  ['following its author', followUser(9), followUserSuccess(9)],
+])('does not call it a quick exit after %s', async (_, request, success) => {
+  const { reporter, go, dispatch } = start();
+  await reporter.configure(true, endpoint, 'fixture');
+  await reporter.setActivity(true);
+  go(tab('Recommended'), novel(0));
+  await wait(1000);
+  dispatch(request);
+  go(tab('Recommended'));
+  // The answer of Pixiv may come after the work was closed.
+  dispatch(success);
+  await wait(MINUTE);
+  expect(sent().find(({ type }) => type === 'leave')).toMatchObject({
+    item_id: 1,
+    duration_ms: 1000,
+    quick_exit: false,
+  });
+});
+
+it('never sends discarded activity to the next server', async () => {
+  const { reporter, go } = start();
+  await reporter.configure(true, endpoint, 'token-a');
+  await reporter.setActivity(true);
+  network({ isConnected: false });
+  go(tab('Recommended'), novel(0));
+  await wait(MINUTE);
+  const next = ['https://other.example', 'token-b'];
+  const { preview } = await reporter.configure(true, ...next).catch((e) => e);
+  // The flush starts right before the new address takes effect.
+  setItem = (key, value) => ({
+    then: (resolve) => {
+      storage[key] = value;
+      resolve();
+      network({ isConnected: true });
+    },
+  });
+  await reporter.configure(true, ...next, { preview, choice: 'discard' });
+  await wait(2 * MINUTE);
+  expect(post).not.toHaveBeenCalled();
+  expect(reporter.activityCount()).toBe(0);
+});
+
+it('sends nothing recorded before it was switched off', async () => {
+  const { reporter, go } = start();
+  await reporter.configure(true, endpoint, 'fixture');
+  await reporter.setActivity(true);
+  let answer;
+  post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  go(tab('Recommended'), novel(0));
+  await wait(MINUTE);
+  expect(post).toHaveBeenCalledTimes(1);
+  const waiting = storage['pxview.activity.v1'];
+  expect(JSON.parse(waiting).events).toHaveLength(1);
+
+  await reporter.setActivity(false);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(storage['pxview.activity.v1']).events).toEqual([]);
+  // The failure of the old request does not hold up what is recorded next.
+  await reporter.setActivity(true);
+  answer(500);
+  await wait(0);
+  for (let i = 0; i < 25; i += 1) go(tab('Recommended'), novel(i % 2 ? 0 : 1));
+  await wait(0);
+  expect(post).toHaveBeenCalledTimes(2);
+
+  // The app was closed before the queue was emptied.
+  await reporter.setActivity(false);
+  jest.clearAllTimers();
+  storage['pxview.activity.v1'] = waiting;
+  post.mockClear();
+  const restarted = start().reporter;
+  await wait(2 * MINUTE);
+  expect(post).not.toHaveBeenCalled();
+  expect(restarted.activityCount()).toBe(0);
+  expect(JSON.parse(storage['pxview.activity.v1']).events).toEqual([]);
+});
+
+it('records nothing under an older consent to report bookmarks', async () => {
+  storage['pxview.events.v1'] = JSON.stringify({
+    enabled: true,
+    endpoint,
+    hasToken: true,
+    queue: [],
+  });
+  const { reporter, go, dispatch } = start();
+  await wait(0);
+  go(tab('Recommended'), novel(0));
+  dispatch(fetchSearchNovels('key', '百合', {}));
+  dispatch(bookmarkNovel(1));
+  dispatch(bookmarkNovelSuccess(1));
+  await wait(2 * MINUTE);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(post.mock.calls[0][2])).toMatchObject({
+    type: 'bookmark_novel',
+  });
+  expect(post.mock.calls[0][2]).not.toContain('source_surface');
+
+  // Time before the switch does not count.
+  await reporter.setActivity(true);
+  await wait(3000);
+  go(tab('Recommended'));
+  await wait(MINUTE);
+  expect(sent().map((event) => [event.type, event.duration_ms])).toEqual([
+    ['open', undefined],
+    ['leave', 3000],
+  ]);
+});
+
+it('keeps the saved queue small enough for Android to read back', async () => {
+  const { reporter } = start();
+  await reporter.configure(true, endpoint, 'fixture');
+  await reporter.setActivity(true);
+  network({ isConnected: false });
+  for (let i = 0; i < 500; i += 1) {
+    reporter.record({ id: `event-${i}`, title: '字'.repeat(2000) });
+  }
+  await wait(MINUTE);
+  const saved = storage['pxview.activity.v1'];
+  expect(Buffer.byteLength(saved)).toBeLessThan(2 * 1024 * 1024);
+  expect(JSON.parse(saved).events.pop().id).toBe('event-499');
 });

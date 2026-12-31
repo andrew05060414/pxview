@@ -1,5 +1,8 @@
 import { SCREENS } from '../constants';
 import {
+  BOOKMARK_ILLUST,
+  BOOKMARK_NOVEL,
+  FOLLOW_USER,
   MUTE_TAGS,
   MUTE_USERS,
   READING_PROGRESS,
@@ -63,6 +66,9 @@ const leafOf = (route) => {
   return leafOf(state.routes[state.index ?? state.routes.length - 1]);
 };
 
+// Half an emoji at the end would make PXRead refuse the event.
+const clip = (text) => text?.slice(0, 200).replace(/[\ud800-\udbff]$/, '');
+
 const toId = (value) => {
   const id = parseInt(value, 10);
   return id > 0 ? id : undefined;
@@ -93,7 +99,11 @@ const contentOf = ({ name, params = {} }) => {
       };
     }
     case SCREENS.NovelReader:
-      return { kind: 'reader', itemType: 'novel', itemId: toId(params.novelId) };
+      return {
+        kind: 'reader',
+        itemType: 'novel',
+        itemId: toId(params.novelId),
+      };
     case SCREENS.UserDetail:
       return {
         kind: 'author',
@@ -110,53 +120,57 @@ const contentOf = ({ name, params = {} }) => {
 const describe = (state) => {
   const shown = [];
   let root;
-  state.routes.slice(0, (state.index ?? state.routes.length - 1) + 1).forEach((route) => {
-    const leaf = leafOf(route);
-    // Pictures of the work below, not a place of their own.
-    if (leaf.name === SCREENS.ImagesViewer) {
-      if (shown.length) shown[shown.length - 1].isLookedInto = true;
-      return;
-    }
-    const below = shown[shown.length - 1];
-    const content = contentOf(leaf);
-    const isLink = !!content.byId && !OPENS_BY_ID.includes(below?.leaf.name);
-    let surface = surfaceOf(leaf);
-    let screen = leaf.name;
-    if (content.kind === 'reader' && below?.itemId === content.itemId) {
-      ({ surface, screen } = below);
-    } else if (content.kind && content.kind !== 'list') {
-      surface = isLink ? 'link' : surfaceOf(below?.leaf);
-      screen = below?.leaf.name;
-    }
-    if (isLink) root = 'link';
-    else if (!root && SURFACES[leaf.name]) root = surfaceOf(leaf);
-    const isKnown = content.kind === 'list' || !!content.itemId;
-    shown.push({
-      ...content,
-      kind: isKnown ? content.kind : undefined,
-      leaf,
-      below: below?.leaf.name,
-      key: [leaf.key, content.itemType, content.itemId].join(':'),
-      surface,
-      screen,
-      root: root ?? 'other',
-      trigger: isLink ? 'link' : 'tap',
-      position: isLink ? undefined : leaf.params?.index,
-      sourceAuthorId:
-        surfaceOf(below?.leaf) === 'author_profile'
-          ? toId(below.leaf.params?.userId ?? below.leaf.params?.uid)
-          : undefined,
+  state.routes
+    .slice(0, (state.index ?? state.routes.length - 1) + 1)
+    .forEach((route) => {
+      const leaf = leafOf(route);
+      // Pictures of the work below, not a place of their own.
+      if (leaf.name === SCREENS.ImagesViewer) {
+        if (shown.length) shown[shown.length - 1].isLookedInto = true;
+        return;
+      }
+      const below = shown[shown.length - 1];
+      const content = contentOf(leaf);
+      const isLink = !!content.byId && !OPENS_BY_ID.includes(below?.leaf.name);
+      let surface = surfaceOf(leaf);
+      let screen = leaf.name;
+      if (content.kind === 'reader' && below?.itemId === content.itemId) {
+        ({ surface, screen } = below);
+      } else if (content.kind && content.kind !== 'list') {
+        surface = isLink ? 'link' : surfaceOf(below?.leaf);
+        screen = below?.leaf.name;
+      }
+      if (isLink) root = 'link';
+      else if (!root && SURFACES[leaf.name]) root = surfaceOf(leaf);
+      const isKnown = content.kind === 'list' || !!content.itemId;
+      shown.push({
+        ...content,
+        kind: isKnown ? content.kind : undefined,
+        leaf,
+        below: below?.leaf.name,
+        key: [leaf.key, content.itemType, content.itemId].join(':'),
+        surface,
+        screen,
+        root: root ?? 'other',
+        trigger: isLink ? 'link' : 'tap',
+        position: isLink ? undefined : leaf.params?.index,
+        sourceAuthorId:
+          surfaceOf(below?.leaf) === 'author_profile'
+            ? toId(below.leaf.params?.userId ?? below.leaf.params?.uid)
+            : undefined,
+      });
     });
-  });
   return shown;
 };
 
-export function createActivityTracker(emit) {
+export function createActivityTracker(emit, isRecording = () => true) {
   let getState = () => ({});
   // Open visits by screen and work. One goes on while another covers it.
   const visits = new Map();
   let current;
   let shown = [];
+  let navigation;
+  let wasRecording = false;
   let isInBackground = false;
 
   const send = (type, fields) =>
@@ -188,10 +202,11 @@ export function createActivityTracker(emit) {
         item_id: itemId,
         author_id: itemId,
         author_followed: isFollowed(itemId),
-        title: user?.name?.slice(0, 200),
+        title: clip(user?.name),
       };
     }
-    const item = entities?.[itemType === 'novel' ? 'novels' : 'illusts']?.[itemId];
+    const item =
+      entities?.[itemType === 'novel' ? 'novels' : 'illusts']?.[itemId];
     const authorId = item?.user?.id ?? item?.user;
     return {
       item_type: itemType,
@@ -199,7 +214,7 @@ export function createActivityTracker(emit) {
       author_id: authorId,
       author_followed: authorId && isFollowed(authorId),
       bookmarked: item?.is_bookmarked,
-      title: item?.title?.slice(0, 200),
+      title: clip(item?.title),
       tags: item?.tags
         ?.map((tag) => tag?.name ?? tag)
         .filter((tag) => typeof tag === 'string' && tag.length <= 64)
@@ -290,42 +305,70 @@ export function createActivityTracker(emit) {
   // list.
   const source = () => sourceOf(shown[shown.length - 1]);
 
-  return {
-    source,
-    onNavigation(state) {
-      if (!state?.routes?.length) return;
-      shown = describe(state);
-      const top = shown[shown.length - 1];
-      const next = top?.kind ? visits.get(top.key) : undefined;
-      if (!next || next !== current) pause();
-      const open_ = new Set(shown.map(({ key }) => key));
-      let trigger = top?.trigger;
-      visits.forEach((visit, key) => {
-        if (open_.has(key)) {
-          // Something was opened on top of it.
-          if (key !== top.key) visit.isEngaged = true;
-          return;
-        }
-        // The same detail page now shows another work.
-        if (top?.kind && visit.screen.leaf.key === top.leaf.key) {
-          trigger = 'swipe';
-        }
-        report(visit, true);
-        visits.delete(key);
-      });
-      if (!top?.kind) {
-        current = undefined;
+  const onNavigation = (state) => {
+    if (!state?.routes?.length) return;
+    navigation = state;
+    wasRecording = isRecording();
+    if (!wasRecording) {
+      visits.clear();
+      current = undefined;
+      shown = [];
+      return;
+    }
+    shown = describe(state);
+    const top = shown[shown.length - 1];
+    const next = top?.kind ? visits.get(top.key) : undefined;
+    if (!next || next !== current) pause();
+    const open_ = new Set(shown.map(({ key }) => key));
+    let trigger = top?.trigger;
+    visits.forEach((visit, key) => {
+      if (open_.has(key)) {
+        // Something was opened on top of it.
+        if (key !== top.key) visit.isEngaged = true;
         return;
       }
-      if (!next) {
-        current = open(top, trigger);
-        visits.set(top.key, current);
-        resume();
-      } else if (next !== current) {
-        current = next;
-        resume();
+      // The same detail page now shows another work.
+      if (top?.kind && visit.screen.leaf.key === top.leaf.key) {
+        trigger = 'swipe';
       }
-      if (top.isLookedInto) current.isEngaged = true;
+      report(visit, true);
+      visits.delete(key);
+    });
+    if (!top?.kind) {
+      current = undefined;
+      return;
+    }
+    if (!next) {
+      current = open(top, trigger);
+      visits.set(top.key, current);
+      resume();
+    } else if (next !== current) {
+      current = next;
+      resume();
+    }
+    if (top.isLookedInto) current.isEngaged = true;
+  };
+
+  // Not a quick exit when it was bookmarked or its author followed.
+  const engage = (itemType, itemId) => {
+    if (!current?.screen.itemId) return;
+    const { itemType: type, itemId: id } = current.screen;
+    if (
+      (type === itemType && String(id) === String(itemId)) ||
+      (itemType === 'author' &&
+        String(itemFields(type, id).author_id) === String(itemId))
+    ) {
+      current.isEngaged = true;
+    }
+  };
+
+  return {
+    source,
+    onNavigation,
+    // Starts with the open screen when switched on, and forgets it all when
+    // switched off.
+    onSettings() {
+      if (isRecording() !== wasRecording) onNavigation(navigation);
     },
     onAppState(status) {
       if (status === 'background' && !isInBackground) {
@@ -338,18 +381,6 @@ export function createActivityTracker(emit) {
       } else if (status === 'active' && isInBackground) {
         isInBackground = false;
         resume();
-      }
-    },
-    // Not a quick exit when it was bookmarked or its author followed.
-    engage(itemType, itemId) {
-      if (!current?.screen.itemId) return;
-      const { itemType: type, itemId: id } = current.screen;
-      const shownIds = itemFields(type, id);
-      if (
-        (type === itemType && String(id) === String(itemId)) ||
-        (itemType === 'author' && String(shownIds.author_id) === String(itemId))
-      ) {
-        current.isEngaged = true;
       }
     },
     middleware: (store) => {
@@ -373,7 +404,7 @@ export function createActivityTracker(emit) {
           source_screen: isShown ? top.below : top?.leaf.name,
           root_surface: top?.root,
           search: {
-            word: String(word ?? '').slice(0, 200),
+            word: clip(String(word ?? '')),
             target,
             filters: Object.fromEntries(
               Object.entries(options ?? {})
@@ -382,17 +413,21 @@ export function createActivityTracker(emit) {
                   key,
                   ['number', 'boolean'].includes(typeof value)
                     ? value
-                    : String(
+                    : clip(
                         typeof value === 'object'
                           ? JSON.stringify(value)
-                          : value,
-                      ).slice(0, 200),
+                          : String(value),
+                      ),
                 ]),
             ),
           },
         });
       };
       const handlers = {
+        // The tap counts. The answer may come after the work was closed.
+        [BOOKMARK_NOVEL.REQUEST]: ({ novelId }) => engage('novel', novelId),
+        [BOOKMARK_ILLUST.REQUEST]: ({ illustId }) => engage('illust', illustId),
+        [FOLLOW_USER.REQUEST]: ({ userId }) => engage('author', userId),
         [SEARCH_NOVELS.REQUEST]: (payload) => search('novel', payload),
         [SEARCH_ILLUSTS.REQUEST]: (payload) => search('illust', payload),
         [SEARCH_USERS.REQUEST]: (payload) => search('user', payload),
@@ -403,10 +438,12 @@ export function createActivityTracker(emit) {
         [UNFOLLOW_USER.SUCCESS]: ({ userId }) =>
           other('unfollow', 'author', userId, { author_followed: false }),
         [MUTE_USERS.ADD]: ({ item }) =>
-          other('mute', 'author', item.id, { title: item.name?.slice(0, 200) }),
+          other('mute', 'author', item.id, { title: clip(item.name) }),
         [MUTE_USERS.REMOVE]: ({ id }) => other('unmute', 'author', id),
         [MUTE_TAGS.ADD]: ({ item }) =>
-          other('mute', 'tag', undefined, { tags: [String(item?.name ?? item)] }),
+          other('mute', 'tag', undefined, {
+            tags: [String(item?.name ?? item)],
+          }),
         [MUTE_TAGS.REMOVE]: ({ item }) =>
           other('unmute', 'tag', undefined, {
             tags: [String(item?.name ?? item)],
@@ -432,6 +469,8 @@ export function createActivityTracker(emit) {
   };
 }
 
-export const activityTracker = createActivityTracker((event) =>
-  reporter.record(event),
+export const activityTracker = createActivityTracker(
+  reporter.record,
+  reporter.isRecording,
 );
+reporter.subscribe(activityTracker.onSettings);

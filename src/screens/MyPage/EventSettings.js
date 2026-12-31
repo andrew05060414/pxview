@@ -131,8 +131,8 @@ export default function EventSettings() {
         <Text style={[styles.title, text]}>同时上报浏览和阅读</Text>
         <Switch
           accessibilityLabel="同时上报浏览和阅读"
-          value={!saved.activityOff}
-          disabled={busy || !saved.enabled}
+          value={!!saved.activityOn}
+          disabled={busy || !(saved.enabled || saved.activityOn)}
           onValueChange={(on) =>
             reporter
               .setActivity(on)
@@ -141,7 +141,7 @@ export default function EventSettings() {
         />
       </View>
       <Text style={text}>
-        包括看过的作品和作者、停留时长、阅读进度、搜索词和筛选、取消收藏和关注、屏蔽，并注明是从推荐、搜索、排行榜还是关注里点进来的。关闭后不再记录，还没发出的也会删掉。
+        默认关闭。打开后还会发送看过的作品和作者、停留时长、阅读进度、搜索词和筛选、取消收藏和关注、屏蔽，并注明是从推荐、搜索、排行榜还是关注里点进来的。关闭后不再记录，还没发出的也会删掉。
       </Text>
       {activityCount > 0 && (
         <Text style={text}>浏览和阅读待发送 · {activityCount}</Text>
@@ -209,7 +209,12 @@ export default function EventSettings() {
           compact
           mode="outlined"
           style={styles.button}
-          disabled={!saved.enabled || !saved.queue.length || held || needsHttp}
+          disabled={
+            !saved.enabled ||
+            !(saved.queue.length || activityCount) ||
+            held ||
+            needsHttp
+          }
           onPress={reporter.retry}
         >
           立即重试
