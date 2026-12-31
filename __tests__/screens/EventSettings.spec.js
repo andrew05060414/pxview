@@ -3,7 +3,6 @@ import renderer, { act } from 'react-test-renderer';
 import {
   Alert,
   NativeModules,
-  Switch,
   Text,
   TextInput,
 } from 'react-native';
@@ -169,7 +168,10 @@ test('says what to do about a saved http address of a public host', async () => 
   expect(post).not.toHaveBeenCalled();
   await answer(en.eventHttpAllow);
   expect(hasText(en.eventAddressHeld)).toBe(false);
-  expect(tree.root.findByType(Switch).props.value).toBe(true);
+  expect(
+    tree.root.findByProps({ accessibilityLabel: '自动上报到 PXRead' }).props
+      .value,
+  ).toBe(true);
   expect(reporter.snapshot().queue).toEqual([]);
   expect(post.mock.calls.map((call) => call.slice(0, 2))).toEqual([
     ['http://192.168.1.5:18000/api/events/pxview', 'local token'],

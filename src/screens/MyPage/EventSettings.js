@@ -32,6 +32,10 @@ export default function EventSettings() {
   const { colors } = useTheme();
   const { i18n } = useLocalization();
   const saved = useSyncExternalStore(reporter.subscribe, reporter.snapshot);
+  const activityCount = useSyncExternalStore(
+    reporter.subscribe,
+    reporter.activityCount,
+  );
   const [url, setUrl] = useState();
   const [secret, setSecret] = useState();
   const [message, setMessage] = useState('');
@@ -67,7 +71,9 @@ export default function EventSettings() {
         const details = [
           preview.from.endpoint || '∅',
           '→ ' + (preview.to || '∅'),
-          i18n.eventQueueTitle + ': ' + preview.from.queue.length,
+          i18n.eventQueueTitle +
+            ': ' +
+            (preview.from.queue.length + reporter.activityCount()),
         ].join('\n');
         const cancel = { text: i18n.cancel, style: 'cancel' };
         const confirm = (label, change, style = 'default') => ({
@@ -118,9 +124,28 @@ export default function EventSettings() {
         />
       </View>
       <Text style={text}>
-        只发送新收藏（含私密收藏）和新关注。建议用 HTTPS，HTTP
+        发送新收藏（含私密收藏）和新关注，只发到下面填的地址。建议用 HTTPS，HTTP
         会明文传输事件和令牌，只能用于本地网络中的地址。
       </Text>
+      <View style={styles.row}>
+        <Text style={[styles.title, text]}>同时上报浏览和阅读</Text>
+        <Switch
+          accessibilityLabel="同时上报浏览和阅读"
+          value={!saved.activityOff}
+          disabled={busy || !saved.enabled}
+          onValueChange={(on) =>
+            reporter
+              .setActivity(on)
+              .catch(() => setMessage('保存失败，请重试。'))
+          }
+        />
+      </View>
+      <Text style={text}>
+        包括看过的作品和作者、停留时长、阅读进度、搜索词和筛选、取消收藏和关注、屏蔽，并注明是从推荐、搜索、排行榜还是关注里点进来的。关闭后不再记录，还没发出的也会删掉。
+      </Text>
+      {activityCount > 0 && (
+        <Text style={text}>浏览和阅读待发送 · {activityCount}</Text>
+      )}
       {held && <Text style={text}>{i18n.eventAddressHeld}</Text>}
       {needsHttp && <Text style={text}>{i18n.eventHttpInfo}</Text>}
       {saved.redirected && (

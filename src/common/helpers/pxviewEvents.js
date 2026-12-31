@@ -8,6 +8,7 @@ import {
 } from '../constants/actionTypes';
 import { BOOKMARK_TYPES } from '../constants';
 import { isBackendUrlAllowed } from './backendUrl';
+import { createActivityOutbox } from './activityOutbox';
 
 const actions = [
   [BOOKMARK_NOVEL, 'novelId', 'novels', 'bookmark_novel'],
@@ -17,7 +18,7 @@ const actions = [
 
 // Capture the previous flag before the optimistic reducer updates it.
 export const eventMiddleware =
-  (reporter) =>
+  (reporter, getSource = () => undefined) =>
   ({ getState }) => {
     const pending = new Map();
     return (next) => (action) => {
@@ -60,6 +61,7 @@ export const eventMiddleware =
             item_id: id,
             author_id: author,
             source: 'pxview',
+            ...getSource(),
             ...(!follow && {
               title: item?.title?.slice(0, 512),
               tags: Array.isArray(tags)
@@ -120,6 +122,7 @@ export const mayDeliver = (saved) => {
 
 export function createReporter() {
   let state = defaults;
+  const activity = createActivityOutbox(() => storage);
   let offline = false;
   let storage,
     credentials,
@@ -156,13 +159,22 @@ export function createReporter() {
     });
   function retry(force = false) {
     clearTimeout(timer);
-    if (offline || active || !state.enabled || !state.queue.length) return;
+    if (offline || active || !state.enabled) return;
+    if (!state.queue.length && !activity.size()) return;
     // Hold invalid addresses and legacy LAN HTTP until explicitly approved.
     if (!mayDeliver(state)) return;
-    const entry = state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
-    const delay = entry.due - Date.now();
-    if (!force && delay > 0) {
-      timer = setTimeout(() => retry(), delay);
+    const entry =
+      state.queue.length &&
+      state.queue.reduce((a, b) => (a.due <= b.due ? a : b));
+    const now = Date.now();
+    if (!entry || (!force && entry.due > now)) {
+      // One request at a time, since only the last one can be cancelled.
+      if (activity.due() <= now) {
+        sendActivity();
+        return;
+      }
+      const due = Math.min(entry ? entry.due : Infinity, activity.due());
+      timer = setTimeout(() => retry(), due - now);
       return;
     }
     active = true;
@@ -225,8 +237,39 @@ export function createReporter() {
         retry();
       });
   }
+  function sendActivity() {
+    active = true;
+    const batch = activity.batch();
+    const requestDestination = destinationGeneration;
+    const requestGeneration = deliveryGeneration;
+    Promise.resolve()
+      .then(() =>
+        NativeModules.PXEventTransport.post(
+          state.endpoint + '/api/events/pxview/batch',
+          token,
+          JSON.stringify({ events: batch }),
+        ),
+      )
+      .catch(() => 0) // no answer
+      .then((status) =>
+        serialize(async () => {
+          const ok = status >= 200 && status < 300;
+          if (requestDestination !== destinationGeneration) return;
+          // Cancelled by a change of the settings or by going offline.
+          if (!ok && (requestGeneration !== deliveryGeneration || offline))
+            return;
+          activity.settle(batch, status);
+          notify();
+        }),
+      )
+      .then(() => {
+        active = null;
+        retry();
+      });
+  }
   return {
     snapshot: () => state,
+    activityCount: activity.size,
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -253,6 +296,7 @@ export function createReporter() {
             }
           }
           state = saved;
+          await activity.load(eventOrigin(saved.endpoint)).catch(silent);
           notify();
           retry();
         }
@@ -266,6 +310,12 @@ export function createReporter() {
       });
       app.addEventListener('change', (status) => {
         if (status === 'active') retry(true);
+        if (status === 'background') {
+          serialize(async () => {
+            activity.flush();
+            retry();
+          });
+        }
       });
     },
     // Decisions made in the settings UI cover only the displayed state, destination
@@ -320,7 +370,8 @@ export function createReporter() {
           prompts.set(error.preview, { reason, queueChoice, secret });
           throw error;
         };
-        const hasWaiting = moved && state.queue.length > 0;
+        const hasWaiting =
+          moved && (state.queue.length > 0 || activity.size() > 0);
         const choice =
           offered?.reason === 'queue' ? decision.choice : offered?.queueChoice;
         const discard = hasWaiting && choice === 'discard';
@@ -355,6 +406,7 @@ export function createReporter() {
               ? { httpConsentOrigin: origin }
               : {}),
             ...(nextToken ? { credentialSlot } : {}),
+            ...(state.activityOff ? { activityOff: true } : {}),
             queue: discard
               ? []
               : changed || tokenChanged
@@ -372,7 +424,10 @@ export function createReporter() {
           () => {
             token = nextToken;
             if (changed) destinationGeneration += 1;
-            if (generationChanged) deliveryGeneration += 1;
+            if (generationChanged) {
+              deliveryGeneration += 1;
+              activity.retarget(origin, discard);
+            }
             if (active && (!enabled || changed || tokenChanged))
               NativeModules.PXEventTransport?.cancel();
           },
@@ -405,7 +460,26 @@ export function createReporter() {
         retry();
       }).catch(silent);
     },
-    retry: () => retry(true),
+    // Browsing and reading, see activityTracker.js.
+    record(event) {
+      serialize(async () => {
+        if (!state.enabled || state.activityOff) return;
+        activity.add(event);
+        notify();
+        retry();
+      }).catch(silent);
+    },
+    setActivity(on) {
+      return serialize(async () => {
+        await persist({ ...state, activityOff: !on });
+        if (!on) activity.clear();
+        notify();
+      });
+    },
+    retry: () => {
+      activity.reset();
+      retry(true);
+    },
   };
 }
 

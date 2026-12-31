@@ -368,7 +368,7 @@ it('checks the 20 MiB UTF-8 boundary with multibyte content', () => {
 
 it('enables PXRead from Backup and retries a pending event manually', async () => {
   const { reporter } = require('../../src/common/helpers/pxviewEvents');
-  const { Switch, TextInput, NativeModules } = require('react-native');
+  const { TextInput, NativeModules } = require('react-native');
   const events = { addEventListener: () => {} };
   reporter.start(
     { getItem: async () => null, setItem: async () => {} },
@@ -381,7 +381,7 @@ it('enables PXRead from Backup and retries a pending event manually', async () =
   let tree;
   try {
     await act(async () => { tree = renderer.create(<Backup />); });
-    const toggle = tree.root.findByType(Switch);
+    const toggle = tree.root.findByProps({ accessibilityLabel: '自动上报到 PXRead' });
     expect(toggle.props.value).toBe(false);
     act(() => {
       tree.root.findAllByType(TextInput)[0].props.onChangeText('https://reader.local');

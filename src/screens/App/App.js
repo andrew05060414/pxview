@@ -29,6 +29,7 @@ import {
   disableFirebaseCollectionIfUnconfigured,
   logScreenView,
 } from '../../common/helpers/firebase';
+import { activityTracker } from '../../common/helpers/activityTracker';
 import {
   MD2LightTheme as PaperDefaultTheme,
   MD2DarkTheme as PaperDarkTheme,
@@ -299,6 +300,7 @@ const App = ({ testTarget }) => {
     try {
       const previousRouteName = routeNameRef.current;
       const currentRouteName = getActiveRouteName(state);
+      activityTracker.onNavigation(state);
       if (previousRouteName !== currentRouteName && currentRouteName) {
         logScreenView(currentRouteName, currentRouteName);
       }
@@ -317,6 +319,7 @@ const App = ({ testTarget }) => {
       const state = navigationRef.current.getRootState();
       if (state) {
         routeNameRef.current = getActiveRouteName(state);
+        activityTracker.onNavigation(state);
         reportShownScreen(state);
       }
       if (isExpBuild() && testTarget) {
