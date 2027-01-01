@@ -47,8 +47,8 @@ android {
         applicationId pxviewExpBuild ? "com.utopia.pxviewr.exp" : "com.utopia.pxviewr"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 603
-        versionName "6.0.3"
+        versionCode 610
+        versionName "6.1.0"
         manifestPlaceholders = [
             firebaseAnalyticsDeactivated: hasRealGoogleServices ? "false" : "true",
             firebaseCrashlyticsCollectionEnabled: hasRealGoogleServices ? "true" : "false",

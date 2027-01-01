@@ -1,4 +1,5 @@
 import { eventMiddleware, reporter } from '../helpers/pxviewEvents';
+import { activityTracker } from '../helpers/activityTracker';
 import { Alert, AppState } from 'react-native';
 import { createStore, applyMiddleware, compose } from 'redux';
 import createSagaMiddleware from 'redux-saga';
@@ -559,13 +560,13 @@ export default function configureStore(options = {}) {
       window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ || compose;
     enhancer = composeEnhancers(
       applyAppStateListener(),
-      applyMiddleware(pauseSavingAfterFailedLoad, invariant(), networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(pauseSavingAfterFailedLoad, invariant(), networkMiddleware, activityTracker.middleware, eventMiddleware(reporter, activityTracker.source), sagaMiddleware),
       // devTools(),
     );
   } else {
     enhancer = compose(
       applyAppStateListener(),
-      applyMiddleware(pauseSavingAfterFailedLoad, networkMiddleware, eventMiddleware(reporter), sagaMiddleware),
+      applyMiddleware(pauseSavingAfterFailedLoad, networkMiddleware, activityTracker.middleware, eventMiddleware(reporter, activityTracker.source), sagaMiddleware),
     );
   }
 

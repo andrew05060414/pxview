@@ -7,6 +7,7 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Keychain from 'react-native-keychain';
 import { eventCredentials } from '../../common/helpers/eventCredentials';
 import { reporter } from '../../common/helpers/pxviewEvents';
+import { activityTracker } from '../../common/helpers/activityTracker';
 import { AppRegistry, AppState } from 'react-native';
 import { enableScreens } from 'react-native-screens';
 import { Provider } from 'react-redux';
@@ -23,6 +24,8 @@ import {
   setupExpMockEnvironment,
 } from '../../common/helpers/expTestHarness';
 
+// Before the reporter, which saves on the same change what this one records.
+AppState.addEventListener('change', activityTracker.onAppState);
 reporter.start(AsyncStorage, eventCredentials(Keychain), NetInfo, AppState);
 
 const { store, persistor } = configureStore();
