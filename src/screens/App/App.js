@@ -42,6 +42,7 @@ import AuthNavigator from '../../navigations/AuthNavigator';
 import Loader from '../../components/Loader';
 import ModalRoot from '../../containers/ModalRoot';
 import PXSnackbar from '../../components/PXSnackbar';
+import AppUpdateDialog from '../../components/AppUpdateDialog';
 import ExpToastProbe from '../../components/ExpToastProbe';
 import { THEME_TYPES, SCREENS } from '../../common/constants';
 import { globalStyleVariables } from '../../styles';
@@ -368,6 +369,7 @@ const App = ({ testTarget }) => {
             {renderComponent}
             <FlashMessage />
             <ModalRoot />
+            <AppUpdateDialog />
             {isExpBuild() ? <ExpToastProbe /> : null}
           </View>
         </NavigationContainer>

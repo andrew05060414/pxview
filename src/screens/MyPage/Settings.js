@@ -1,7 +1,9 @@
 import React, { Component } from 'react';
-import { Alert, DeviceEventEmitter, Linking } from 'react-native';
+import { Alert, DeviceEventEmitter, Linking, Platform } from 'react-native';
 import { connect } from 'react-redux';
+import DeviceInfo from 'react-native-device-info';
 import RNFetchBlob from 'react-native-blob-util';
+import { appUpdater } from '../../common/helpers/appUpdater';
 import { connectLocalization } from '../../components/Localization';
 import {
   GroupedPage,
@@ -36,6 +38,7 @@ const settingsGroups = [
   [
     { id: 'donations', icon: 'gift-outline', opensPage: true },
     { id: 'privacyPolicy', icon: 'shield-checkmark-outline', opensPage: true },
+    { id: 'checkForUpdates', icon: 'cloud-download-outline', androidOnly: true },
     { id: 'about', icon: 'information-circle-outline', opensPage: true },
   ],
 ];
@@ -156,6 +159,18 @@ class Settings extends Component {
         navigate(SCREENS.PrivacyPolicy);
         break;
       }
+      case 'checkForUpdates': {
+        appUpdater.checkForUpdates({
+          manual: true,
+          messages: {
+            upToDate: i18n.updateUpToDate,
+            checkFailed: i18n.updateCheckFailed,
+            rateLimited: i18n.updateRateLimited,
+            noCompatibleApk: i18n.updateNoCompatibleApk,
+          },
+        });
+        break;
+      }
       case 'about': {
         navigate(SCREENS.About);
         break;
@@ -199,14 +214,22 @@ class Settings extends Component {
 
   renderGroup = (group) => {
     const { i18n, initialScreenId, lang } = this.props;
+    const visibleItems = group.filter(
+      (item) => !item.androidOnly || Platform.OS === 'android',
+    );
+    if (visibleItems.length === 0) {
+      return null;
+    }
     return (
       <ListGroup key={group[0].id}>
-        {group.map((item) => {
+        {visibleItems.map((item) => {
           let description;
           if (item.id === 'initialScreenSettings') {
             description = this.mapScreenName(initialScreenId);
           } else if (item.id === 'lang') {
             description = this.mapLanguageName(lang);
+          } else if (item.id === 'checkForUpdates') {
+            description = `v${DeviceInfo.getVersion()}`;
           }
           return (
             <PXListItem
