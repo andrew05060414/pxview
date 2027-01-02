@@ -351,6 +351,11 @@ class PixivApi {
         {
           word,
           search_target: 'partial_match_for_tags',
+          // Same defaults as pixivpy and PixEz: also match plain keywords
+          // and tags translated from other languages. Only the regular search
+          // is known to take them; the popular preview is left as it was.
+          merge_plain_keyword_results: true,
+          include_translated_tag_results: true,
           sort: 'date_desc',
         },
         options

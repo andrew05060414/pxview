@@ -126,3 +126,32 @@ describe('handleFetchSearchNovels', () => {
     );
   });
 });
+
+describe('handleFetchSearchNovels explicit false', () => {
+  test('keeps an explicit false for the default-on options', () => {
+    const generator = handleFetchSearchNovels({
+      payload: {
+        navigationStateKey: 'search-2',
+        word: 'vocaloid',
+        options: {
+          search_target: 'partial_match_for_tags',
+          merge_plain_keyword_results: false,
+          include_translated_tag_results: false,
+          sort: '',
+        },
+      },
+    });
+    generator.next();
+    generator.next({ epoch: 0, revision: 0 });
+    expect(generator.next({ is_premium: false }).value).toEqual(
+      apply(pixiv, pixiv.searchNovel, [
+        'vocaloid',
+        {
+          search_target: 'partial_match_for_tags',
+          merge_plain_keyword_results: false,
+          include_translated_tag_results: false,
+        },
+      ]),
+    );
+  });
+});
